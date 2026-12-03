@@ -109,6 +109,24 @@ def main():
           and api["calls"]["cui_row"]["opts_struct"] == "cui_box")
     check("cui_prop_vec3 leaves out the count its macro passes",
           [p["name"] for p in api["calls"].get("cui_prop_vec3", {}).get("params", [])] == ["ui", "label", "value"])
+    check("multi-page text and text-field widgets link to their pages",
+          all(api["calls"].get(n, {}).get("page") == "text" and api["calls"][n]["category"] == "basics"
+              for n in ("cui_heading", "cui_secondary", "cui_link", "cui_textf"))
+          and all(api["calls"].get(n, {}).get("page") == "text-field" and api["calls"][n]["category"] == "inputs"
+                  for n in ("cui_input", "cui_search")),
+          {n: (api["calls"].get(n, {}).get("page"), api["calls"].get(n, {}).get("category"))
+           for n in ("cui_heading", "cui_secondary", "cui_link", "cui_textf", "cui_input", "cui_search")})
+    check("property inspector and begin-only block widgets link to their pages",
+          all(api["calls"].get(n, {}).get("page") == "property-inspector"
+              for n in ("cui_inspector", "cui_inspector_begin", "cui_prop_int", "cui_prop_vec2", "cui_prop_vec3", "cui_prop_vec4"))
+          and api["calls"].get("cui_accordion_begin", {}).get("page") == "accordion"
+          and api["calls"].get("cui_tree_begin", {}).get("page") == "list-and-tree",
+          {n: api["calls"].get(n, {}).get("page")
+           for n in ("cui_inspector", "cui_inspector_begin", "cui_prop_int", "cui_prop_vec2", "cui_prop_vec3", "cui_prop_vec4",
+                     "cui_accordion_begin", "cui_tree_begin")})
+    check("layout containers still have no component page",
+          all(api["calls"].get(n, {}).get("page") is None for n in ("cui_box", "cui_row", "cui_column", "cui_scroll", "cui_split")),
+          {n: api["calls"].get(n, {}).get("page") for n in ("cui_box", "cui_row", "cui_column", "cui_scroll", "cui_split")})
     check("cui_textf is variadic", api["calls"].get("cui_textf", {}).get("variadic") is True)
     check("cui_voice_orb is deprecated", api["calls"].get("cui_voice_orb", {}).get("deprecated") is True)
     check("cui_app_desc is a data struct", "title" in [f["name"] for f in api["data_structs"].get("cui_app_desc", {}).get("fields", [])])

@@ -596,6 +596,13 @@ def api_tokens(api):
     s = re.sub(r"_(ex|begin|end)$", "", s)
     return s.split("_")
 
+# functions whose owning page shares no word with their name and whose
+# examples appear on several pages, so api_owners cannot tell who owns them
+API_OWNERS = {
+    "cui_heading": "text", "cui_secondary": "text", "cui_link": "text", "cui_textf": "text",
+    "cui_input": "text-field", "cui_search": "text-field",
+}
+
 def api_owners(items):
     """The items each api belongs to: the ones whose id shares the most words
     with its name (Button owns cui_button; Text only mentions it). Ties share it.
@@ -606,6 +613,9 @@ def api_owners(items):
         for a in it["apis"]: mentions.setdefault(a, []).append(it["id"])
     owners = {}
     for a, ids in mentions.items():
+        if a in API_OWNERS and API_OWNERS[a] in items:
+            owners[a] = {API_OWNERS[a]}
+            continue
         toks = api_tokens(a)
         def score(iid):
             words, joined = set(iid.split("-")), iid.replace("-", "")
@@ -629,7 +639,7 @@ def field_mentions(fields, body_html, item_id):
     return len(names & found)
 
 # pages about a mode of another page's component, which show that component's options too
-SHARED_OPTIONS = {"voice-recorder": {"cui_chat_composer"}}
+SHARED_OPTIONS = {"voice-recorder": {"cui_chat_composer"}, "prefix-and-suffix": {"cui_input"}}
 
 # layout containers an example happens to build with; their options belong to the Layout guide
 LAYOUT_STRUCTS = {"cui_box", "cui_scroll_opts", "cui_split_opts"}
@@ -755,8 +765,31 @@ def reference(fn_struct, owners, items):
     titles: its signature, the comment written beside it, and the page that explains it."""
     declared = set()
     for rel in REF_HEADERS: declared |= set(re.findall(r"CUI_API\b[^;(]*?\b(cui_\w+)\s*\(", strip_comments(read(rel))))
-    macros = set()
-    for rel in REF_HEADERS: macros |= set(re.findall(r"^\s*#define\s+(cui_\w+)\(", read(rel), re.M))
+    macros, wrappers = set(), {}
+    for rel in REF_HEADERS:
+        lines = read(rel).split("\n")
+        i = 0
+        while i < len(lines):
+            body = lines[i]
+            while body.rstrip().endswith("\\") and i + 1 < len(lines):
+                i += 1; body = body.rstrip()[:-1] + " " + lines[i]
+            m = re.match(r"^\s*#\s*define\s+(cui_\w+)\([^)]*\)\s*(.*)", body)
+            if m:
+                macros.add(m.group(1))
+                first = re.search(r"\b(cui_\w+)\s*\(", m.group(2))
+                if first and first.group(1) in declared:
+                    wrappers.setdefault(first.group(1), []).append(m.group(1))
+            i += 1
+    # functions named only in prose code spans (e.g. `cui_prop_int`, `cui_code_editor_find`)
+    prose_mentions = {}
+    for it in items.values():
+        prose = re.sub(r"<pre\b.*?</pre>", " ", it["html"], flags=re.S)
+        for a in set(re.findall(r"<code>(cui_[a-z0-9_]+)(?:\([^<]*\))?</code>", prose)):
+            prose_mentions.setdefault(a, []).append(it["id"])
+    # the guide that explains a section whose functions have no component page
+    guide_of = {"Layout": "layout", "Theme": "theming", "Fonts": "theming", "Custom drawing": "custom-components", "Identity": "getting-started",
+                "Context and frame": "integration", "Input (called by the platform layer)": "integration", "Draw data (consumed by renderers)": "rendering",
+                "software renderer": "integration", "OpenGL renderer": "integration", "The app window": "getting-started"}
     out = []
     for sec, name, code, doc, line in header_decls():
         if not out or out[-1] is not sec:
@@ -774,15 +807,18 @@ def reference(fn_struct, owners, items):
                 if block: sig = sig[sig.index(short):] + " { ... }"
                 break
         if not block: sig += ";"
-        users = [it["id"] for it in items.values() if call in it["apis"]]
-        page = next((i_ for i_ in sorted(owners.get(call, ())) if i_ in items), None) or (users[0] if len(users) == 1 else None)
+        # look up the owning page by the displayed name, the C symbol, or any macro wrapping it
+        cands = list(dict.fromkeys([call, name] + wrappers.get(name, [])))
+        page = next((i_ for k in cands for i_ in sorted(owners.get(k, ())) if i_ in items), None)
+        if not page:
+            users = sorted({it["id"] for it in items.values() if any(k in it["apis"] for k in cands)})
+            if len(users) == 1: page = users[0]
+        if not page and sec["title"] not in guide_of:
+            pusers = sorted({i_ for k in cands for i_ in prose_mentions.get(k, ())})
+            if len(pusers) == 1: page = pusers[0]
         if fn_struct.get(call) in LAYOUT_STRUCTS: page = None    # the layout guide explains these
         sec["fns"].append({"name": call, "sig": sig, "doc": comment_html(doc), "line": line,
                            "opts": fn_struct.get(call) if call != name else None, "page": page})
-    # the guide that explains a section whose functions have no component page
-    guide_of = {"Layout": "layout", "Theme": "theming", "Fonts": "theming", "Custom drawing": "custom-components", "Identity": "getting-started",
-                "Context and frame": "integration", "Input (called by the platform layer)": "integration", "Draw data (consumed by renderers)": "rendering",
-                "software renderer": "integration", "OpenGL renderer": "integration", "The app window": "getting-started"}
     used = set()
     for sct in out:
         sct["guide"] = guide_of.get(sct["title"])
