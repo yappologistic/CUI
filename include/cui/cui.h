@@ -489,7 +489,9 @@ CUI_API cui_font cui_font_load_memory(cui_ctx *ui, const void *data, size_t size
 CUI_API cui_font cui_font_load_file(cui_ctx *ui, const char *path);
 /* Replace one of the built-in roles (e.g. use your brand font as CUI_FONT_BODY). */
 CUI_API void cui_font_set_role(cui_ctx *ui, cui_font role, cui_font font);
-/* Glyphs missing from `font` are looked up in `fallback` (e.g. CJK, emoji). */
+/* Glyphs missing from `font` are looked up in `fallback` (e.g. CJK, emoji).
+ * With the default fonts, a system CJK font found at startup is already a
+ * fallback of the body, medium, display and mono roles. */
 CUI_API void cui_font_add_fallback(cui_ctx *ui, cui_font font, cui_font fallback);
 
 typedef struct cui_text_metrics { float width, height, ascent, descent, line_height; } cui_text_metrics;

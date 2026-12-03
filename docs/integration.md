@@ -283,6 +283,8 @@ cui_set_strings(ui, &es);
 
 The date picker, date range picker, calendar, month and week calendars, gantt, calendar heatmap and file browser read the table. A component option that names its own words (the month calendar's `month_names`, the tour's button labels) wins over it. The order of day, month and year in a date stays the English one for now, and the date range picker's preset names ("Last 7 days") are not in the table yet. The English names live in one small file that only these components link, so an app without them pays nothing.
 
+With the default fonts, CUI looks for a system CJK font when the context is created: `msyh.ttc`, `simhei.ttf` or `simsun.ttc` on Windows, PingFang on macOS, and Noto Sans CJK or WenQuanYi on Linux. The first one it finds becomes a fallback of the body, medium, display and mono roles, so Chinese, Japanese and Korean text draws without loading a font yourself. A build with `CUI_NO_DEFAULT_FONTS`, or a context created with `no_default_fonts`, loads none. `cui_font_add_fallback` still adds a specific face, such as a serif CJK font, on top of the automatic one.
+
 ## Optional Arabic-script text shaping
 
 Configure with `-DCUI_TEXT_SHAPING=ON` to enable experimental static

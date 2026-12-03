@@ -26,6 +26,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Changed
 
+- The built-in fonts fall back to the system's CJK font, so Chinese, Japanese and Korean text draws without loading one. When the default fonts load, CUI probes `msyh`, `simhei` and `simsun` on Windows, PingFang on macOS, and Noto Sans CJK or WenQuanYi on Linux, and adds the first font it finds to the body, medium, display and mono roles. A build with `CUI_NO_DEFAULT_FONTS` is unchanged. See [Text in other languages](docs/integration.md#text-in-other-languages) ([#177](https://github.com/yappologistic/CUI/pull/177)).
 - `-DCUI_PLATFORM=wayland` now builds the native Wayland window instead of the SDL2 backend held to its Wayland driver, so it needs `wayland-client`, `wayland-egl`, `wayland-cursor`, `xkbcommon`, `wayland-protocols` 1.31 or newer and `wayland-scanner` rather than SDL2. The native window has no input-method support yet: an app that needs it on Wayland can build with `-DCUI_PLATFORM=sdl2` and run with `SDL_VIDEODRIVER=wayland` ([#163](https://github.com/yappologistic/CUI/pull/163)).
 
 ### Fixed
