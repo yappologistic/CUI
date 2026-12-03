@@ -191,6 +191,15 @@ int cui__utf8_next(const char *s, int len, int pos) {
     return pos;
 }
 
+/** The length of the first len bytes of s cut to at most max bytes, ending before a
+ * character that would not fit whole. s must hold more than max bytes when len > max. */
+int cui__utf8_cut(const char *s, int len, int max) {
+    if (len <= max) return len;
+    int n = max;
+    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
+    return n;
+}
+
 int cui__display_len(const char *label) {
     if (!label) return 0;
     const char *p = strstr(label, "##");

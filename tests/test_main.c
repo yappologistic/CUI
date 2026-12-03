@@ -6383,6 +6383,129 @@ static void test_number_roll(void) {
     cui_destroy(ui);
 }
 
+/* tooltips at the 255-byte limit ------------------------------------------ */
+
+/* A 344-byte TrueType font with one square glyph, for U+FFFD. The bundled fonts have no
+ * glyph for it, so the bytes of a cut character draw nothing with them alone. */
+static const unsigned char replacement_glyph_font[] = {
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x07, 0x00, 0x40, 0x00, 0x02, 0x00, 0x30, 0x63, 0x6d, 0x61, 0x70,
+    0x00, 0x0d, 0x00, 0x50, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x34, 0x67, 0x6c, 0x79, 0x66,
+    0x5b, 0xd1, 0x56, 0xce, 0x00, 0x00, 0x01, 0x3c, 0x00, 0x00, 0x00, 0x1a, 0x68, 0x65, 0x61, 0x64,
+    0x30, 0x41, 0x63, 0x5b, 0x00, 0x00, 0x00, 0x7c, 0x00, 0x00, 0x00, 0x36, 0x68, 0x68, 0x65, 0x61,
+    0x05, 0xde, 0x02, 0x5a, 0x00, 0x00, 0x00, 0xb4, 0x00, 0x00, 0x00, 0x24, 0x68, 0x6d, 0x74, 0x78,
+    0x03, 0x20, 0x00, 0x00, 0x00, 0x00, 0x00, 0xf8, 0x00, 0x00, 0x00, 0x06, 0x6c, 0x6f, 0x63, 0x61,
+    0x00, 0x0d, 0x00, 0x00, 0x00, 0x00, 0x01, 0x34, 0x00, 0x00, 0x00, 0x06, 0x6d, 0x61, 0x78, 0x70,
+    0x00, 0x04, 0x00, 0x06, 0x00, 0x00, 0x00, 0xd8, 0x00, 0x00, 0x00, 0x20, 0x00, 0x01, 0x00, 0x00,
+    0x00, 0x01, 0x00, 0x00, 0xa9, 0x63, 0x3c, 0x70, 0x5f, 0x0f, 0x3c, 0xf5, 0x00, 0x03, 0x03, 0xe8,
+    0x00, 0x00, 0x00, 0x00, 0xe7, 0x37, 0x8f, 0xda, 0x00, 0x00, 0x00, 0x00, 0xe7, 0x37, 0x8f, 0xe5,
+    0x00, 0x64, 0x00, 0x00, 0x02, 0x58, 0x02, 0xbc, 0x00, 0x00, 0x00, 0x03, 0x00, 0x02, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x03, 0x20, 0xff, 0x38, 0x00, 0x00, 0x02, 0xbc,
+    0x00, 0x64, 0x00, 0x64, 0x02, 0x58, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x02, 0x00, 0x04,
+    0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x02, 0xbc, 0x00, 0x00, 0x00, 0x64, 0x00, 0x00,
+    0x00, 0x00, 0x00, 0x02, 0x00, 0x00, 0x00, 0x03, 0x00, 0x00, 0x00, 0x14, 0x00, 0x03, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x14, 0x00, 0x04, 0x00, 0x20, 0x00, 0x00, 0x00, 0x04, 0x00, 0x04, 0x00, 0x01,
+    0x00, 0x00, 0xff, 0xfd, 0xff, 0xff, 0x00, 0x00, 0xff, 0xfd, 0xff, 0xff, 0x00, 0x04, 0x00, 0x01,
+    0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0d, 0x00, 0x00, 0x00, 0x01, 0x00, 0x64,
+    0x00, 0x00, 0x02, 0x58, 0x02, 0xbc, 0x00, 0x03, 0x00, 0x00, 0x33, 0x11, 0x21, 0x11, 0x64, 0x01,
+    0xf4, 0x02, 0xbc, 0xfd, 0x44, 0x00, 0x00, 0x00,
+};
+
+typedef struct { const char *text; bool label; cui_rect anchor; } tip_limit_ctx;
+/** A button with the text as its tooltip, or a truncated label with the text, and its rect. */
+static void build_tip_limit(cui_ctx *ui, void *u) {
+    tip_limit_ctx *t = u;
+    cui_column(ui, .pad = 20) {
+        if (t->label) {
+            cui_card_begin(ui, &(cui_card_opts){ .id = "row", .pad = 8, .width = CUI_PX(140) });
+            cui_text(ui, t->text, .nowrap = true, .width = CUI_FILL);
+            cui_card_end(ui);
+            t->anchor = cui_last_rect(ui);
+        } else {
+            cui_button(ui, "Anchor");
+            cui_tooltip(ui, t->text);
+            t->anchor = cui_last_rect(ui);
+        }
+    }
+}
+
+/** Hovers the anchor until its tooltip shows, with the replacement glyph as a fallback, and
+ * returns the frame's pixels. The caller frees them. */
+static unsigned char *paint_tip_limit(const char *text, bool label) {
+    enum { width = 800, height = 600, stride = width * 4 };
+    cui_ctx *ui = new_ctx();
+    cui_font replacement = cui_font_load_memory(ui, replacement_glyph_font, sizeof replacement_glyph_font, false);
+    CHECK(replacement >= 0);
+    if (replacement >= 0) cui_font_add_fallback(ui, CUI_FONT_MEDIUM, replacement);
+    tip_limit_ctx t = { text, label, { 0 } };
+    run(ui, build_tip_limit, &t, 2);
+    cui_vec2 c = center(t.anchor);
+    cui_input_mouse_move(ui, c.x, c.y);
+    run(ui, build_tip_limit, &t, 70);
+    unsigned char *pixels = malloc((size_t)height * stride);
+    if (pixels) cui_sw_render(g_sw, cui_get_draw_data(ui), pixels, width, height, stride, CUI_SW_RGBA);
+    else printf("  paint_tip_limit: out of memory\n");
+    cui_destroy(ui);
+    return pixels;
+}
+
+/** Whether two texts paint the same frame as tooltips: a cut character must paint nothing. */
+static bool same_tip_pixels(const char *a, const char *b, bool label) {
+    unsigned char *pa = paint_tip_limit(a, label), *pb = paint_tip_limit(b, label);
+    bool same = pa && pb && memcmp(pa, pb, (size_t)800 * 600 * 4) == 0;
+    free(pa);
+    free(pb);
+    return same;
+}
+
+/** Each case is ASCII up to `ascii` bytes, then one character that crosses the 255-byte limit. */
+static void check_tip_cuts(bool label) {
+    static const struct { int ascii; const char *ch; } cuts[] = {
+        { 254, "\xc3\xa9" },                                                  /* U+00E9, 2 bytes */
+        { 253, "\xe2\x82\xac" }, { 254, "\xe2\x82\xac" },                     /* U+20AC, 3 bytes */
+        { 252, "\xf0\x9f\x98\x80" }, { 253, "\xf0\x9f\x98\x80" }, { 254, "\xf0\x9f\x98\x80" },   /* U+1F600, 4 bytes */
+    };
+    for (size_t i = 0; i < sizeof cuts / sizeof *cuts; i++) {
+        char whole[300], ascii[300];
+        memset(whole, 'a', (size_t)cuts[i].ascii);
+        snprintf(whole + cuts[i].ascii, sizeof whole - (size_t)cuts[i].ascii, "%s", cuts[i].ch);
+        memcpy(ascii, whole, (size_t)cuts[i].ascii);
+        ascii[cuts[i].ascii] = 0;
+        bool same = same_tip_pixels(whole, ascii, label);
+        CHECK(same);
+        if (!same) printf("  %d ASCII bytes and a %d-byte character\n", cuts[i].ascii, (int)strlen(cuts[i].ch));
+    }
+}
+
+/** A tooltip over 255 bytes ends before the character that does not fit whole. */
+static void test_tooltip_utf8_limit(void) {
+    printf("tooltip: the 255-byte limit ends at a whole character\n");
+    /* the fallback font paints U+FFFD, so a cut character would show */
+    CHECK(!same_tip_pixels("Tip \xef\xbf\xbd", "Tip ", false));
+    /* a character that ends at byte 255 still shows */
+    char fits[300], short_tip[300];
+    memset(fits, 'a', 253);
+    snprintf(fits + 253, sizeof fits - 253, "%s", "\xc3\xa9");
+    memcpy(short_tip, fits, 253);
+    short_tip[253] = 0;
+    CHECK(!same_tip_pixels(fits, short_tip, false));
+    check_tip_cuts(false);
+}
+
+/** The whole-text tooltip of a truncated label ends at a whole character too. */
+static void test_label_tooltip_utf8_limit(void) {
+    printf("text: a truncated label's tooltip ends at a whole character\n");
+    /* the label's tooltip shows, and the fallback font paints U+FFFD in it */
+    char marked[48], plain[48];
+    memset(plain, 'a', 40);
+    plain[40] = 0;
+    memcpy(marked, plain, 40);
+    memcpy(marked + 40, "\xef\xbf\xbd", 4);   /* U+FFFD and the terminator */
+    CHECK(!same_tip_pixels(marked, plain, true));
+    check_tip_cuts(true);
+}
+
 /** Drive the hover with explicit frame intervals so the wake can be tested. */
 static int paint_hover_tooltip(cui_ctx *ui, float elapsed, bool show_hint) {
     cui_begin_frame(ui, elapsed);
@@ -12926,6 +13049,8 @@ int main(void) {
     test_pretty_wrap();
     test_truncated_tooltip();
     test_tooltip_hover_delay();
+    test_tooltip_utf8_limit();
+    test_label_tooltip_utf8_limit();
     test_truncated_tooltip_covered();
     test_number_roll();
     test_long_number_roll();

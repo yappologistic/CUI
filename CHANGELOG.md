@@ -35,6 +35,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- A tooltip longer than 255 bytes ends before a character that does not fit whole. It ended in the first bytes of that character, and a fallback font with a replacement character drew them as `U+FFFD` at the end of the tooltip ([#180](https://github.com/yappologistic/CUI/issues/180)).
 - With text shaping on, wrapped Persian and Arabic text no longer reshapes on every frame: its widths stay cached between frames and line breaks are found from the shaped advances, then checked exactly. Scrolling a long screen of Persian text went from about 30 ms a frame to about 6 ms in the contributor's measurements ([#13](https://github.com/yappologistic/CUI/pull/13)).
 - Windows: the system's title bar turns dark or light with the app's theme also when the app switches it with `cui_set_theme`, as the gallery's theme button does; it followed only the theme the window opened with and the system's setting ([#138](https://github.com/yappologistic/CUI/issues/138)).
 - Charts whose values are large and equal, or closer together than a float can resolve there, such as three samples of `1e10`, draw a flat line instead of nothing, and a line chart of `1e10` and the next float after it no longer hangs. The automatic range now widens such a range far enough for its tick steps, and the sparkline and the candlestick chart widen a constant the same way; ranges a float can resolve keep their ends and ticks ([#175](https://github.com/yappologistic/CUI/pull/175)).

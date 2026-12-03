@@ -903,7 +903,8 @@ CUI_API void cui_menu_separator(cui_ctx *ui);
 CUI_API void cui_menu_label(cui_ctx *ui, const char *text);
 
 /* Tooltip for the previous component. The first hover waits for the delay,
- * measured in elapsed time even when the app sleeps between frames. */
+ * measured in elapsed time even when the app sleeps between frames. The text is
+ * copied, up to 255 bytes, and ends before a UTF-8 character that does not fit whole. */
 CUI_API void cui_tooltip(cui_ctx *ui, const char *text);
 
 /* ------------------------------------------------------------------------ */

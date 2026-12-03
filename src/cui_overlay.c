@@ -447,6 +447,15 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
 typedef struct { char text[256]; cui_id anchor, shown; cui_spring t, ox, oy; double last_shown; bool visible, passive; } cui__tooltip_state;
 static cui__tooltip_state *cui__tooltip_get(cui_ctx *ui) { return cui_state(ui, 0x7001717u, sizeof(cui__tooltip_state)); }
 
+/** Copies a tooltip's text, up to 255 bytes, ending before a character that does not fit whole. */
+static void cui__tooltip_set_text(cui__tooltip_state *tt, const char *text) {
+    const int cap = (int)sizeof tt->text - 1;
+    size_t n = strlen(text);
+    int len = n > (size_t)cap ? cui__utf8_cut(text, cap + 1, cap) : (int)n;
+    memcpy(tt->text, text, (size_t)len);
+    tt->text[len] = 0;
+}
+
 /** Hover starts cold until a tooltip has actually appeared. */
 void cui_tooltip(cui_ctx *ui, const char *text) {
     cui_id anchor = ui->last_id;
@@ -461,7 +470,7 @@ void cui_tooltip(cui_ctx *ui, const char *text) {
         bool warm = tt->last_shown > 0 && ui->time - tt->last_shown < 0.4;
         float delay = warm ? 0.0f : 0.55f;
         if (ui->time - ui->hover_start >= delay) {
-            snprintf(tt->text, sizeof tt->text, "%s", text);
+            cui__tooltip_set_text(tt, text);
             tt->anchor = anchor;
             tt->visible = true;
             tt->passive = false;
@@ -486,7 +495,7 @@ void cui__tooltip_passive(cui_ctx *ui, cui_id anchor, const char *text) {
     bool warm = tt->last_shown > 0 && ui->time - tt->last_shown < 0.4;
     float delay = warm ? 0.0f : 0.7f;
     if (ui->time - ui->hover_start >= delay) {
-        snprintf(tt->text, sizeof tt->text, "%s", text);
+        cui__tooltip_set_text(tt, text);
         tt->anchor = anchor;
         tt->visible = true;
         tt->passive = true;

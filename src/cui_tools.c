@@ -733,14 +733,6 @@ static void cui__paint_log_row(cui_ctx *ui, cui_node *n, void *data) {
     }
 }
 
-/* cut at a character boundary */
-static int cui__utf8_cut(const char *s, int len, int max) {
-    if (len <= max) return len;
-    int n = max;
-    while (n > 0 && ((unsigned char)s[n] & 0xC0) == 0x80) n--;
-    return n;
-}
-
 static void cui__log_view_ex_body(cui_ctx *ui, const char *id_str, cui_log_buffer *buf, const cui_log_view_opts *o);
 
 /* left to right in any interface: see cui__keep_ltr */
