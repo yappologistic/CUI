@@ -89,19 +89,28 @@ static int cui__fl_first_child(const cui_flame_span *s, int n, int i) {
 
 /* ---- colors: the series palette, hashed so a name keeps its color ---- */
 
-static uint32_t cui__fl_name_key(const char *name, uint32_t color_key) {
-    return color_key ? color_key : cui__hash_str(name ? name : "", 0xF1A3u);
-}
-static uint32_t cui__fl_key(const cui_flame_span *sp) { return cui__fl_name_key(sp->name, sp->color_key); }
-static cui_color cui__fl_fill(cui_ctx *ui, uint32_t key, bool hover) {
+/* Resolve one hue for both the bar and its label; selected spans use the same path. */
+static void cui__fl_style_item(cui_ctx *ui, cui__fl_item *it, const cui_color *colors, int count,
+                               const char *name, uint32_t key, bool hover, double width) {
     static const float light[3] = { 0.30f, 0.38f, 0.46f }, dark[3] = { 0.34f, 0.42f, 0.50f };
-    cui_color tone = ui->theme.colors[CUI_TOKEN_SERIES_1 + key % 6];
-    float k = (ui->mode == CUI_THEME_DARK ? dark : light)[(key / 6) % 3] + (hover ? 0.12f : 0.0f);
-    return cui_mix(CUI_C(ui, SURFACE), tone, k);
-}
-static cui_color cui__fl_fg(cui_ctx *ui, uint32_t key, cui_color fill) {
-    cui_color tone = ui->theme.colors[CUI_TOKEN_SERIES_1 + key % 6];
-    return cui__legible(cui_mix(CUI_C(ui, FOREGROUND), tone, 0.3f), fill, 4.5f);
+    if (!key) key = cui__hash_str(name ? name : "", 0xF1A3u);
+    cui_color tone;
+    uint32_t band;
+    if (colors && count > 0) {
+        uint32_t n = (uint32_t)count;
+        tone = cui_color_of(ui, colors[key % n]);
+        band = key / n;
+    } else {
+        tone = ui->theme.colors[CUI_TOKEN_SERIES_1 + key % 6];
+        band = key / 6;
+    }
+    float k = (ui->mode == CUI_THEME_DARK ? dark : light)[band % 3] + (hover ? 0.12f : 0.0f);
+    it->fill = cui_mix(CUI_C(ui, SURFACE), tone, k);
+    if (width >= CUI__FL_LABEL && name && name[0]) {
+        it->fg = cui__legible(cui_mix(CUI_C(ui, FOREGROUND), tone, 0.3f), it->fill, 4.5f);
+        it->label_len = (int)strlen(name);
+        it->label = cui__frame_strdup(ui, name, it->label_len);
+    }
 }
 
 /* ---- number formatting ---- */
@@ -655,19 +664,14 @@ static cui__fl_paint *cui__flf_build_panel(cui__flf *f, int *node) {
 }
 
 /* a span as drawn: its color, and its name when it is `w` points wide or more */
-static cui__fl_item cui__flf_span_item(cui_ctx *ui, const cui_flame_span *sp, int row, bool hovered, double w) {
-    uint32_t key = cui__fl_key(sp);
+static cui__fl_item cui__flf_span_item(cui_ctx *ui, const cui_flame_opts *o, const cui_flame_span *sp,
+                                       int row, bool hovered, double w) {
     cui__fl_item it;
     memset(&it, 0, sizeof it);
     it.row = row;
     it.s = sp->start; it.e = sp->end;
     it.kind = hovered ? FL_HOVER : FL_SPAN;
-    it.fill = cui__fl_fill(ui, key, hovered);
-    if (w >= CUI__FL_LABEL && sp->name && sp->name[0]) {
-        it.fg = cui__fl_fg(ui, key, it.fill);
-        it.label_len = (int)strlen(sp->name);
-        it.label = cui__frame_strdup(ui, sp->name, it.label_len);
-    }
+    cui__fl_style_item(ui, &it, o->colors, o->color_count, sp->name, sp->color_key, hovered, w);
     return it;
 }
 
@@ -683,7 +687,7 @@ static void cui__flf_row_items(cui__flf *f, cui__fl_paint *p, int row, double t0
         const cui_flame_span *sp = &spans[i];
         double xs = (sp->start - t0) * k, xe = (sp->end - t0) * k;
         if (xe - xs >= 1.0) {
-            cui__fl_item it = cui__flf_span_item(ui, sp, row, i == f->hov, xe - xs);
+            cui__fl_item it = cui__flf_span_item(ui, f->o, sp, row, i == f->hov, xe - xs);
             cui__fl_push(ui, p, &it);
             i++;
             continue;
@@ -726,7 +730,7 @@ static void cui__flf_build_spans(cui__flf *f, cui__fl_paint *p) {
     const cui_flame_span *spans = f->spans;
     if (s >= 0 && spans[s].depth >= d0 && spans[s].depth <= d1 && spans[s].end >= t0 && spans[s].start <= t1) {
         const cui_flame_span *sp = &spans[s];
-        p->sel = cui__flf_span_item(ui, sp, sp->depth, s == f->hov, (sp->end - sp->start) * k);
+        p->sel = cui__flf_span_item(ui, f->o, sp, sp->depth, s == f->hov, (sp->end - sp->start) * k);
         p->has_sel = true;
     }
 }
@@ -1702,15 +1706,9 @@ static void cui__trf_row_items(cui__trf *f, cui__fl_paint *p, int t, int d, int 
         memset(&it, 0, sizeof it);
         it.row = row;
         if (xe - xs >= 1.0) {
-            uint32_t key = cui__fl_name_key(s[i].name, s[i].color_key);
             it.s = s[i].start; it.e = s[i].end;
             it.kind = i == f->hov ? FL_HOVER : FL_SPAN;
-            it.fill = cui__fl_fill(ui, key, i == f->hov);
-            if (xe - xs >= CUI__FL_LABEL && s[i].name && s[i].name[0]) {
-                it.fg = cui__fl_fg(ui, key, it.fill);
-                it.label_len = (int)strlen(s[i].name);
-                it.label = cui__frame_strdup(ui, s[i].name, it.label_len);
-            }
+            cui__fl_style_item(ui, &it, f->o->colors, f->o->color_count, s[i].name, s[i].color_key, i == f->hov, xe - xs);
             cui__fl_push(ui, p, &it);
             i++;
             continue;
@@ -1898,16 +1896,10 @@ static void cui__trf_build(cui__trf *f, int *node, cui__tr_paint **out) {
             const cui_trace_span *sp = &c->s[s];
             int row = c->tk[sp->track].row0 + sp->depth;
             if ((!c->tracks[sp->track].collapsed || sp->depth == 0) && row >= r0 && row <= r1 && sp->end >= v->start && sp->start <= v->end) {
-                uint32_t key = cui__fl_name_key(sp->name, sp->color_key);
                 cui__fl_item it;
                 memset(&it, 0, sizeof it);
                 it.row = row; it.s = sp->start; it.e = sp->end; it.kind = FL_SPAN;
-                it.fill = cui__fl_fill(ui, key, s == f->hov);
-                if ((sp->end - sp->start) * k >= CUI__FL_LABEL && sp->name && sp->name[0]) {
-                    it.fg = cui__fl_fg(ui, key, it.fill);
-                    it.label_len = (int)strlen(sp->name);
-                    it.label = cui__frame_strdup(ui, sp->name, it.label_len);
-                }
+                cui__fl_style_item(ui, &it, f->o->colors, f->o->color_count, sp->name, sp->color_key, s == f->hov, (sp->end - sp->start) * k);
                 fp->sel = it; fp->has_sel = true;
             }
         }

@@ -4004,6 +4004,8 @@ typedef struct cui_flame_opts {
     float height;              /* default: fits the rows (up to 360) */
     float row_height;          /* default 20 */
     double min_range;          /* deepest zoom in seconds, default 1e-8 */
+    const cui_color *colors;   /* optional span colors (theme tokens or RGBA); read during the call */
+    int color_count;           /* NULL colors or a nonpositive count uses the six theme series */
 } cui_flame_opts;
 typedef struct cui_flame_result {
     bool selection_changed;    /* *selected changed (click or keys) */
@@ -4721,6 +4723,8 @@ typedef struct cui_trace_opts {
     int marker_count;                /* number of `markers` */
     const cui_trace_link *links;     /* dependencies drawn as curves between spans */
     int link_count;                  /* number of `links` */
+    const cui_color *colors;   /* optional span colors (theme tokens or RGBA); read during the call */
+    int color_count;           /* NULL colors or a nonpositive count uses the six theme series */
 } cui_trace_opts;
 typedef struct cui_trace_result {
     bool selection_changed;    /* `*selected` changed this frame (click or keys) */

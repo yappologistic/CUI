@@ -1071,6 +1071,19 @@ if (r.selection_changed && selected >= 0)
     show_details(&spans[selected]);       /* name, duration, children... */
 ```
 
+By default `color_key` cycles through six theme series colors. For seven categories, pass seven hues in `.colors`. Theme tokens and literal RGBA colors can share an array:
+
+```c
+const cui_color colors[] = { CUI_COLOR_SERIES(0), CUI_COLOR_SERIES(1), CUI_COLOR_SERIES(2),
+                             CUI_COLOR_SERIES(3), CUI_COLOR_SERIES(4), CUI_COLOR_SERIES(5), CUI_RGB(0xc73535) };
+cui_flame_graph(ui, "capture", spans, span_count, &view, &selected,
+                .height = 240, .colors = colors, .color_count = 7);
+```
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/span-palette-dark.png"><img src="images/components/span-palette.png" alt="Read and Present share a hue in the default chart; the chart below gives each of the seven steps its own hue"></picture>
+
+The array is read during the call. With `n` colors, `key % n` chooses a hue and `(key / n) % 3` its shade. The key is `color_key` when nonzero, or a hash of the span name otherwise. A null array or nonpositive count keeps the default colors and shades.
+
 A time ruler along the top picks its unit from the zoom (ns, µs, ms or s; past 20 seconds it steps like a clock and labels ticks as "4 min 50 s" or "33 d 10 h") and thins its ticks on a narrow panel; faint lines carry the ticks down through the rows. Spans take their color from the series palette, hashed from the name (or from `color_key` when you set one) so a function keeps its color across frames; the selected span gets the accent outline. Labels show inside spans that have room and are cut with an ellipsis, staying in the visible part of a span that runs off the edge. Spans thinner than a point are merged with their neighbours into a quiet gray run, so a capture zoomed out never turns into noise.
 
 The wheel scrolls deep stacks vertically; on the time ruler or when all rows fit, it zooms at the pointer. Ctrl/Cmd+vertical wheel zooms anywhere. Shift+wheel or a sideways scroll pans time, and dragging pans sideways and up and down. See the [chart interaction matrix](chart-navigation.md). Click a span to select it (empty space clears the selection); double-click it to zoom until it fills the view, or double-click empty space to fit everything. Hovering a span shows its name, its duration and its share of its parent (or of the view, for the top row). With the graph focused, Left and Right move to the previous or next span in the row, Up to the parent and Down to the first child, and the view follows the selection; Shift+Left and Right pan, + and - zoom, Enter or Space zooms to the selection, Home or F fits everything, and Esc fits everything or, when everything is already in view, clears the selection. Zooming to a span and fitting animate, and snap with reduced motion.
@@ -1351,7 +1364,7 @@ cui_trace_view(ui, "trace", tracks, 3, spans, span_count, &view, &selected,
 
 Each thread, process or service has a lane of nested spans, drawn like the flame graph and sharing its colors and ruler. Markers (vsync, a GC pause, a deploy) run across every lane, with their names in a strip under the ruler. The wheel scrolls the lane names or overflowing rows; on the ruler, marker strip or a plot whose rows fit, it zooms at the pointer. Ctrl/Cmd+vertical wheel zooms anywhere. Shift+wheel or sideways scroll pans time. See the [chart interaction matrix](chart-navigation.md). Dragging pans, a click selects, and a double click zooms to a span. Shift+drag measures a range, which `view.mark_start` and `mark_end` hold and the ruler labels with its length. A click on a lane's name folds it to its top row, and `collapsed` keeps that in your track array. With the viewer focused, Left and Right step along the row, Up goes to the parent and Down to the first child. + and - zoom, Enter zooms to the selection, F fits, and Esc clears the measurement and then the selection. Only the rows and spans in view are visited, and spans thinner than a point merge into runs, so 200,000 spans take under a millisecond a frame. Below 560 points the lane names get a narrower column.
 
-The trace result's `view_changed` flag also reports updates to the measurement, including when Esc clears it.
+The trace result's `view_changed` flag also reports updates to the measurement, including when Esc clears it. Pass the same `.colors` and `.color_count` as the [flame graph](#flame-graph) to give matching keys the same colors in both charts.
 
 Links draw dependencies between spans, such as a request and the work it caused or a message and the job it started. Each `cui_trace_link` names two spans by their index in the sorted array and is drawn as a curve from the end of `from` to the start of `to`, across lanes, with an arrowhead at `to`; a link that runs back in time bends into an S. `tone` picks the color (`CUI_TONE_NEUTRAL` is the emphasis color), `width` the line width and `dashed` marks a weaker or inferred dependency. A link is drawn when the time range it covers meets the view, and an end out of view runs to the edge. Links of a folded lane meet its top row. Links touching the selected or hovered span, and the link under the pointer, are drawn bright and the rest subdued; the result's `hovered_link` says which link the pointer is on when no span is under it, so you can show your own tooltip. `cui_trace_span_rect(ui, cui_last_id(ui), &spans[i])` right after the call says where a span was drawn, for overlays of your own.
 
