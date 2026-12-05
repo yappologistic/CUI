@@ -868,8 +868,9 @@ typedef struct cui_tour_opts {
 enum { CUI_TOUR_NONE = 0, CUI_TOUR_NEXT, CUI_TOUR_BACK, CUI_TOUR_DONE, CUI_TOUR_SKIPPED };
 /* What happened this frame: one of CUI_TOUR_*. */
 CUI_API int cui_tour_ex(cui_ctx *ui, const char *id, const cui_tour_step *steps, int count, int *step, const cui_tour_opts *opts);
-/* Open, close, toggle or read a popover by the id it began with, from its id scope, from
- * inside its block or from the popovers in it. */
+/* Open, close, toggle or read a popover by the id it began with, from its id scope. Close,
+ * toggle and read also work from inside its block and from the popovers in it; open there
+ * opens a popover of that id declared in the block. */
 CUI_API void cui_popover_open(cui_ctx *ui, const char *id);
 CUI_API void cui_popover_close(cui_ctx *ui, const char *id);
 CUI_API void cui_popover_toggle(cui_ctx *ui, const char *id);

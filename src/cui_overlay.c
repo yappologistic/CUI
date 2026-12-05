@@ -72,7 +72,8 @@ static cui_id cui__popover_name_id(cui_ctx *ui, const char *name) {
     return id;
 }
 
-void cui_popover_open(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui__popover_name_id(ui, id), true); }
+/** Opens the popover named id in the current scope, so a block can open a child of the same name. */
+void cui_popover_open(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui_make_id(ui, id), true); }
 void cui_popover_close(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui__popover_name_id(ui, id), false); }
 /** Opens the popover named id if it is closed and closes it if it is open. */
 void cui_popover_toggle(cui_ctx *ui, const char *id) {

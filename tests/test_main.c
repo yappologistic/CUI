@@ -4874,6 +4874,43 @@ static void test_popover_closes_itself(void) {
     check_popover_self(POPOVER_SELF_FROM_CHILD, "cui_popover_close inside a child popover");
 }
 
+typedef struct { bool child_built; cui_rect filters, open_child; } popover_twin_ctx;
+
+/** A popover "filters" whose block declares a child popover that is also named "filters". */
+static void build_popover_twin(cui_ctx *ui, void *u) {
+    popover_twin_ctx *t = u;
+    cui_column(ui, .pad = 20) {
+        if (cui_button(ui, "Filters")) cui_popover_toggle(ui, "filters");
+        t->filters = cui_last_rect(ui);
+        cui_popover(ui, "filters", .width = 240) {
+            if (cui_button(ui, "Open child")) cui_popover_open(ui, "filters");
+            t->open_child = cui_last_rect(ui);
+            cui_popover(ui, "filters") {
+                t->child_built = true;
+                cui_label(ui, "Child");
+            }
+        }
+    }
+}
+
+/** cui_popover_open inside a block opens a new child of the same name, not the popover around it. */
+static void test_popover_opens_same_named_child(void) {
+    printf("overlays: cui_popover_open inside a block opens a same-named child\n");
+    cui_ctx *ui = new_ctx();
+    popover_twin_ctx t = { 0 };
+    run(ui, build_popover_twin, &t, 2);
+    cui_vec2 c = center(t.filters);
+    click_at(ui, build_popover_twin, &t, c.x, c.y);
+    run(ui, build_popover_twin, &t, 10);
+    CHECK(cui_popover_is_open(ui, "filters") && !t.child_built);
+    c = center(t.open_child);
+    click_at(ui, build_popover_twin, &t, c.x, c.y);
+    run(ui, build_popover_twin, &t, 10);
+    CHECK(cui_popover_is_open(ui, "filters"));
+    CHECK(t.child_built);
+    cui_destroy(ui);
+}
+
 typedef struct { char tags[128]; char otp[8]; int max_tags, otp_done, held; cui_id tag_id, otp_id, hold_id; } extras_ctx;
 
 /** Use the same controls for ordinary editing and batched input. */
@@ -12990,6 +13027,7 @@ int main(void) {
     test_focus_trap();
     test_modal_popup_focus_trap();
     test_popover_closes_itself();
+    test_popover_opens_same_named_child();
     test_tag_limit_batch();
     test_tag_remove_keeps_hidden();
     test_extras();
