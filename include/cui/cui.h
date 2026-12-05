@@ -920,7 +920,8 @@ typedef struct cui_dialog_opts {
     bool resizable;            /* the edges and corners resize it, down to a minimum size; the content is clipped when it no longer fits */
 } cui_dialog_opts;
 /* Modal dialog. Shown while *open is true; closing sets it to false.
- * Escape leaves a focused text field before it can dismiss the dialog. */
+ * Escape leaves a focused text field before it can dismiss the dialog.
+ * Closing gives the focus back to the control that had it on opening. */
 CUI_API bool cui_dialog_begin(cui_ctx *ui, const char *title, bool *open, const cui_dialog_opts *opts);
 CUI_API void cui_dialog_end(cui_ctx *ui);
 /* A right-aligned row for dialog actions. */
