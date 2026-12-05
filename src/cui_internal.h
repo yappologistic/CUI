@@ -113,6 +113,7 @@ bool cui__contains_ci(const char *hay, const char *needle);   /* ASCII case-inse
 /* ---- hashing ---- */
 uint32_t cui__hash(const void *data, size_t len, uint32_t seed);
 uint32_t cui__hash_str(const char *s, uint32_t seed);
+cui_id cui__make_id_at(cui_ctx *ui, const char *str, int depth);   /* cui_make_id in the scope at ID stack depth `depth` */
 
 /* ---- animation ---- */
 typedef struct cui_spring { float x, v; } cui_spring;
@@ -513,7 +514,13 @@ typedef struct cui_toast_item {
 } cui_toast_item;
 
 /* Scope stacks used while building one frame (kept per context). */
-typedef struct cui__popup_build { cui_id id; bool disabled_pushed; bool menu; int item_index; } cui__popup_build;
+typedef struct cui__popup_build {
+    cui_id id;
+    bool disabled_pushed;
+    bool menu;
+    int item_index;
+    int id_depth;   /* the ID stack depth around the popup, where its name became its id */
+} cui__popup_build;
 typedef struct cui__modal_build { cui_id id; bool disabled_pushed; } cui__modal_build;
 typedef struct cui__vlist_build { int count; float row_h; int first; } cui__vlist_build;
 

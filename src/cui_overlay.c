@@ -60,15 +60,30 @@ static bool cui__layer_is_open_popup_after(cui_ctx *ui, cui_id layer, cui_popup 
     return false;
 }
 
+/** The popup that a popover name refers to. A name that no popup has in the current ID scope
+ * can name the popover whose block is being built, or one around it, by the name it began with. */
+static cui_id cui__popover_name_id(cui_ctx *ui, const char *name) {
+    cui_id id = cui_make_id(ui, name);
+    if (cui__popup_get(ui, id, false)) return id;
+    for (int i = ui->pb_depth - 1; i >= 0; i--) {
+        const cui__popup_build *b = &ui->pb_stack[i];
+        if (cui__make_id_at(ui, name, b->id_depth) == b->id) return b->id;
+    }
+    return id;
+}
+
+/** Opens the popover named id in the current scope, so a block can open a child of the same name. */
 void cui_popover_open(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui_make_id(ui, id), true); }
-void cui_popover_close(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui_make_id(ui, id), false); }
+void cui_popover_close(cui_ctx *ui, const char *id) { cui__popup_set(ui, cui__popover_name_id(ui, id), false); }
+/** Opens the popover named id if it is closed and closes it if it is open. */
 void cui_popover_toggle(cui_ctx *ui, const char *id) {
-    cui_id pid = cui_make_id(ui, id);
+    cui_id pid = cui__popover_name_id(ui, id);
     cui_popup *p = cui__popup_get(ui, pid, true);
     if (p) cui__popup_set(ui, pid, !p->open);
 }
+/** Whether the popover named id is open. */
 bool cui_popover_is_open(cui_ctx *ui, const char *id) {
-    cui_popup *p = cui__popup_get(ui, cui_make_id(ui, id), false);
+    cui_popup *p = cui__popup_get(ui, cui__popover_name_id(ui, id), false);
     return p && p->open;
 }
 
@@ -82,6 +97,8 @@ static void cui__panel_style(cui_ctx *ui, cui_node *n, float pad) {
     n->pad[0] = n->pad[1] = n->pad[2] = n->pad[3] = pad;
 }
 
+/** Begins the panel of popup id beside anchor, handles Escape and presses outside, and opens the
+ * block's id scope. Returns false when the popup is closed and has finished its exit. */
 bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu) {
     cui_popup *p = cui__popup_get(ui, id, false);
     if (!p) return false;
@@ -130,6 +147,7 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
     b->menu = menu;
     b->item_index = 0;
     b->disabled_pushed = !p->open;
+    b->id_depth = ui->id_depth;
     if (!p->open) cui_push_disabled(ui, true);
     cui_push_id_int(ui, (int)id);
     if (menu) {

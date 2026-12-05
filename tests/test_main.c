@@ -4787,6 +4787,129 @@ static void test_modal_popup_focus_trap(void) {
     cui_destroy(ui);
 }
 
+typedef enum { POPOVER_SELF_CLOSE, POPOVER_SELF_TOGGLE, POPOVER_SELF_FROM_CHILD } popover_self_mode;
+typedef struct {
+    popover_self_mode mode;
+    bool open_inside;          /* cui_popover_is_open(ui, "filters") inside its own block */
+    bool more_open;            /* cui_popover_is_open(ui, "more") where "more" begins */
+    int applied;
+    cui_rect filters, more, apply;
+} popover_self_ctx;
+
+/** The popover example of docs/components.md: Apply closes "filters" by name from inside its
+ * block, or from inside a child popover. */
+static void build_popover_self(cui_ctx *ui, void *u) {
+    popover_self_ctx *t = u;
+    cui_column(ui, .pad = 20) {
+        if (cui_button(ui, "Filters")) cui_popover_toggle(ui, "filters");
+        t->filters = cui_last_rect(ui);
+        cui_popover(ui, "filters", .width = 240) {
+            t->open_inside = cui_popover_is_open(ui, "filters");
+            bool apply = false;
+            if (t->mode == POPOVER_SELF_FROM_CHILD) {
+                if (cui_button(ui, "More")) cui_popover_toggle(ui, "more");
+                t->more = cui_last_rect(ui);
+                t->more_open = cui_popover_is_open(ui, "more");
+                cui_popover(ui, "more") {
+                    apply = cui_button(ui, "Apply");
+                    t->apply = cui_last_rect(ui);
+                    if (apply) cui_popover_close(ui, "filters");   /* inside the child's scope */
+                }
+            } else {
+                apply = cui_button(ui, "Apply");
+                t->apply = cui_last_rect(ui);
+                if (apply && t->mode == POPOVER_SELF_TOGGLE) cui_popover_toggle(ui, "filters");
+                else if (apply) cui_popover_close(ui, "filters");
+            }
+            if (apply) t->applied++;
+        }
+    }
+}
+
+/** Paints the last frame. The caller frees the pixels. */
+static unsigned char *paint_popover_self(cui_ctx *ui) {
+    unsigned char *pixels = malloc((size_t)800 * 600 * 4);
+    if (pixels) cui_sw_render(g_sw, cui_get_draw_data(ui), pixels, 800, 600, 800 * 4, CUI_SW_RGBA);
+    return pixels;
+}
+
+/** Clicks the center of r, then lets a popover that opens settle at its place. */
+static void click_popover_self(cui_ctx *ui, popover_self_ctx *t, cui_rect r) {
+    cui_vec2 c = center(r);
+    click_at(ui, build_popover_self, t, c.x, c.y);
+    run(ui, build_popover_self, t, 10);
+}
+
+/** Opens "filters", clicks Apply, and checks that the window looks as before the popover opened. */
+static void check_popover_self(popover_self_mode mode, const char *what) {
+    printf("  %s\n", what);
+    cui_ctx *ui = new_ctx();
+    popover_self_ctx t = { .mode = mode };
+    run(ui, build_popover_self, &t, 2);
+    unsigned char *closed = paint_popover_self(ui);
+    click_popover_self(ui, &t, t.filters);
+    CHECK(cui_popover_is_open(ui, "filters") && t.open_inside);
+    if (mode == POPOVER_SELF_FROM_CHILD) {
+        click_popover_self(ui, &t, t.more);
+        CHECK(cui_popover_is_open(ui, "filters") && t.more_open);
+    }
+    click_popover_self(ui, &t, t.apply);
+    CHECK(t.applied == 1);
+    CHECK(!cui_popover_is_open(ui, "filters"));
+    cui_input_mouse_move(ui, 0, 0);
+    run(ui, build_popover_self, &t, 30);
+    unsigned char *after = paint_popover_self(ui);
+    CHECK(closed && after && memcmp(closed, after, (size_t)800 * 600 * 4) == 0);
+    free(closed);
+    free(after);
+    cui_destroy(ui);
+}
+
+/** The popover functions reach a popover by its id from inside its block. */
+static void test_popover_closes_itself(void) {
+    printf("overlays: a popover's name reaches it from inside its block\n");
+    check_popover_self(POPOVER_SELF_CLOSE, "cui_popover_close inside the block");
+    check_popover_self(POPOVER_SELF_TOGGLE, "cui_popover_toggle inside the block");
+    check_popover_self(POPOVER_SELF_FROM_CHILD, "cui_popover_close inside a child popover");
+}
+
+typedef struct { bool child_built; cui_rect filters, open_child; } popover_twin_ctx;
+
+/** A popover "filters" whose block declares a child popover that is also named "filters". */
+static void build_popover_twin(cui_ctx *ui, void *u) {
+    popover_twin_ctx *t = u;
+    cui_column(ui, .pad = 20) {
+        if (cui_button(ui, "Filters")) cui_popover_toggle(ui, "filters");
+        t->filters = cui_last_rect(ui);
+        cui_popover(ui, "filters", .width = 240) {
+            if (cui_button(ui, "Open child")) cui_popover_open(ui, "filters");
+            t->open_child = cui_last_rect(ui);
+            cui_popover(ui, "filters") {
+                t->child_built = true;
+                cui_label(ui, "Child");
+            }
+        }
+    }
+}
+
+/** cui_popover_open inside a block opens a new child of the same name, not the popover around it. */
+static void test_popover_opens_same_named_child(void) {
+    printf("overlays: cui_popover_open inside a block opens a same-named child\n");
+    cui_ctx *ui = new_ctx();
+    popover_twin_ctx t = { 0 };
+    run(ui, build_popover_twin, &t, 2);
+    cui_vec2 c = center(t.filters);
+    click_at(ui, build_popover_twin, &t, c.x, c.y);
+    run(ui, build_popover_twin, &t, 10);
+    CHECK(cui_popover_is_open(ui, "filters") && !t.child_built);
+    c = center(t.open_child);
+    click_at(ui, build_popover_twin, &t, c.x, c.y);
+    run(ui, build_popover_twin, &t, 10);
+    CHECK(cui_popover_is_open(ui, "filters"));
+    CHECK(t.child_built);
+    cui_destroy(ui);
+}
+
 typedef struct { char tags[128]; char otp[8]; int max_tags, otp_done, held; cui_id tag_id, otp_id, hold_id; } extras_ctx;
 
 /** Use the same controls for ordinary editing and batched input. */
@@ -12902,6 +13025,8 @@ int main(void) {
     test_focus_id();
     test_focus_trap();
     test_modal_popup_focus_trap();
+    test_popover_closes_itself();
+    test_popover_opens_same_named_child();
     test_tag_limit_batch();
     test_tag_remove_keeps_hidden();
     test_extras();

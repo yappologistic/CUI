@@ -464,11 +464,17 @@ static void cui__state_gc(cui_ctx *ui) {
 /* Identity                                                                 */
 /* ------------------------------------------------------------------------ */
 
-static cui_id cui__seed(cui_ctx *ui) { return ui->id_depth ? ui->id_stack[ui->id_depth - 1] : 0x9E3779B9u; }
+/** The seed of the id scope that was current while the ID stack was depth entries deep. */
+static cui_id cui__seed_at(cui_ctx *ui, int depth) { return depth > 0 ? ui->id_stack[depth - 1] : 0x9E3779B9u; }
+static cui_id cui__seed(cui_ctx *ui) { return cui__seed_at(ui, ui->id_depth); }
 
-cui_id cui_make_id(cui_ctx *ui, const char *str) {
+cui_id cui_make_id(cui_ctx *ui, const char *str) { return cui__make_id_at(ui, str, ui->id_depth); }
+
+/** The id cui_make_id gave str while the ID stack was depth entries deep. depth is at most
+ * the current depth. */
+cui_id cui__make_id_at(cui_ctx *ui, const char *str, int depth) {
     const char *keep = str ? strstr(str, "###") : NULL;   /* "Label###id": the id ignores the visible part */
-    return cui__hash_str(keep ? keep : str, cui__seed(ui));
+    return cui__hash_str(keep ? keep : str, cui__seed_at(ui, depth));
 }
 
 void cui_push_id(cui_ctx *ui, const char *str) {
