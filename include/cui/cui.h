@@ -870,7 +870,8 @@ enum { CUI_TOUR_NONE = 0, CUI_TOUR_NEXT, CUI_TOUR_BACK, CUI_TOUR_DONE, CUI_TOUR_
 CUI_API int cui_tour_ex(cui_ctx *ui, const char *id, const cui_tour_step *steps, int count, int *step, const cui_tour_opts *opts);
 /* Open, close, toggle or read a popover by the id it began with, from its id scope. Close,
  * toggle and read also work from inside its block and from the popovers in it; open there
- * opens a popover of that id declared in the block. */
+ * opens a popover of that id declared in the block. Once that one exists, all four use it,
+ * also while it is closed. */
 CUI_API void cui_popover_open(cui_ctx *ui, const char *id);
 CUI_API void cui_popover_close(cui_ctx *ui, const char *id);
 CUI_API void cui_popover_toggle(cui_ctx *ui, const char *id);

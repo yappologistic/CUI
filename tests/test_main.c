@@ -4873,7 +4873,11 @@ static void test_popover_closes_itself(void) {
     check_popover_self(POPOVER_SELF_FROM_CHILD, "cui_popover_close inside a child popover");
 }
 
-typedef struct { bool child_built; cui_rect filters, open_child; } popover_twin_ctx;
+typedef struct {
+    bool child_built;
+    bool open_in_block;        /* cui_popover_is_open(ui, "filters") in the outer block */
+    cui_rect filters, parent_button, open_child;
+} popover_twin_ctx;
 
 /** A popover "filters" whose block declares a child popover that is also named "filters". */
 static void build_popover_twin(cui_ctx *ui, void *u) {
@@ -4882,6 +4886,9 @@ static void build_popover_twin(cui_ctx *ui, void *u) {
         if (cui_button(ui, "Filters")) cui_popover_toggle(ui, "filters");
         t->filters = cui_last_rect(ui);
         cui_popover(ui, "filters", .width = 240) {
+            cui_button(ui, "Parent");
+            t->parent_button = cui_last_rect(ui);
+            t->open_in_block = cui_popover_is_open(ui, "filters");
             if (cui_button(ui, "Open child")) cui_popover_open(ui, "filters");
             t->open_child = cui_last_rect(ui);
             cui_popover(ui, "filters") {
@@ -4892,7 +4899,8 @@ static void build_popover_twin(cui_ctx *ui, void *u) {
     }
 }
 
-/** cui_popover_open inside a block opens a new child of the same name, not the popover around it. */
+/** cui_popover_open inside a block opens a new child of the same name, not the popover around it.
+ * Once the child exists, the name in the block refers to the child, also while it is closed. */
 static void test_popover_opens_same_named_child(void) {
     printf("overlays: cui_popover_open inside a block opens a same-named child\n");
     cui_ctx *ui = new_ctx();
@@ -4906,7 +4914,15 @@ static void test_popover_opens_same_named_child(void) {
     click_at(ui, build_popover_twin, &t, c.x, c.y);
     run(ui, build_popover_twin, &t, 10);
     CHECK(cui_popover_is_open(ui, "filters"));
-    CHECK(t.child_built);
+    CHECK(t.child_built && t.open_in_block);
+
+    /* once the child exists, the name in the block means the child, also after it closes */
+    c = center(t.parent_button);
+    click_at(ui, build_popover_twin, &t, c.x, c.y);
+    t.child_built = false;
+    run(ui, build_popover_twin, &t, 10);
+    CHECK(cui_popover_is_open(ui, "filters") && !t.child_built);
+    CHECK(!t.open_in_block);
     cui_destroy(ui);
 }
 
