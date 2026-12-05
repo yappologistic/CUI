@@ -4813,16 +4813,15 @@ static void build_popover_self(cui_ctx *ui, void *u) {
                 cui_popover(ui, "more") {
                     apply = cui_button(ui, "Apply");
                     t->apply = cui_last_rect(ui);
+                    if (apply) cui_popover_close(ui, "filters");   /* inside the child's scope */
                 }
             } else {
                 apply = cui_button(ui, "Apply");
                 t->apply = cui_last_rect(ui);
+                if (apply && t->mode == POPOVER_SELF_TOGGLE) cui_popover_toggle(ui, "filters");
+                else if (apply) cui_popover_close(ui, "filters");
             }
-            if (apply) {
-                t->applied++;
-                if (t->mode == POPOVER_SELF_TOGGLE) cui_popover_toggle(ui, "filters");
-                else cui_popover_close(ui, "filters");
-            }
+            if (apply) t->applied++;
         }
     }
 }
