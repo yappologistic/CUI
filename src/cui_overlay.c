@@ -697,7 +697,6 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
     if (is_open && !persistent && topmost) {
         /* while a text field has focus, the first Esc leaves the field */
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE) && !ui->edit_prev) { *open = false; ui->kpressed[CUI_KEY_ESCAPE] = 0; }
-        if (ui->mreleased[0] && ui->hot == scrim_id && ui->active == scrim_id) *open = false;
     }
     if (is_open && (!ui->modal.id || z > ui->modal.z)) {
         ui->modal = (cui_modal_layer){ id, z };
@@ -705,7 +704,8 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
         if (st->opened == ui->frame && ui->focus_visible) ui->focus = 0;
     }
     if (is_open && kind == 0 && grip) cui__dialog_grip(ui, st, id, scrim_id, grip);
-    cui__interact(ui, scrim_id, 0);
+    cui_interact scrim_r = cui__interact(ui, scrim_id, 0);
+    if (is_open && !persistent && topmost && scrim_r.clicked && !scrim_r.keyboard_activate) *open = false;
     int root = cui__float_begin(ui, id, z, 0, CUI__PLACE_FULL, 0);
     cui_node *rn = &ui->nodes[root];
     rn->id = scrim_id;
@@ -1628,10 +1628,10 @@ int cui_command_palette(cui_ctx *ui, bool *open, const cui_command *cmds, int co
     cui_id scrim_id = id ^ 0x5C819u;
     if (is_open) {
         if (cui_key_pressed(ui, CUI_KEY_ESCAPE)) { *open = false; ui->kpressed[CUI_KEY_ESCAPE] = 0; }
-        if (ui->mreleased[0] && ui->hot == scrim_id && ui->active == scrim_id) *open = false;
     }
+    cui_interact scrim_r = cui__interact(ui, scrim_id, 0);
+    if (is_open && scrim_r.clicked && !scrim_r.keyboard_activate) *open = false;
     is_open = open && *open && !cui_is_disabled(ui);
-    cui__interact(ui, scrim_id, 0);
     if (is_open) ui->modal = (cui_modal_layer){ id, 0x7FFF0000 };
     int root = cui__float_begin(ui, id, 0x7FFF0000, 0, CUI__PLACE_FULL, 0);
     cui_node *rn = &ui->nodes[root];

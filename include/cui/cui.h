@@ -618,6 +618,20 @@ CUI_API bool cui_last_hovered(cui_ctx *ui);
 CUI_API bool cui_is_disabled(cui_ctx *ui);
 CUI_API void cui_push_disabled(cui_ctx *ui, bool disabled);
 CUI_API void cui_pop_disabled(cui_ctx *ui);
+/* Trigger click actions on left mouse press instead of release (default: false).
+ * Persists across frames. Drag-capable controls (sliders, swipe rows, scrub
+ * numbers, canvases) still wait for release so dragging and clicking stay
+ * distinct. */
+CUI_API void cui_set_click_on_press(cui_ctx *ui, bool enabled);
+/* Whether click actions currently trigger on left mouse press (top of the
+ * click-on-press scope stack, or the global setting if no scope is active). */
+CUI_API bool cui_is_click_on_press(cui_ctx *ui);
+/* Override click-on-press for the following widgets until the matching
+ * cui_pop_click_on_press (or use cui_click_on_press_scope). Overrides work in
+ * both directions (true inside false, or false inside true). */
+CUI_API void cui_push_click_on_press(cui_ctx *ui, bool enabled);
+/* End the most recent cui_push_click_on_press override. */
+CUI_API void cui_pop_click_on_press(cui_ctx *ui);
 /* Restrict Tab / Shift+Tab navigation to widgets built inside the active scope
  * (for example, the focused pane in a multi-pane workspace). An inactive scope
  * and its descendants remain clickable but outside the Tab order. With no active
@@ -5487,6 +5501,7 @@ CUI_API const cui_draw_data *cui_get_draw_data(cui_ctx *ui);
 #define cui_split(ui, id, ratio, ...) CUI__SCOPE(cui_split_begin((ui), (id), (ratio), CUI__OPTS(cui_split_opts, __VA_ARGS__)), cui_split_end(ui))
 #define cui_id_scope(ui, str)   CUI__SCOPE(cui_push_id((ui), (str)), cui_pop_id(ui))
 #define cui_disabled_scope(ui, d) CUI__SCOPE(cui_push_disabled((ui), (d)), cui_pop_disabled(ui))
+#define cui_click_on_press_scope(ui, on) CUI__SCOPE(cui_push_click_on_press((ui), (on)), cui_pop_click_on_press(ui))
 #define cui_focus_scope(ui, id, active) CUI__SCOPE(cui_push_focus_scope((ui), (id), (active)), cui_pop_focus_scope(ui))
 
 #define cui_text(ui, text, ...)             cui_text_ex((ui), (text), CUI__OPTS(cui_text_opts, __VA_ARGS__))

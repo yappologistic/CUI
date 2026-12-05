@@ -86,6 +86,8 @@ Components are grouped by family, one family per file, so a change to one compon
 
 **Floating layers.** Popovers, menus, dialogs and tooltips are nodes in their own floating roots, painted after the main tree, with their own hit testing and focus scope.
 
+**Interaction.** Components read pointer and keyboard state through `cui__interact` (`cui_core.c`) against last frame's hit list. By default `r.clicked` fires on left mouse release when the active control is still hovered; when `cui_is_click_on_press(ui)` is true and `CUI_IF_DRAG` is not set, `r.clicked` fires on press instead and sets `ui->active_clicked` so the matching release does not fire a second time.
+
 **Containers being built.** A begin/end component (`cui_table_begin_ex`, `cui_data_grid_begin`, `cui_kanban_begin`...) keeps what its items need in frame memory and points `ui->building.<name>` at it until its `_end`.
 
 ## How a component is written

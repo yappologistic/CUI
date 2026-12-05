@@ -564,6 +564,8 @@ struct cui_ctx {
     int auto_counter[CUI_ID_STACK];
     int disabled_depth;
     bool disabled_stack[32]; int disabled_n;
+    bool click_on_press;
+    bool click_on_press_stack[32]; int click_on_press_n;
 
     /* state store (open addressing over chained entries) */
     cui_state_entry *states; int state_count, state_cap;
@@ -576,6 +578,7 @@ struct cui_ctx {
     cui_id hot, hot_layer;          /* topmost interactive item under the mouse */
     cui_id scroll_target;           /* topmost scroll area under the mouse */
     cui_id active;                  /* item being pressed/dragged */
+    bool active_clicked;            /* active press already fired r.clicked */
     cui_id focus;                   /* keyboard focus */
     bool focus_visible;             /* focus came from the keyboard */
     cui_id focus_next_request;

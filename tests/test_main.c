@@ -12746,6 +12746,219 @@ static void test_punctuation_keys(void) {
     cui_destroy(ui);
 }
 
+typedef struct {
+    bool global_press;
+    int inherit_clicks;
+    int press_scope_clicks;
+    int release_scope_clicks;
+    int toggle_events;
+    float scrub_val;
+    int menu_picks;
+    bool menu_open_seen;
+    bool dialog_open;
+    cui_id id_inherit, id_press, id_release, id_toggle, id_scrub, id_menu, id_dialog_panel;
+} click_on_press_ctx;
+
+static void build_click_on_press(cui_ctx *ui, void *u) {
+    click_on_press_ctx *c = u;
+    cui_set_click_on_press(ui, c->global_press);
+    cui_column(ui, .pad = 16, .gap = 8, .width = CUI_FILL) {
+        if (cui_button(ui, "Inherit")) c->inherit_clicks++;
+        c->id_inherit = cui_last_id(ui);
+
+        cui_click_on_press_scope(ui, true) {
+            if (cui_button(ui, "Force Press")) c->press_scope_clicks++;
+            c->id_press = cui_last_id(ui);
+        }
+
+        cui_click_on_press_scope(ui, false) {
+            if (cui_button(ui, "Force Release")) c->release_scope_clicks++;
+            c->id_release = cui_last_id(ui);
+        }
+
+        if (cui_switch(ui, "Global Press", &c->global_press)) {
+            c->toggle_events++;
+            cui_set_click_on_press(ui, c->global_press);
+        }
+        c->id_toggle = cui_last_id(ui);
+
+        cui_scrub(ui, "Scrub", &c->scrub_val, 0, 100, .step = 1);
+        c->id_scrub = cui_last_id(ui);
+
+        c->menu_open_seen = false;
+        cui_menu(ui, "Actions") {
+            c->menu_open_seen = true;
+            if (cui_menu_item(ui, "Run")) c->menu_picks++;
+        }
+        c->id_menu = cui_make_id(ui, "Actions");
+    }
+    cui_dialog(ui, "Modal", &c->dialog_open, .resizable = true) {
+        cui_text(ui, "Dialog body");
+    }
+    c->id_dialog_panel = (cui_make_id(ui, "Modal") ^ 0xD1A106u) ^ 0x9A4Eu;
+}
+
+static void test_click_on_press(void) {
+    printf("interaction: click-on-press global, scope, drag and overlay edge cases\n");
+    cui_ctx *ui = new_ctx();
+    click_on_press_ctx c = { .scrub_val = 50.0f };
+    CHECK(!cui_is_click_on_press(ui));
+    run(ui, build_click_on_press, &c, 2);
+
+    /* Nested scope sanity */
+    cui_begin_frame(ui, 1.0f / 60.0f);
+    cui_set_click_on_press(ui, false);
+    CHECK(!cui_is_click_on_press(ui));
+    cui_click_on_press_scope(ui, true) {
+        CHECK(cui_is_click_on_press(ui));
+        cui_click_on_press_scope(ui, false) {
+            CHECK(!cui_is_click_on_press(ui));
+            cui_click_on_press_scope(ui, true) {
+                CHECK(cui_is_click_on_press(ui));
+            }
+            CHECK(!cui_is_click_on_press(ui));
+        }
+        CHECK(cui_is_click_on_press(ui));
+    }
+    CHECK(!cui_is_click_on_press(ui));
+    cui_end_frame(ui);
+
+    /* Global = false: Inherit waits for release, Force Press fires on press */
+    cui_vec2 p_inh = center(rect_of(ui, c.id_inherit));
+    cui_input_mouse_move(ui, p_inh.x, p_inh.y);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.inherit_clicks == 0);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.inherit_clicks == 1);
+
+    cui_vec2 p_pre = center(rect_of(ui, c.id_press));
+    cui_input_mouse_move(ui, p_pre.x, p_pre.y);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.press_scope_clicks == 1);
+    /* Releasing inside must not double-fire */
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.press_scope_clicks == 1);
+
+    /* Global = true: Inherit fires on press, Force Release waits for release */
+    c.global_press = true;
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_move(ui, p_inh.x, p_inh.y);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.inherit_clicks == 2);
+    /* Dragging off and releasing outside must not fire again */
+    cui_input_mouse_move(ui, 750, 550);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.inherit_clicks == 2);
+    /* Same-frame press + release fires exactly once */
+    cui_input_mouse_move(ui, p_inh.x, p_inh.y);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.inherit_clicks == 3);
+
+    cui_vec2 p_rel = center(rect_of(ui, c.id_release));
+    cui_input_mouse_move(ui, p_rel.x, p_rel.y);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.release_scope_clicks == 0);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.release_scope_clicks == 1);
+
+    /* Self-toggling switch: turning global_press OFF on press must NOT re-trigger on release */
+    cui_vec2 p_tog = center(rect_of(ui, c.id_toggle));
+    cui_input_mouse_move(ui, p_tog.x, p_tog.y);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(!c.global_press);
+    CHECK(c.toggle_events == 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(!c.global_press);
+    CHECK(c.toggle_events == 1);
+
+    /* CUI_IF_DRAG protection: cui_scrub still drags when global_press is true */
+    c.global_press = true;
+    run(ui, build_click_on_press, &c, 1);
+    cui_vec2 p_scr = center(rect_of(ui, c.id_scrub));
+    cui_input_mouse_move(ui, p_scr.x, p_scr.y);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(!cui_wants_keyboard(ui));
+    cui_input_mouse_move(ui, p_scr.x + 15.0f, p_scr.y);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.scrub_val > 50.0f);
+    CHECK(!cui_wants_keyboard(ui));
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(!cui_wants_keyboard(ui));
+    /* Stationary click on scrub enters edit mode on release */
+    cui_input_mouse_move(ui, p_scr.x, p_scr.y);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(!cui_wants_keyboard(ui));
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 2);
+    CHECK(cui_wants_keyboard(ui));
+    cui_input_key(ui, CUI_KEY_ESCAPE, true, 0);
+    cui_input_key(ui, CUI_KEY_ESCAPE, false, 0);
+    run(ui, build_click_on_press, &c, 2);
+
+    /* Menu opens on press and stays open */
+    cui_vec2 p_menu = center(rect_of(ui, c.id_menu));
+    cui_input_mouse_move(ui, p_menu.x, p_menu.y);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.menu_open_seen);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.menu_open_seen);
+    cui_input_key(ui, CUI_KEY_ESCAPE, true, 0);
+    cui_input_key(ui, CUI_KEY_ESCAPE, false, 0);
+    run(ui, build_click_on_press, &c, 2);
+
+    /* Dialog scrim closes on press when global_press is true, but border resize does NOT close it */
+    c.dialog_open = true;
+    run(ui, build_click_on_press, &c, 45);   /* let dialog spring settle so resize edge is active */
+    cui_rect dp = rect_of(ui, c.id_dialog_panel);
+    CHECK(dp.w > 100 && dp.h > 40);
+    /* Press right edge to resize: must stay open */
+    cui_input_mouse_move(ui, dp.x + dp.w + 2.0f, dp.y + dp.h * 0.5f);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.dialog_open);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(c.dialog_open);
+    /* Press far on scrim: closes immediately on press */
+    cui_input_mouse_move(ui, 8.0f, 8.0f);
+    run(ui, build_click_on_press, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_click_on_press, &c, 1);
+    CHECK(!c.dialog_open);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_click_on_press, &c, 1);
+
+    cui_destroy(ui);
+}
+
 /** Share one software renderer across the test contexts and return a failing
  * exit status to CTest if any check in the suite fails. */
 int main(void) {
@@ -12930,6 +13143,7 @@ int main(void) {
     test_number_roll();
     test_long_number_roll();
     test_punctuation_keys();
+    test_click_on_press();
     test_stress();
     test_atlas_pressure();
     cui_sw_destroy(g_sw);

@@ -496,6 +496,16 @@ void cui_push_disabled(cui_ctx *ui, bool d) {
 void cui_pop_disabled(cui_ctx *ui) {
     if (ui->disabled_n > 0 && ui->disabled_stack[--ui->disabled_n]) ui->disabled_depth--;
 }
+void cui_set_click_on_press(cui_ctx *ui, bool enabled) { ui->click_on_press = enabled; }
+bool cui_is_click_on_press(cui_ctx *ui) {
+    return ui->click_on_press_n > 0 ? ui->click_on_press_stack[ui->click_on_press_n - 1] : ui->click_on_press;
+}
+void cui_push_click_on_press(cui_ctx *ui, bool enabled) {
+    if (ui->click_on_press_n < 32) ui->click_on_press_stack[ui->click_on_press_n++] = enabled;
+}
+void cui_pop_click_on_press(cui_ctx *ui) {
+    if (ui->click_on_press_n > 0) ui->click_on_press_n--;
+}
 
 /* ------------------------------------------------------------------------ */
 /* Input                                                                    */
@@ -961,7 +971,7 @@ cui_interact cui__interact(cui_ctx *ui, cui_id id, int flags) {
     memset(&r, 0, sizeof r);
     if (cui_is_disabled(ui)) {
         if (ui->focus == id) ui->focus = 0;
-        if (ui->active == id) ui->active = 0;
+        if (ui->active == id) { ui->active = 0; ui->active_clicked = false; }
         return r;
     }
     if (flags & CUI_IF_FOCUSABLE) {
@@ -974,19 +984,25 @@ cui_interact cui__interact(cui_ctx *ui, cui_id id, int flags) {
         if (ui->focus_next_request == id) { ui->focus = id; ui->focus_next_request = 0; }
     }
     bool hovered = ui->hot == id && (ui->active == 0 || ui->active == id);
+    bool click_on_press = cui_is_click_on_press(ui) && !(flags & CUI_IF_DRAG);
     r.hovered = hovered;
     if (hovered && ui->mpressed[CUI_MOUSE_LEFT]) {
         ui->active = id;
+        ui->active_clicked = false;
         if (flags & CUI_IF_FOCUSABLE) { ui->focus = id; ui->focus_visible = false; }
         else if (!(flags & CUI_IF_KEEP_FOCUS)) { ui->focus = 0; }
         if (ui->click_count >= 2) r.double_clicked = true;
+        if (click_on_press) {
+            r.clicked = true;
+            ui->active_clicked = true;
+        }
     }
     if (hovered && ui->mpressed[CUI_MOUSE_RIGHT]) r.right_clicked = true;
     r.active = ui->active == id;
     r.pressed = r.active && (ui->mdown[CUI_MOUSE_LEFT] || ui->mpressed[CUI_MOUSE_LEFT]) && (hovered || (flags & CUI_IF_DRAG));
     if (ui->active == id && ui->mreleased[CUI_MOUSE_LEFT]) {
         r.released = true;
-        if (hovered) r.clicked = true;
+        if (hovered && !ui->active_clicked) r.clicked = true;
     }
     r.focused = ui->focus == id;
     if (r.focused && (flags & CUI_IF_COMPONENT_INPUT)) ui->component_input.focus_owner = id;
@@ -1116,7 +1132,7 @@ void cui_begin_frame(cui_ctx *ui, float dt) {
     ui->focus_scope_depth = 0;
 
     cui__compute_hot(ui);
-    if (ui->active && !ui->mdown[0] && !ui->mreleased[0] && !ui->mpressed[0]) ui->active = 0;
+    if (ui->active && !ui->mdown[0] && !ui->mreleased[0] && !ui->mpressed[0]) { ui->active = 0; ui->active_clicked = false; }
 
     /* Tab navigation (uses last frame's focus order; stays inside an open modal).
      * Ctrl+Tab is left to the app: it switches documents, as in a browser. */
@@ -1137,6 +1153,7 @@ void cui_begin_frame(cui_ctx *ui, float dt) {
     ui->auto_counter[0] = 0;
     ui->disabled_depth = 0;
     ui->disabled_n = 0;
+    ui->click_on_press_n = 0;
     ui->layer_depth = 0;
     ui->current_layer = 0;
     ui->last_node = -1;
