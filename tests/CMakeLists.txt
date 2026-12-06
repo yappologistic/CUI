@@ -61,9 +61,11 @@ if(CUI_WITH_APP)
         find_package(X11 QUIET)
         if(X11_FOUND)
             target_compile_definitions(cui_app_smoke PRIVATE CUI_SMOKE_X11)
-            # asks SDL2 or GLFW which window system it picked
+            # asks SDL2, SDL3 or GLFW which window system it picked
             if(CUI_BACKEND STREQUAL "sdl2")
                 target_compile_definitions(cui_app_smoke PRIVATE CUI_SMOKE_SDL2)
+            elseif(CUI_BACKEND STREQUAL "sdl3")
+                target_compile_definitions(cui_app_smoke PRIVATE CUI_SMOKE_SDL3)
             elseif(CUI_BACKEND STREQUAL "glfw")
                 target_compile_definitions(cui_app_smoke PRIVATE CUI_SMOKE_GLFW)
             endif()

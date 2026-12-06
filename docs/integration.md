@@ -132,7 +132,7 @@ iOS backends do the latter).
 
 ## Using the built-in backends with your loop
 
-The SDL2 and GLFW backends are complete `cui_app` implementations (`-DCUI_PLATFORM=sdl2` or `glfw`). Read `src/platform/cui_app_sdl2.c` for a compact, real example of the integration above: about 250 lines including the key map.
+The SDL2, SDL3 and GLFW backends are complete `cui_app` implementations (`-DCUI_PLATFORM=sdl2`, `sdl3` or `glfw`). Read `src/platform/cui_app_sdl2.c` for a compact, real example of the integration above: about 250 lines including the key map.
 
 ## Renderers
 
