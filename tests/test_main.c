@@ -4730,6 +4730,87 @@ static void test_focus_trap(void) {
     cui_destroy(ui);
 }
 
+typedef struct { bool open, hide_opener, focus_other_on_close, sheet; cui_id opener, other, done; } return_focus_ctx;
+static void build_return_focus(cui_ctx *ui, void *u) {
+    return_focus_ctx *t = u;
+    cui_column(ui, .pad = 20) {
+        if (!t->hide_opener) {
+            if (cui_button(ui, "Open")) t->open = true;
+            t->opener = cui_last_id(ui);
+        }
+        cui_button(ui, "Other");
+        t->other = cui_last_id(ui);
+    }
+    if (t->sheet) {
+        cui_sheet(ui, "Return sheet", &t->open) { cui_text(ui, "Side"); }
+        return;
+    }
+    cui_dialog(ui, "Return", &t->open) {
+        if (cui_button(ui, "Done")) {
+            t->open = false;
+            if (t->focus_other_on_close) cui_focus_id(ui, t->other);
+        }
+        t->done = cui_last_id(ui);
+    }
+}
+
+/* Tab to Open, press Enter, and let the dialog finish opening. */
+static void return_focus_open(cui_ctx *ui, return_focus_ctx *t) {
+    run(ui, build_return_focus, t, 2);
+    for (int i = 0; i < 4 && cui_focused_id(ui) != t->opener; i++) key(ui, build_return_focus, t, CUI_KEY_TAB, 0);
+    CHECK(cui_focus_visible(ui, t->opener));
+    key(ui, build_return_focus, t, CUI_KEY_ENTER, 0);
+    run(ui, build_return_focus, t, 20);
+    CHECK(t->open);
+}
+
+static void test_dialog_returns_focus(void) {
+    printf("overlays: closing a dialog returns the focus to the control that had it\n");
+    cui_ctx *ui = new_ctx();
+    return_focus_ctx t = { 0 };
+    /* Esc after Tab moved the focus into the dialog */
+    return_focus_open(ui, &t);
+    key(ui, build_return_focus, &t, CUI_KEY_TAB, 0);
+    CHECK(cui_focused_id(ui) != 0 && cui_focused_id(ui) != t.opener);
+    key(ui, build_return_focus, &t, CUI_KEY_ESCAPE, 0);
+    run(ui, build_return_focus, &t, 20);
+    CHECK(!t.open && cui_focus_visible(ui, t.opener));
+    /* Esc while the focus is still cleared from opening */
+    return_focus_open(ui, &t);
+    CHECK(cui_focused_id(ui) == 0);
+    key(ui, build_return_focus, &t, CUI_KEY_ESCAPE, 0);
+    run(ui, build_return_focus, &t, 20);
+    CHECK(!t.open && cui_focus_visible(ui, t.opener));
+    /* the focus the app moves on closing stays where the app put it */
+    t.focus_other_on_close = true;
+    return_focus_open(ui, &t);
+    for (int i = 0; i < 4 && cui_focused_id(ui) != t.done; i++) key(ui, build_return_focus, &t, CUI_KEY_TAB, 0);
+    CHECK(cui_focused_id(ui) == t.done);
+    key(ui, build_return_focus, &t, CUI_KEY_ENTER, 0);
+    run(ui, build_return_focus, &t, 20);
+    CHECK(!t.open && cui_focused_id(ui) == t.other);
+    cui_destroy(ui);
+
+    /* an opener that is gone when the dialog closes does not get the focus */
+    ui = new_ctx();
+    t = (return_focus_ctx){ 0 };
+    return_focus_open(ui, &t);
+    t.hide_opener = true;
+    key(ui, build_return_focus, &t, CUI_KEY_ESCAPE, 0);
+    run(ui, build_return_focus, &t, 20);
+    CHECK(!t.open && cui_focused_id(ui) != t.opener);
+    cui_destroy(ui);
+
+    /* a sheet is a modal too */
+    ui = new_ctx();
+    t = (return_focus_ctx){ .sheet = true };
+    return_focus_open(ui, &t);
+    key(ui, build_return_focus, &t, CUI_KEY_ESCAPE, 0);
+    run(ui, build_return_focus, &t, 40);
+    CHECK(!t.open && cui_focus_visible(ui, t.opener));
+    cui_destroy(ui);
+}
+
 typedef enum {
     POPUP_FOCUS_NONE, POPUP_FOCUS_DIALOG, POPUP_FOCUS_PARENT,
     POPUP_FOCUS_CHILD, POPUP_FOCUS_OUTSIDE
@@ -12901,6 +12982,7 @@ int main(void) {
     test_menu();
     test_focus_id();
     test_focus_trap();
+    test_dialog_returns_focus();
     test_modal_popup_focus_trap();
     test_tag_limit_batch();
     test_tag_remove_keeps_hidden();

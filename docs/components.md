@@ -438,7 +438,7 @@ cui_dialog(ui, "Edit profile", &open, .description = "Changes are visible to you
 }
 ```
 
-Tab and Shift-Tab cycle through the dialog and its open popovers, including nested popovers.
+Tab and Shift-Tab cycle through the dialog and its open popovers, including nested popovers. When the dialog closes, the focus goes back to the control that had it when the dialog opened, unless your code or the user moved it out of the dialog, or that control is no longer built.
 
 Modal: the scrim blocks everything behind it. Esc, the close button or a click on the scrim close it, unless `persistent`. Options: `description`, `width` (440), `no_close_button`, `persistent`, `draggable`, `resizable`. Opens with a fade and a scale from 0.96, closes faster than it opens.
 
@@ -464,7 +464,7 @@ Content scrolls.
 
 `open` is your `bool`: the sheet shows while it is true, and the close button, a click on the dimmed window behind and the close key set it to false. Call `cui_sheet` on every frame, not inside the `if` that opens it. The block runs while the sheet is on screen, which includes the slide out after `open` turns false. `side` is `CUI_SIDE_RIGHT` (the default), `CUI_SIDE_LEFT`, `CUI_SIDE_BOTTOM` or `CUI_SIDE_TOP`. `size` is the width in points for a left or right sheet and the height for a top or bottom one; it defaults to 400. `description` adds a line under the title, and the title is also the sheet's identity. Use a sheet for detail beside the page, and a dialog for a short decision.
 
-Keyboard: Tab stays inside the open sheet, and Esc closes it.
+Keyboard: Tab stays inside the open sheet, and Esc closes it. Closing it gives the focus back to the control that had it, as a dialog does.
 
 ## Toast
 

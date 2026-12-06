@@ -573,9 +573,11 @@ static void cui__tooltip_render(cui_ctx *ui) {
 
 /* A dialog the user may move and resize keeps its offset from the centre and
  * its size here; grab is what the pointer is holding (CUI__GRAB_*) and the
- * rest is where the grab began. */
+ * rest is where the grab began. opener is the control that had the focus
+ * when the modal opened, which gets it back when the modal closes. */
 typedef struct {
     cui_spring t; uint64_t opened; bool was_open; int z;
+    cui_id opener;
     float dx, dy, w, h;
     int grab;
     float gx, gy, x0, y0, w0, h0;
@@ -671,6 +673,24 @@ static void cui__dialog_grip(cui_ctx *ui, cui__modal_state *st, cui_id id, cui_i
     st->dy = cui__clampf(st->dy, -my, my);
 }
 
+/* Where `id` is in the last frame's focus order, or -1 when it was not built. */
+static int cui__prev_focus_index(cui_ctx *ui, cui_id id) {
+    for (int i = 0; i < ui->prev_focus_count; i++) if (ui->prev_focus_order[i].id == id) return i;
+    return -1;
+}
+
+/* On the frame a modal closes, give the focus back to the control that had it
+ * when the modal opened, as platform dialogs do. The focus stays where it is
+ * when the app or the user moved it out of the modal, and when the opener is
+ * no longer built. */
+static void cui__modal_return_focus(cui_ctx *ui, cui_id modal, cui_id opener) {
+    if (ui->focus) {
+        int i = cui__prev_focus_index(ui, ui->focus);
+        if (i < 0 || !cui__layer_in_modal(ui, ui->prev_focus_order[i].layer, modal)) return;
+    }
+    if (opener && cui__prev_focus_index(ui, opener) >= 0) ui->focus = opener;
+}
+
 
 static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *open, const char *description, float width,
                              bool persistent, bool close_button, int kind, cui_side side, int grip) {
@@ -679,7 +699,9 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
     if (is_open && !st->was_open) {
         st->opened = ui->frame; st->z = 1000 + ++ui->layer_seq;
         st->dx = st->dy = st->w = st->h = 0; st->grab = 0;   /* a dialog opens centred at its own size */
+        st->opener = ui->focus;
     }
+    if (!is_open && st->was_open) cui__modal_return_focus(ui, id, st->opener);
     st->was_open = is_open;
     float target = is_open ? 1.0f : 0.0f;
     if (is_open) {
