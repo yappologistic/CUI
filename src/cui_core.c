@@ -516,10 +516,12 @@ bool cui_is_click_on_press(cui_ctx *ui) {
     return ui->click_on_press_n > 0 ? ui->click_on_press_stack[ui->click_on_press_n - 1] : ui->click_on_press;
 }
 void cui_push_click_on_press(cui_ctx *ui, bool enabled) {
-    if (ui->click_on_press_n < 32) ui->click_on_press_stack[ui->click_on_press_n++] = enabled;
+    if (ui->click_on_press_n < CUI_COUNTOF(ui->click_on_press_stack)) ui->click_on_press_stack[ui->click_on_press_n++] = enabled;
+    else ui->click_on_press_overflow++;
 }
 void cui_pop_click_on_press(cui_ctx *ui) {
-    if (ui->click_on_press_n > 0) ui->click_on_press_n--;
+    if (ui->click_on_press_overflow > 0) ui->click_on_press_overflow--;
+    else if (ui->click_on_press_n > 0) ui->click_on_press_n--;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -1171,6 +1173,7 @@ void cui_begin_frame(cui_ctx *ui, float dt) {
     ui->disabled_depth = 0;
     ui->disabled_n = 0;
     ui->click_on_press_n = 0;
+    ui->click_on_press_overflow = 0;
     ui->layer_depth = 0;
     ui->current_layer = 0;
     ui->last_node = -1;

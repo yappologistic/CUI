@@ -38,6 +38,8 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Click-on-press scopes keep their parent mode when pushes exceed the 32-entry stack and are later popped; skipped pushes reset each frame ([#188](https://github.com/yappologistic/CUI/issues/188)).
+
 - Popover: inside a popover's block, and inside the popovers in it, `cui_popover_close`, `cui_popover_toggle` and `cui_popover_is_open` find that popover by its id, so an Apply button in the block closes it, as in the documented example. They looked the id up in the block's own scope: the popover stayed open and read as closed ([#183](https://github.com/yappologistic/CUI/pull/183)).
 - A tooltip longer than 255 bytes ends before a character that does not fit whole. It ended in that character's first bytes, which a font with a replacement character drew as `U+FFFD` ([#181](https://github.com/yappologistic/CUI/pull/181)).
 - A candlestick chart focused with Tab keeps drawing its candles with the focus ring around them; it drew only the ring.

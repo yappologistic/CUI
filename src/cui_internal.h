@@ -575,6 +575,7 @@ struct cui_ctx {
     bool disabled_stack[32]; int disabled_n;
     bool click_on_press;
     bool click_on_press_stack[32]; int click_on_press_n;
+    int click_on_press_overflow;   /* skipped scopes still need matching pops */
 
     /* state store (open addressing over chained entries) */
     cui_state_entry *states; int state_count, state_cap;

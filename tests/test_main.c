@@ -13277,6 +13277,44 @@ static void build_click_on_press(cui_ctx *ui, void *u) {
     c->id_dialog_panel = (cui_make_id(ui, "Modal") ^ 0xD1A106u) ^ 0x9A4Eu;
 }
 
+static void test_click_on_press_scope_overflow(void) {
+    printf("interaction: overflowing click-on-press scopes keep the parent mode\n");
+    cui_ctx *ui = new_ctx();
+    for (int mode = 0; mode < 2; mode++) {
+        bool base = mode != 0;
+        cui_set_click_on_press(ui, base);
+        cui_begin_frame(ui, 0);
+        for (int i = 0; i < 31; i++) cui_push_click_on_press(ui, base);
+        cui_push_click_on_press(ui, !base);
+        CHECK(cui_is_click_on_press(ui) == !base);
+        cui_push_click_on_press(ui, base);
+        cui_push_click_on_press(ui, base);
+        CHECK(cui_is_click_on_press(ui) == !base);
+        cui_pop_click_on_press(ui);
+        CHECK(cui_is_click_on_press(ui) == !base);
+        cui_pop_click_on_press(ui);
+        CHECK(cui_is_click_on_press(ui) == !base);
+        cui_pop_click_on_press(ui);
+        CHECK(cui_is_click_on_press(ui) == base);
+        /* After unwinding the overflow, a new scope must work normally. */
+        cui_push_click_on_press(ui, !base);
+        CHECK(cui_is_click_on_press(ui) == !base);
+        cui_pop_click_on_press(ui);
+        for (int i = 0; i < 32; i++) cui_pop_click_on_press(ui);
+        CHECK(cui_is_click_on_press(ui) == base);
+        for (int i = 0; i < 40; i++) cui_push_click_on_press(ui, !base);
+        cui_end_frame(ui);
+        /* An unfinished overflow cannot consume the next frame's pops. */
+        cui_begin_frame(ui, 0);
+        CHECK(cui_is_click_on_press(ui) == base);
+        cui_push_click_on_press(ui, !base);
+        cui_pop_click_on_press(ui);
+        CHECK(cui_is_click_on_press(ui) == base);
+        cui_end_frame(ui);
+    }
+    cui_destroy(ui);
+}
+
 static void test_click_on_press(void) {
     printf("interaction: click-on-press global, scope, drag and overlay edge cases\n");
     cui_ctx *ui = new_ctx();
@@ -13659,6 +13697,7 @@ int main(void) {
     test_long_number_roll();
     test_punctuation_keys();
     test_click_on_press();
+    test_click_on_press_scope_overflow();
     test_stress();
     test_atlas_pressure();
     cui_sw_destroy(g_sw);

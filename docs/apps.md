@@ -165,6 +165,8 @@ cui_click_on_press_scope(ui, false) {
 
 Scopes nest and override in both directions (`true` inside `false` as well as `false` inside `true`), and `cui_is_click_on_press(ui)` reports the active mode at the current point in the frame.
 
+The scope stack holds 32 overrides. Further pushes keep the deepest stored mode; their matching pops leave that mode intact. Scope state resets at the next frame, while the global setting persists.
+
 Details and edge cases:
 
 - **No double-firing.** Once a press triggers an action, releasing the mouse button does not trigger a second click, even if the action itself flips `cui_set_click_on_press` or swaps the button in place (such as a Start/Stop toggle or a two-step `cui_confirm_button`).

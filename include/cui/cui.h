@@ -628,7 +628,8 @@ CUI_API void cui_set_click_on_press(cui_ctx *ui, bool enabled);
 CUI_API bool cui_is_click_on_press(cui_ctx *ui);
 /* Override click-on-press for the following widgets until the matching
  * cui_pop_click_on_press (or use cui_click_on_press_scope). Overrides work in
- * both directions (true inside false, or false inside true). */
+ * both directions (true inside false, or false inside true). Up to 32 overrides
+ * fit; further pushes keep the current mode and still require matching pops. */
 CUI_API void cui_push_click_on_press(cui_ctx *ui, bool enabled);
 /* End the most recent cui_push_click_on_press override. */
 CUI_API void cui_pop_click_on_press(cui_ctx *ui);
