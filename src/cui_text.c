@@ -435,6 +435,8 @@ static bool cui__iter_next(cui__glyph_iter *it) {
 #ifdef CUI_TEXT_SHAPING
 bool cui__text_has_rtl(const char *text, int len) {
     for (int p = 0; p < len;) {
+        unsigned char c = (unsigned char)text[p];
+        if (c < 0x80u) { p++; continue; }
         uint32_t cp;
         p += cui__utf8_decode(text + p, len - p, &cp);
         if ((cp >= 0x590 && cp <= 0x8ff) || (cp >= 0xfb1d && cp <= 0xfdff) ||

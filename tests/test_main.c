@@ -3402,7 +3402,7 @@ static void build_table_focus(cui_ctx *ui, void *user) {
 typedef struct { bool plain; } plain_data_ctx;
 static void build_plain_data(cui_ctx *ui, void *user) {
     plain_data_ctx *c = user;
-    static const cui_table_column cols[] = { { "Name" }, { "Size", CUI_PX(80), CUI_TEXT_RIGHT } };
+    const cui_table_column cols[] = { { "Name" }, { "Size", CUI_PX(80), CUI_TEXT_RIGHT } };
     cui_column(ui, .pad = 20, .gap = 20, .width = CUI_FILL, .height = CUI_FILL, .bg = PLAIN_BACKDROP) {
         cui_table(ui, "files", cols, 2, .plain = c->plain) {
             for (int i = 0; i < 3; i++) {

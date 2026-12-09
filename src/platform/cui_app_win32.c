@@ -146,7 +146,9 @@ static void cui__win32_dpi_awareness(void) {
     HMODULE shcore = LoadLibraryW(L"shcore.dll");
     if (shcore) {
         PFN_SetProcessDpiAwareness f = (PFN_SetProcessDpiAwareness)(void *)GetProcAddress(shcore, "SetProcessDpiAwareness");
-        if (f && SUCCEEDED(f(2))) return;
+        bool ok = f && SUCCEEDED(f(2));
+        FreeLibrary(shcore);
+        if (ok) return;
     }
     SetProcessDPIAware();
 }
