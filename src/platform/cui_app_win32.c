@@ -64,6 +64,17 @@ typedef HANDLE (WINAPI *PFN_CreateWaitableTimerExW)(LPSECURITY_ATTRIBUTES, LPCWS
 enum { CUI__WIN32_CORNER_DIP = 8, CUI__WIN32_MAX_CORNER = 64 };
 
 typedef struct {
+    CRITICAL_SECTION lock;
+    CONDITION_VARIABLE cv;
+    HANDLE thread;
+    HANDLE event;
+    volatile LONG64 seq;
+    volatile LONG failed;
+    bool active;
+    bool shutdown;
+} cui__win32_vblank;
+
+typedef struct {
     HWND hwnd;
     cui__win32_comp *composition;
     bool composition_retry;   /* one automatic retry per run of failed presents */
@@ -98,6 +109,8 @@ typedef struct {
         int inset[CUI__WIN32_MAX_CORNER];   /* how far each corner row is clipped at both ends */
     } shape;
     HANDLE timer;          /* timed waits: high resolution where Windows has it (10 1803 and later) */
+    cui__win32_vblank *vblank;
+    LONG64 last_vblank_seq;
     int frame_dark;        /* the theme the system's frame was last set to: 1 dark, 0 light, -1 not yet */
 } cui__win32;
 
@@ -112,6 +125,11 @@ static uint8_t *cui__win32_scratch(cui__win32 *w, size_t size);
 static bool cui__win32_alpha_dib(cui_app *app, int width, int height);
 static bool cui__win32_present_layered(cui_app *app, const void *bgra, int width, int height, int stride);
 static bool cui__win32_set_backdrop_frame(cui_app *app, bool layered, bool material);
+static void cui__win32_vblank_destroy(cui__win32 *w);
+static void *cui__win32_sw_surface(cui_app *app, int width, int height, int *stride);
+static void cui__win32_vsync_prewarm(cui_app *app);
+static bool cui__win32_vsync_wait(cui_app *app);
+static void cui__win32_vsync_idle(cui_app *app);
 
 double cui__plat_now(void) {
     static LARGE_INTEGER freq;
@@ -1075,6 +1093,10 @@ bool cui__plat_init(cui_app *app) {
     cui_set_platform(app->ui, &pi);
     app->backdrop.apply = cui__win32_set_backdrop;
     app->set_custom_title_bar = cui__win32_set_custom_title_bar;
+    app->sw_surface = cui__win32_sw_surface;
+    app->vsync_prewarm = cui__win32_vsync_prewarm;
+    app->vsync_wait = cui__win32_vsync_wait;
+    app->vsync_idle = cui__win32_vsync_idle;
     return true;
 }
 
@@ -1089,6 +1111,7 @@ void cui__plat_shutdown(cui_app *app) {
     cui__win32 *w = cui__w(app);
     if (!w) return;
     SetWindowLongPtrW(w->hwnd, GWLP_USERDATA, 0);   /* teardown can pump dispatcher messages */
+    cui__win32_vblank_destroy(w);
     if (w->glrc) { wglMakeCurrent(NULL, NULL); wglDeleteContext(w->glrc); }
     cui__win32_comp_destroy(w->composition);
     cui__win32_alpha_dib_release(w);
@@ -1399,6 +1422,18 @@ void cui__plat_present(cui_app *app, const void *bgra, int width, int height, in
         cui__win32_present_alpha(app, bgra, width, height, stride);
         return;
     }
+    if (cui__win32_alpha_dib(app, width, height)) {
+        if (bgra != w->alpha_bits) {
+            if (stride == width * 4) memcpy(w->alpha_bits, bgra, (size_t)stride * (size_t)height);
+            else {
+                const uint8_t *src = bgra;
+                uint8_t *dst = w->alpha_bits;
+                for (int y = 0; y < height; y++) memcpy(dst + (size_t)y * (size_t)width * 4, src + (size_t)y * (size_t)stride, (size_t)width * 4);
+            }
+        }
+        BitBlt(w->hdc, 0, 0, width, height, w->alpha_dc, 0, 0, SRCCOPY);
+        return;
+    }
     BITMAPINFO *bmi = &w->bmi;
     memset(bmi, 0, sizeof *bmi);
     bmi->bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
@@ -1467,9 +1502,172 @@ void cui__plat_wait(cui_app *app, double timeout) {
     }
 }
 
-bool cui__plat_present_part(cui_app *app, const void *bgra, int w, int h, int stride, int x, int y, int pw, int ph) {
-    (void)app; (void)bgra; (void)w; (void)h; (void)stride; (void)x; (void)y; (void)pw; (void)ph;
-    return false;   /* the whole buffer is shown each time */
+static DWORD WINAPI cui__win32_vblank_thread(LPVOID arg) {
+    cui__win32_vblank *vb = arg;
+    for (;;) {
+        EnterCriticalSection(&vb->lock);
+        while (!vb->shutdown && !vb->active)
+            SleepConditionVariableCS(&vb->cv, &vb->lock, INFINITE);
+        bool stop = vb->shutdown;
+        LeaveCriticalSection(&vb->lock);
+        if (stop) break;
+        HRESULT hr = DwmFlush();
+        if (FAILED(hr)) {
+            InterlockedExchange(&vb->failed, 1);
+            EnterCriticalSection(&vb->lock);
+            vb->active = false;
+            LeaveCriticalSection(&vb->lock);
+            SetEvent(vb->event);
+            break;
+        }
+        InterlockedIncrement64(&vb->seq);
+        SetEvent(vb->event);
+    }
+    return 0;
+}
+
+static void cui__win32_vblank_destroy(cui__win32 *w) {
+    cui__win32_vblank *vb = w ? w->vblank : NULL;
+    if (!vb) return;
+    EnterCriticalSection(&vb->lock);
+    vb->shutdown = true;
+    vb->active = false;
+    LeaveCriticalSection(&vb->lock);
+    WakeAllConditionVariable(&vb->cv);
+    DWORD wr = WAIT_OBJECT_0;
+    if (vb->thread) {
+        wr = WaitForSingleObject(vb->thread, 5000);
+        CloseHandle(vb->thread);
+    }
+    if (wr == WAIT_OBJECT_0) {
+        if (vb->event) CloseHandle(vb->event);
+        DeleteCriticalSection(&vb->lock);
+        free(vb);
+    }
+    w->vblank = NULL;
+    w->last_vblank_seq = 0;
+}
+
+static cui__win32_vblank *cui__win32_vblank_ensure(cui__win32 *w) {
+    if (w->vblank) return w->vblank;
+    cui__win32_vblank *vb = calloc(1, sizeof *vb);
+    if (!vb) return NULL;
+    vb->event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!vb->event) { free(vb); return NULL; }
+    InitializeCriticalSection(&vb->lock);
+    InitializeConditionVariable(&vb->cv);
+    vb->thread = CreateThread(NULL, 0, cui__win32_vblank_thread, vb, 0, NULL);
+    if (!vb->thread) {
+        DeleteCriticalSection(&vb->lock);
+        CloseHandle(vb->event);
+        free(vb);
+        return NULL;
+    }
+    w->vblank = vb;
+    return vb;
+}
+
+static void cui__win32_vblank_set_active(cui__win32 *w, bool active) {
+    cui__win32_vblank *vb = w ? w->vblank : NULL;
+    if (!vb) return;
+    EnterCriticalSection(&vb->lock);
+    bool wake = active && !vb->active;
+    vb->active = active;
+    LeaveCriticalSection(&vb->lock);
+    if (wake) WakeAllConditionVariable(&vb->cv);
+}
+
+static void cui__win32_vsync_prewarm(cui_app *app) {
+    cui__win32 *w = app ? cui__w(app) : NULL;
+    if (!w || !w->hwnd || app->desc.hidden || app->desc.no_vsync) return;
+    cui__win32_vblank_ensure(w);
+    if (app->desc.continuous) cui__win32_vblank_set_active(w, true);
+}
+
+static void cui__win32_vsync_idle(cui_app *app) {
+    cui__win32 *w = app ? cui__w(app) : NULL;
+    if (!w) return;
+    cui__win32_vblank_set_active(w, false);
+    w->last_vblank_seq = 0;
+}
+
+static bool cui__win32_vsync_wait(cui_app *app) {
+    cui__win32 *w = app ? cui__w(app) : NULL;
+    if (!w || !w->hwnd || app->desc.hidden || IsIconic(w->hwnd)) {
+        cui__win32_vsync_idle(app);
+        return false;
+    }
+    cui__win32_vblank *vb = cui__win32_vblank_ensure(w);
+    if (!vb || InterlockedCompareExchange(&vb->failed, 0, 0) != 0) return false;
+    cui__win32_vblank_set_active(w, true);
+
+    LONG64 cur = InterlockedCompareExchange64(&vb->seq, 0, 0);
+    if (w->last_vblank_seq == 0 || cur > w->last_vblank_seq) {
+        w->last_vblank_seq = cur;
+        cui__plat_wait(app, 0);
+        return true;
+    }
+
+    DWORD mask = QS_KEY | QS_MOUSE | QS_POSTMESSAGE | QS_TIMER | QS_PAINT | QS_SENDMESSAGE | QS_HOTKEY | QS_ALLPOSTMESSAGE;
+    double deadline = cui__plat_now() + 0.025;
+    while (app->running) {
+        LONG64 now_seq = InterlockedCompareExchange64(&vb->seq, 0, 0);
+        if (now_seq > w->last_vblank_seq) {
+            w->last_vblank_seq = now_seq;
+            cui__plat_wait(app, 0);
+            return true;
+        }
+        if (InterlockedCompareExchange(&vb->failed, 0, 0) != 0) return false;
+        double rem = deadline - cui__plat_now();
+        if (rem <= 0.0) return false;
+        DWORD wait_ms = (DWORD)(rem * 1000.0 + 0.5);
+        if (wait_ms < 1) wait_ms = 1;
+        DWORD res = MsgWaitForMultipleObjectsEx(1, &vb->event, wait_ms, mask, MWMO_INPUTAVAILABLE);
+        if (res == WAIT_OBJECT_0 + 1) {
+            cui__plat_wait(app, 0);
+            now_seq = InterlockedCompareExchange64(&vb->seq, 0, 0);
+            if (now_seq > w->last_vblank_seq) {
+                w->last_vblank_seq = now_seq;
+                return true;
+            }
+        } else if (res == WAIT_TIMEOUT || res == WAIT_FAILED) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void *cui__win32_sw_surface(cui_app *app, int width, int height, int *stride) {
+    cui__win32 *w = app ? cui__w(app) : NULL;
+    if (!w || w->composition || app->backdrop.active != CUI_BACKDROP_NONE || width <= 0 || height <= 0)
+        return NULL;
+    if (!cui__win32_alpha_dib(app, width, height)) return NULL;
+    if (stride) *stride = width * 4;
+    return w->alpha_bits;
+}
+
+bool cui__plat_present_part(cui_app *app, const void *bgra, int width, int height, int stride, int x, int y, int pw, int ph) {
+    cui__win32 *w = cui__w(app);
+    if (!w || w->composition || cui__win32_is_layered_backdrop(app->backdrop.active)) return false;
+    if (x < 0) { pw += x; x = 0; }
+    if (y < 0) { ph += y; y = 0; }
+    if (x + pw > width) pw = width - x;
+    if (y + ph > height) ph = height - y;
+    if (pw <= 0 || ph <= 0) return true;
+    if (!w->alpha_dc || !w->alpha_bits || w->alpha_width != width || w->alpha_height != height) return false;
+    if (bgra != w->alpha_bits) {
+        const uint8_t *src = bgra;
+        uint8_t *dst = w->alpha_bits;
+        size_t row_bytes = (size_t)pw * 4;
+        size_t dst_stride = (size_t)width * 4;
+        for (int r = 0; r < ph; r++) {
+            size_t sy = (size_t)(y + r);
+            memcpy(dst + sy * dst_stride + (size_t)x * 4, src + sy * (size_t)stride + (size_t)x * 4, row_bytes);
+        }
+    }
+    BitBlt(w->hdc, x, y, pw, ph, w->alpha_dc, x, y, SRCCOPY);
+    if (app->backdrop.active != CUI_BACKDROP_NONE) GdiFlush();
+    return true;
 }
 
 double cui__plat_refresh_hz(cui_app *app) {
