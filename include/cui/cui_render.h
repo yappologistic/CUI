@@ -48,6 +48,9 @@ CUI_API void cui_sw_set_threads(cui_sw_renderer *r, int threads);
  * that part needs copying to the screen; it returns false when nothing changed. */
 CUI_API void cui_sw_set_incremental(cui_sw_renderer *r, bool on);
 CUI_API bool cui_sw_last_damage(const cui_sw_renderer *r, int *x, int *y, int *w, int *h);
+/* Disjoint damage rectangles (x, y, w, h in pixels) painted by the last
+ * cui_sw_render call; returns the number written (up to max_rects), or 0. */
+CUI_API int cui_sw_last_damage_rects(const cui_sw_renderer *r, int out_rects[][4], int max_rects);
 
 /* Writes a PNG file (RGBA pixels). Returns false on failure. */
 CUI_API bool cui_write_png(const char *path, const void *rgba, int width, int height, int stride);

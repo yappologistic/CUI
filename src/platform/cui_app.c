@@ -341,12 +341,21 @@ void cui__app_render(cui_app *app) {
         }
         if (!app->sw_pixels) return;
         cui_sw_render(app->sw, dd, app->sw_pixels, w, h, w * 4, CUI_SW_BGRA);
-        int dx, dy, dw, dh;
-        bool changed = cui_sw_last_damage(app->sw, &dx, &dy, &dw, &dh);
+        int rects[16][4];
+        int nrects = cui_sw_last_damage_rects(app->sw, rects, 16);
         bool full = app->force_present || !app->presented_once;
         app->force_present = false;   /* the presenter can request a retry on the next redraw */
-        if (full || (changed && !cui__plat_present_part(app, app->sw_pixels, w, h, w * 4, dx, dy, dw, dh)))
+        if (full) {
             cui__plat_present(app, app->sw_pixels, w, h, w * 4);
+        } else if (nrects > 0) {
+            for (int i = 0; i < nrects; i++) {
+                if (!cui__plat_present_part(app, app->sw_pixels, w, h, w * 4,
+                                           rects[i][0], rects[i][1], rects[i][2], rects[i][3])) {
+                    cui__plat_present(app, app->sw_pixels, w, h, w * 4);
+                    break;
+                }
+            }
+        }
     }
     app->presented_once = true;
     app->last_present = cui__plat_now();
