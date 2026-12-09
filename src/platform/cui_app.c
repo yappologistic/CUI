@@ -340,6 +340,7 @@ void cui__app_render(cui_app *app) {
             app->sw_w = w; app->sw_h = h;
         }
         if (!app->sw_pixels) return;
+        cui_sw_hint_scroll(app->sw, app->ui);
         cui_sw_render(app->sw, dd, app->sw_pixels, w, h, w * 4, CUI_SW_BGRA);
         int dx, dy, dw, dh;
         bool changed = cui_sw_last_damage(app->sw, &dx, &dy, &dw, &dh);

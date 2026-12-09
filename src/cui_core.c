@@ -1138,6 +1138,7 @@ void cui_begin_frame(cui_ctx *ui, float dt) {
     ui->animating = false;
     ui->wakeup = -1;
     ui->cursor = CUI_CURSOR_ARROW;
+    ui->scroll_blit_count = 0;
     if (ui->settle_frames > 0) ui->settle_frames--;
 
     cui__trim_buffers(ui);   /* before anything of this frame is in them */
