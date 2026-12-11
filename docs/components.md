@@ -783,10 +783,12 @@ int w, h;
 cui_texture tex = cui_image_load(ui, "photo.jpg", &w, &h);      /* PNG or JPEG */
 cui_image(ui, tex, .width = CUI_PX(240), .height = CUI_PX(160), .radius = 12);
 cui_texture raw = cui_image_create(ui, w, h, rgba_pixels);        /* from memory */
+cui_texture got = cui_image_load_memory(ui, bytes, size, &w, &h); /* a file's bytes */
 cui_image_destroy(ui, tex);
+cui_image_destroy(ui, got);
 ```
 
-`cui_image_load` returns a `cui_texture`, or 0 when the file cannot be read or decoded. Call it once, not on every frame, keep the texture for as long as you draw it, and free it with `cui_image_destroy`. `cui_image_create` takes `w * h` pixels of four bytes each, red, green, blue and alpha, and copies them. `cui_image` returns nothing and stretches the texture over the box given by `width` and `height`, 64 by 64 points when they are not set, so work the height out from the pixel size to keep the proportions.
+`cui_image_load` returns a `cui_texture`, or 0 when the file cannot be read or decoded. `cui_image_load_memory` does the same for the bytes of a file you already hold, such as one that came over the network, so it doesn't have to be written to disk first. It keeps nothing of the bytes. Call either one once, not on every frame, keep the texture for as long as you draw it, and free it with `cui_image_destroy`. `cui_image_create` takes `w * h` pixels of four bytes each, red, green, blue and alpha, and copies them. `cui_image` returns nothing and stretches the texture over the box given by `width` and `height`, 64 by 64 points when they are not set, so work the height out from the pixel size to keep the proportions.
 
 For a live preview, keep the same texture and call `cui_image_update(ui, tex, x, y, w, h, rgba, stride)` when new pixels arrive. The destination rectangle must fit in the texture. Pass the byte distance between source rows, or 0 for tightly packed RGBA8. The update requests a redraw; pixels outside the rectangle are unchanged.
 

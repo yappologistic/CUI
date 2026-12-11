@@ -1323,6 +1323,63 @@ static void test_image_update(void) {
     cui_sw_destroy(sw);
 }
 
+/* Reads the file at path into out. Returns how many bytes, 0 when it doesn't fit or can't be read. */
+static size_t file_bytes(const char *path, uint8_t *out, size_t cap) {
+    FILE *f = fopen(path, "rb");
+    size_t n = f ? fread(out, 1, cap, f) : 0;
+    bool whole = f && feof(f);
+    if (f) fclose(f);
+    return whole ? n : 0;
+}
+
+static void test_image_load_memory(void) {
+    printf("image: load from the bytes of a PNG file\n");
+    /* red and green above blue and a white pixel half transparent */
+    const uint8_t px[2 * 2 * 4] = { 255,0,0,255, 0,255,0,255, 0,0,255,255, 255,255,255,128 };
+    const char path[] = "cui-image-memory-fixture.png";
+    uint8_t file[1024];
+    CHECK(cui_write_png(path, px, 2, 2, 8));
+    size_t size = file_bytes(path, file, sizeof file);
+    CHECK(size > 8);
+    cui_sw_renderer *sw = cui_sw_create();
+    cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(sw) });
+    cui_set_viewport(ui, 2, 2, 1);
+    cui_texture from_path = cui_image_load(ui, path, NULL, NULL);
+    remove(path);
+    int w = -1, h = -1;
+    cui_texture tex = cui_image_load_memory(ui, file, size, &w, &h);
+#ifndef CUI_TEST_IMAGE_DECODER
+    printf("  built without an image decoder: both loads return 0\n");
+    CHECK(from_path == 0 && tex == 0);
+#else
+    {
+        CHECK(from_path != 0);
+        if (from_path) cui_image_destroy(ui, from_path);
+        CHECK(tex != 0 && w == 2 && h == 2);
+        uint8_t fb[sizeof px];
+        for (int i = 0; i < 3; i++) {
+            cui_begin_frame(ui, 1.0f / 60.0f);
+            cui_image(ui, tex, .width = CUI_PX(2), .height = CUI_PX(2));
+            cui_end_frame(ui);
+        }
+        memset(fb, 0, sizeof fb);
+        cui_sw_render(sw, cui_get_draw_data(ui), fb, 2, 2, 8, CUI_SW_RGBA);
+        CHECK(memcmp(fb, px, 12) == 0);   /* the three opaque pixels, exactly */
+        CHECK(fb[15] > 0);                /* and the half transparent one is drawn */
+        if (tex) cui_image_destroy(ui, tex);
+    }
+#endif
+    /* what isn't an image, or isn't all there, makes no texture and leaves w and h alone */
+    w = h = -1;
+    CHECK(cui_image_load_memory(ui, "not an image", 12, &w, &h) == 0);
+    CHECK(cui_image_load_memory(ui, file, 0, &w, &h) == 0);
+    CHECK(cui_image_load_memory(ui, NULL, size, &w, &h) == 0);
+    CHECK(cui_image_load_memory(ui, file, size / 2, &w, &h) == 0);
+    CHECK(w == -1 && h == -1);
+    cui_destroy(ui);
+    cui_sw_destroy(sw);
+}
+
 typedef struct frame_alloc_canvas_data {
     const char *label;
     int *saw_match;
@@ -14128,6 +14185,7 @@ int main(void) {
     test_scroll_reveal();
     test_canvas_wheel();
     test_image_update();
+    test_image_load_memory();
     test_canvas_frame_alloc();
     test_focus_scope();
     test_focus_scope_canvas();

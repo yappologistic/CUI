@@ -8,6 +8,9 @@ endif()
 if(WIN32 AND CUI_STB_IMAGE)
     target_compile_definitions(cui_tests PRIVATE CUI_TEST_WINDOWS_IMAGE_PATH)
 endif()
+if(CUI_STB_IMAGE)   # the image tests expect decoding to work, not just to be absent
+    target_compile_definitions(cui_tests PRIVATE CUI_TEST_IMAGE_DECODER)
+endif()
 add_test(NAME cui_tests COMMAND cui_tests)
 
 add_executable(cui_test_component_input test_component_input.c)
