@@ -4053,6 +4053,7 @@ typedef struct cui_flame_opts {
     double min_range;          /* deepest zoom in seconds, default 1e-8 */
     const cui_color *colors;   /* span colors, theme tokens or RGBA, read during the call; `NULL`: the six series colors */
     int color_count;           /* number of `colors`; 0 or less: the six series colors */
+    double clock_epoch;        /* nonzero: span time 0 is this Unix time and the ruler reads the local clock, as the trace viewer's */
 } cui_flame_opts;
 typedef struct cui_flame_result {
     bool selection_changed;    /* *selected changed (click or keys) */
@@ -4773,6 +4774,8 @@ typedef struct cui_trace_opts {
     int link_count;                  /* number of `links` */
     const cui_color *colors;         /* span colors, as in cui_flame_opts; `NULL`: the six series colors */
     int color_count;                 /* number of `colors`; 0 or less: the six series colors */
+    double clock_epoch;              /* nonzero: span time 0 is this Unix time (seconds) and the ruler reads the local clock -
+                                        "14:00", "Sat 15 Nov" - on whole clock steps, where it counts durations otherwise */
 } cui_trace_opts;
 typedef struct cui_trace_result {
     bool selection_changed;    /* `*selected` changed this frame (click or keys) */

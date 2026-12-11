@@ -855,6 +855,8 @@ void cui__draw_hdash(cui_ctx *ui, float x0, float x1, float y, float dash, float
  * enough for every label in view, and cui__fl_tick_x where tick q is drawn. */
 double cui__fl_step(double raw);
 double cui__fl_ruler_step(cui_ctx *ui, float pw, double t0, double t1, double origin);
+const char *cui__fl_clock_tick(cui_ctx *ui, double t, double step);   /* a tick at Unix time t, local clock */
+double cui__fl_clock_origin(double t0, double epoch);                 /* the local midnight before t0, in view time */
 float cui__fl_tick_x(float px0, double k, double t0, double origin, double q, double step);
 const char *cui__fl_tick(cui_ctx *ui, double t, double step);
 const char *cui__fl_dur(cui_ctx *ui, double s);

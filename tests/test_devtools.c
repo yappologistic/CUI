@@ -4,6 +4,9 @@
  * Interactions find their targets by moving the pointer over the component
  * until it reports what is under it, so the tests do not depend on pixel
  * positions. */
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <cui/cui.h>
 #include <cui/cui_render.h>
 
@@ -1108,6 +1111,8 @@ const char *cui__fl_dur(cui_ctx *ui, double s);
 const char *cui__fl_tick(cui_ctx *ui, double t, double step);
 double cui__fl_ruler_step(cui_ctx *ui, float pw, double t0, double t1, double origin);
 float cui__fl_tick_x(float px0, double k, double t0, double origin, double q, double step);
+const char *cui__fl_clock_tick(cui_ctx *ui, double t, double step);
+double cui__fl_clock_origin(double t0, double epoch);
 float cui__text_width(cui_ctx *ui, cui_font font, float size, const char *text, int len, bool tabular);
 static void test_time_ruler(void) {
     printf("time ruler: steps and units past a minute (hours-long and days-long traces)\n");
@@ -1198,6 +1203,65 @@ static void test_time_ruler(void) {
         cui_end_frame(ui);
     }
     CHECK(deep.end > deep.start);
+    /* clock_epoch: the ruler reads the local clock on whole clock steps */
+    {
+        const char *prev_tz = getenv("TZ");
+        char saved_tz[128] = "";
+        bool had_tz = prev_tz != NULL;
+        if (had_tz) snprintf(saved_tz, sizeof saved_tz, "%s", prev_tz);
+#if defined(_WIN32)
+        _putenv_s("TZ", "UTC");
+        _tzset();
+#else
+        setenv("TZ", "UTC", 1);
+        tzset();
+#endif
+        double sat = 1763164800;   /* Sat 15 Nov 2025 00:00 UTC */
+        cui_begin_frame(ui, 1.0f / 60.0f);
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 14 * 3600, 3600), "14:00");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600), "Sat 15 Nov");          /* a day's start names the day */
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 14 * 3600 + 5 * 60 + 30, 30), "14:05:30");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 86400, 86400), "Sun 16 Nov");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 30 * 86400), "15 Nov 25");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 1.25, 0.25), "00:00:01.250");
+        /* Out-of-range and non-finite timestamps return "" cleanly without UB. */
+        CHECK_STR(cui__fl_clock_tick(ui, 1e20, 3600), "");
+        CHECK_STR(cui__fl_clock_tick(ui, -1e20, 3600), "");
+        CHECK_STR(cui__fl_clock_tick(ui, (double)NAN, 3600), "");
+        /* Custom cui_set_strings names flow into weekday/month clock labels. */
+        cui_strings custom = { .month_short = { [10] = "Nov." }, .weekday_short = { [5] = "Sa" } };
+        cui_set_strings(ui, &custom);
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600), "Sa 15 Nov.");
+        cui_set_strings(ui, NULL);
+        cui_end_frame(ui);
+        CHECK(cui__fl_clock_origin(14 * 3600 + 7, sat) == 0);           /* midnight before t0, in view time */
+        CHECK(cui__fl_clock_origin(30 * 3600, sat) == 86400);
+        CHECK(isfinite(cui__fl_clock_origin(0, 1e20)));
+        static cui_trace_track ct[1] = { { "Lane" } };
+        static cui_trace_span cs[1] = { { "Work", 3600, 7200, 0, 0 } };
+        cui_trace_view cv = { 0, 86400, 0 };
+        int csel = -1;
+        static cui_flame_span cf[1] = { { "Work", 3600, 7200, 0, 0 } };
+        cui_flame_view fv = { 0, 86400, 0 };
+        int fsel = -1;
+        cui_begin_frame(ui, 1.0f / 60.0f);
+        cui_trace_view(ui, "clock", ct, 1, cs, 1, &cv, &csel, .height = 200, .clock_epoch = sat);
+        cui_flame_graph(ui, "fclock", cf, 1, &fv, &fsel, .height = 120, .clock_epoch = sat);
+        /* Non-finite and finite out-of-range clock_epoch values fall back without UB. */
+        cui_trace_view(ui, "clock-inf", ct, 1, cs, 1, &cv, &csel, .height = 120, .clock_epoch = (double)INFINITY);
+        cui_flame_graph(ui, "fclock-nan", cf, 1, &fv, &fsel, .height = 120, .clock_epoch = (double)NAN);
+        cui_trace_view(ui, "clock-far", ct, 1, cs, 1, &cv, &csel, .height = 120, .clock_epoch = 1e20);
+        cui_flame_graph(ui, "fclock-negfar", cf, 1, &fv, &fsel, .height = 120, .clock_epoch = -1e20);
+        cui_end_frame(ui);
+        CHECK(cv.end > cv.start && fv.end > fv.start);
+#if defined(_WIN32)
+        _putenv_s("TZ", had_tz ? saved_tz : "");
+        _tzset();
+#else
+        if (had_tz) setenv("TZ", saved_tz, 1); else unsetenv("TZ");
+        tzset();
+#endif
+    }
     cui_destroy(ui);
 }
 
