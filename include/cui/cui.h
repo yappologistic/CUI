@@ -1172,12 +1172,15 @@ CUI_API void cui_table_reveal_row(cui_ctx *ui, int row);
  * selected. It takes no row number, so cui_table_reveal_row counts only
  * cui_table_row calls, and the stripes start again after it. Add the group's
  * rows only while *open is true, sorted as you like. Returns true on the frame
- * *open changes. */
+ * *open changes. Ctrl, Alt and Super key chords are left to the application. */
 typedef struct cui_table_group_row_opts {
     int _;
     bool disabled;             /* cannot be toggled or focused; the chevron is dimmed */
 } cui_table_group_row_opts;
 CUI_API bool cui_table_group_row_ex(cui_ctx *ui, bool *open, const cui_table_group_row_opts *opts);
+/* After building the tables, true if a group header submitted this frame holds focus.
+ * Unlike the change result, this stays true on a disclosure key that leaves *open unchanged. */
+CUI_API bool cui_table_focused_is_group_row(cui_ctx *ui);
 /* Next cell; put any components inside, or use cui_table_cell_text. */
 CUI_API void cui_table_cell(cui_ctx *ui);
 CUI_API void cui_table_cell_text(cui_ctx *ui, const char *text);

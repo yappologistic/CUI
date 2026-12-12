@@ -543,11 +543,14 @@ bool cui_table_group_row_ex(cui_ctx *ui, bool *open, const cui_table_group_row_o
     bool disabled = o->disabled || cui_is_disabled(ui);
     cui_push_disabled(ui, disabled);
     cui_interact r = cui__interact(ui, gid, CUI_IF_FOCUSABLE);
+    if (r.focused) ui->building.focused_group_row = gid;
     cui_pop_disabled(ui);
     cui__table_group_state *st = cui_state(ui, gid, sizeof *st);
     bool was = open ? *open : true, is_open = was;
-    if (open && r.clicked) is_open = !is_open;
-    if (open && r.focus_visible) is_open = cui__table_group_keys(ui, is_open, st->rtl);
+    /* Leave command chords such as Alt+Left to the pane around the table. */
+    bool command = (cui_key_mods(ui) & (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER)) != 0;
+    if (open && r.clicked && !(command && r.keyboard_activate)) is_open = !is_open;
+    if (open && r.focus_visible && !command) is_open = cui__table_group_keys(ui, is_open, st->rtl);
     if (open) *open = is_open;
     if (!st->init) { st->t.x = is_open ? 1.0f : 0.0f; st->init = true; }
     cui__spring(ui, &st->t, is_open ? 1.0f : 0.0f, CUI__SPRING_EXPAND);
@@ -575,6 +578,10 @@ bool cui_table_group_row_ex(cui_ctx *ui, bool *open, const cui_table_group_row_o
     cui__rot_chevron(ui, -CUI_PI * 0.5f + cui__clampf(st->t.x, 0, 1) * CUI_PI * 0.5f, 14, cc, &st->rtl);
     t->held_cell = true;   /* the app's first cell goes on after the chevron */
     return is_open != was;
+}
+
+bool cui_table_focused_is_group_row(cui_ctx *ui) {
+    return ui->focus && ui->focus == ui->building.focused_group_row;
 }
 
 void cui_table_cell_text(cui_ctx *ui, const char *text) {

@@ -3709,6 +3709,9 @@ static void test_table_group_row(void) {
     key(ui, build_table_group, &c, CUI_KEY_TAB, 0);
     cui_id first = cui_focused_id(ui);
     CHECK(first != 0);
+    key(ui, build_table_group, &c, CUI_KEY_LEFT, CUI_MOD_ALT);
+    key(ui, build_table_group, &c, CUI_KEY_ENTER, CUI_MOD_CTRL);
+    CHECK(c.open[0] && c.toggled[0] == 0);
     key(ui, build_table_group, &c, CUI_KEY_LEFT, 0);
     CHECK(!c.open[0] && c.toggled[0] == 1);
     key(ui, build_table_group, &c, CUI_KEY_LEFT, 0);              /* already closed */
@@ -3742,6 +3745,7 @@ static void test_table_group_row(void) {
     for (int k = 0; k < 9; k++) {
         key(ui, build_table_group, &c, CUI_KEY_TAB, 0);
         ids[nids++] = cui_focused_id(ui);
+        CHECK(cui_table_focused_is_group_row(ui) == (k % 3 == 0));
     }
     bool distinct = true;
     for (int a = 0; a < nids; a++)
@@ -3798,6 +3802,32 @@ static void test_table_group_row(void) {
     run(ui, build_table_group, &c, 2);
     cui_rect tb = cui_get_rect(ui, cui_make_id(ui, "grp"));
     CHECK(tb.h > 38 + 3 * 36 && tb.h < 38 + 3 * 36 + 12);         /* the header and three group rows */
+    cui_destroy(ui);
+}
+
+/* A late header still owns disclosure keys; dropping the table drops the answer. */
+static void build_many_headers(cui_ctx *ui, void *count) {
+    const cui_table_column col = { "Name", CUI_FILL, CUI_TEXT_LEFT, false };
+    cui_table(ui, "many", &col, 1) {
+        for (int i = 0; i < *(int *)count; ++i) {
+            bool open = true;
+            cui_table_group_row(ui, &open);
+        }
+    }
+}
+
+static void test_table_focused_is_group_row(void) {
+    cui_ctx *ui = new_ctx();
+    int count = 33;
+    run(ui, build_many_headers, &count, 2);
+    CHECK(!cui_table_focused_is_group_row(ui));
+    for (int i = 0; i < count; ++i) {
+        key(ui, build_many_headers, &count, CUI_KEY_TAB, 0);
+        CHECK(cui_table_focused_is_group_row(ui));
+    }
+    count = 32;                         /* no longer submits the focused row */
+    run(ui, build_many_headers, &count, 1);
+    CHECK(!cui_table_focused_is_group_row(ui));
     cui_destroy(ui);
 }
 
@@ -14179,6 +14209,7 @@ int main(void) {
     test_table_focus();
     test_table_reveal_row();
     test_table_group_row();
+    test_table_focused_is_group_row();
     test_data_plain();
     test_sort_descending_first();
     test_filter_handoff();

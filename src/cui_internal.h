@@ -721,6 +721,7 @@ struct cui_ctx {
     struct {
         struct cui_table_build *table; int table_depth;   /* tables nest: depth counts them */
         const cui_vec2 *screen_pointer; /* outermost saved pointer while node content remaps mouse input */
+        cui_id focused_group_row;   /* focused group header submitted this frame */
         struct cui_split_build *split;
         struct cui_reorder_build *reorder;
         struct cui_swipe_build *swipe;

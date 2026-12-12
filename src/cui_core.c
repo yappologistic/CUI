@@ -1178,6 +1178,7 @@ void cui_begin_frame(cui_ctx *ui, float dt) {
     ui->id_depth = 0;
     ui->id_overflow = 0;
     ui->auto_counter[0] = 0;
+    ui->building.focused_group_row = 0;
     ui->disabled_depth = 0;
     ui->disabled_n = 0;
     ui->disabled_overflow = 0;
