@@ -3,23 +3,6 @@
 #include "cui_platform.h"
 
 static cui_app *cui__current_app;
-
-/* cui_app_wake tells the backend once per frame: a worker that publishes many results posts
- * one wake, not a queue of them (a Windows thread's message queue holds 10000). The window
- * thread clears the flag after its wait, before the app reads what the worker published, so
- * a later wake is posted again and none is lost. */
-#ifdef _MSC_VER
-#include <intrin.h>
-/** Let only the first worker post a wake for the pending frame. */
-static bool cui__app_wake_claim(cui_app *app) { return _InterlockedExchange(&app->wake_posted, 1) == 0; }
-/** Accept new wakes before the window thread reads the published data. */
-static void cui__app_wake_reset(cui_app *app) { _InterlockedExchange(&app->wake_posted, 0); }
-#else
-/** Let only the first worker post a wake for the pending frame. */
-static bool cui__app_wake_claim(cui_app *app) { return __atomic_exchange_n(&app->wake_posted, 1, __ATOMIC_SEQ_CST) == 0; }
-/** Accept new wakes before the window thread reads the published data. */
-static void cui__app_wake_reset(cui_app *app) { __atomic_store_n(&app->wake_posted, 0, __ATOMIC_SEQ_CST); }
-#endif
 static void cui__app_set_clip(void *user, const char *utf8);
 static const char *cui__app_get_clip(void *user);
 
@@ -222,9 +205,34 @@ void cui_app_destroy(cui_app *app) {
 static cui_app *cui__app_or_current(cui_app *app) { return app ? app : cui__current_app; }
 
 cui_ctx *cui_app_ui(cui_app *app) { app = cui__app_or_current(app); return app ? app->ui : NULL; }
-/** Ends the window thread's wait from any thread; calls before the next frame share one wake. */
+/* A worker cannot safely read cui__current_app, even to resolve NULL. */
 void cui_app_wake(cui_app *app) { if (app && cui__app_wake_claim(app)) cui__plat_wake(app); }
 void cui_app_quit(cui_app *app) { app = cui__app_or_current(app); if (app) app->running = false; }
+
+/** Turns close interception on or off; off drops a pending request. */
+void cui_app_set_intercept_close(cui_app *app, bool intercept) {
+    app = cui__app_or_current(app);
+    if (!app) return;
+    app->intercept_close = intercept;
+    if (!intercept) app->close_requested = false;
+}
+
+/** Returns and clears the close request that interception kept. */
+bool cui_app_close_requested(cui_app *app) {
+    app = cui__app_or_current(app);
+    if (!app) return false;
+    bool requested = app->close_requested;
+    app->close_requested = false;
+    return requested;
+}
+
+/** The one place a backend's close request goes: it ends the loop, or with interception
+ * sets the flag and draws a frame so the app sees it. */
+void cui__app_request_close(cui_app *app) {
+    if (!app->intercept_close) { app->running = false; return; }
+    app->close_requested = true;
+    cui_request_redraw(app->ui);
+}
 bool cui_app_is_software(cui_app *app) { app = cui__app_or_current(app); return app && app->software; }
 void *cui_app_native_window(cui_app *app) { app = cui__app_or_current(app); return app ? cui__plat_native(app) : NULL; }
 const char *cui_app_backend(cui_app *app) { (void)app; return cui__plat_name(); }
@@ -371,7 +379,7 @@ void cui__app_render(cui_app *app) {
     app->last_present = cui__plat_now();
 }
 
-/** Start the frame and accept new wakes once the regular wait has ended. */
+/* A live resize can draw inside the wait, before the loop can read the worker's result. */
 static void cui__app_begin(cui_app *app) {
     if (!app->in_live_resize) cui__app_wake_reset(app);
     float w, h, s;
@@ -387,7 +395,9 @@ static void cui__app_begin(cui_app *app) {
     app->in_frame = true;
 }
 
+/** Present the previous frame and start the next one, leaving an active live frame untouched. */
 bool cui_app_frame(cui_app *app) {
+    if (app->in_live_resize) return app->running;   /* from a live frame: that frame stays open */
     if (app->in_frame) {
         cui__app_render(app);
         if (!app->discard_frame && app->screenshot_path && ++app->frames >= app->screenshot_frames) {
@@ -446,6 +456,13 @@ bool cui_app_frame(cui_app *app) {
     return true;
 }
 
+/** Sets the function that draws while a backend's resize loop holds cui_app_frame. */
+void cui_app_set_live_frame(cui_app *app, void (*frame)(cui_ctx *ui, void *user), void *user) {
+    if (!app) return;
+    app->frame_cb = frame;
+    app->frame_user = frame ? user : NULL;
+}
+
 void cui__app_live_frame(cui_app *app) {
     /* called by backends while the OS runs a modal resize loop */
     if (!app->frame_cb || app->in_live_resize) {
@@ -463,10 +480,10 @@ void cui__app_live_frame(cui_app *app) {
     app->in_live_resize = false;
 }
 
+/** Use the same callback for ordinary and live frames, then destroy the app on exit. */
 static int cui__app_run(cui_app *app, void (*frame)(cui_ctx *ui, void *user), void *user) {
     if (!app) return 1;
-    app->frame_cb = frame;
-    app->frame_user = user;
+    cui_app_set_live_frame(app, frame, user);
     while (cui_app_frame(app)) {
         if (frame) frame(app->ui, user);
     }
@@ -557,13 +574,14 @@ bool cui__app_window_frame(void *user, cui_window_frame *frame) {
     return true;
 }
 
+/** Route title bar buttons through the same window operations as native controls. */
 void cui__app_window_button(void *user, cui_window_button button) {
     cui_app *app = user;
     switch (button) {
     case CUI_WINDOW_BUTTON_MINIMIZE: cui_app_minimize(app); break;
     case CUI_WINDOW_BUTTON_MAXIMIZE: cui_app_maximize(app); break;
     case CUI_WINDOW_BUTTON_RESTORE: cui_app_restore(app); break;
-    case CUI_WINDOW_BUTTON_CLOSE: cui_app_quit(app); break;   /* as the system's close button */
+    case CUI_WINDOW_BUTTON_CLOSE: cui__app_request_close(app); break;   /* as the system's close button */
     }
 }
 

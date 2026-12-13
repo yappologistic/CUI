@@ -26,7 +26,7 @@ while (cui_app_frame(app)) {
 cui_app_destroy(app);
 ```
 
-`cui_app_frame` shows the previous frame, waits until there is something to do, and starts the next one. It returns false once the window is closed, or on macOS when the app is quit from its menu, with Cmd-Q, from the Dock or by AppleScript, so the code after the loop always runs. The callback form also gives smooth live resizing on Windows and macOS: the content keeps redrawing while the user drags the window's edge.
+`cui_app_frame` shows the previous frame, waits until there is something to do, and starts the next one. It returns false once the window is closed, or on macOS when the app is quit from its menu, with Cmd-Q, from the Dock or by AppleScript, so the code after the loop always runs. The callback form also gives smooth live resizing on Windows and macOS: the content keeps redrawing while the user drags the window's edge. A loop gets the same with `cui_app_set_live_frame(app, frame, user)`: while the system holds the loop, CUI begins a frame, calls `frame` and presents it. Pass the function your loop calls to build its components. Live frames are ordinary frames, so a component `frame` leaves out loses its state (a scroll position, a text cursor) after a few seconds of dragging. `cui_app_frame` called from `frame` starts no frame, and `frame` must not destroy the app. `NULL` shows the last frame again.
 
 `cui_app_desc` sets up the window. Every field is optional:
 
@@ -88,6 +88,32 @@ cui_app *next = cui_app_create(&(cui_app_desc){ .title = "Notes", .placement = &
 
 A placement holds the size and place the window has when it is neither maximized nor minimized, and whether it is maximized, so a window closed maximized reopens maximized and restores to its normal size. For a minimized window it holds the state the window comes back in: one closed from the taskbar reopens maximized if it was minimized from maximized. The size is in points; the position is the top-left corner of the window's content in desktop coordinates (pixels on Windows and X11, points on macOS), only to be passed back. A place on a monitor that is no longer there is left to the system. Wayland lets a window neither read nor choose its place: there `has_position` is false and the compositor places the window.
 
+### Asking before it closes
+
+An app with unsaved work can keep the window open when the user closes it, and ask first. With `cui_app_set_intercept_close(app, true)`, a request to close keeps the loop running and `cui_app_close_requested(app)` returns true once; `cui_app_quit(app)` then closes the window. Requests that come before the app reads the flag count as one.
+
+```c
+cui_app_set_intercept_close(app, true);
+bool asking = false;
+while (cui_app_frame(app)) {
+    cui_ctx *ui = cui_app_ui(app);
+    if (cui_app_close_requested(app)) {
+        if (saved) cui_app_quit(app);
+        else asking = true;
+    }
+    cui_dialog(ui, "Save changes?", &asking) {
+        cui_dialog_footer(ui) {
+            if (cui_button(ui, "Don't save")) cui_app_quit(app);
+            if (cui_button(ui, "Cancel")) asking = false;
+            if (cui_button(ui, "Save", .variant = CUI_BUTTON_PRIMARY) && save()) cui_app_quit(app);
+        }
+    }
+    /* components */
+}
+```
+
+A request to close is the window's close button, Alt+F4 on Windows and Linux, the close button of [`cui_title_bar`](components-more.md#title-bar), and on macOS also Quit from the menu, Cmd-Q, the Dock and AppleScript. On the SDL backends, Ctrl-C in the terminal that started the app and a SIGTERM (`kill`) are one too, because SDL reports them as a quit. A `cui_app_run` callback turns it on with `cui_app_set_intercept_close(NULL, true)`. Turning it off drops a pending request. Phones have no close request.
+
 ### Your own title bar
 
 With `.custom_title_bar = true` the system's title bar goes and the app draws one with [`cui_title_bar`](components-more.md#title-bar), with its own controls beside the window buttons. The window keeps its border, shadow and resizing on every edge, the bar's empty space moves it, a double click there maximizes it, and on Windows 11 the maximize button opens the snap layouts. This works on Windows. Everywhere else the system keeps its title bar and `cui_title_bar` is an ordinary bar without window buttons, so the same layout works there. Run [`examples/titlebar.c`](../examples/titlebar.c), and with `--system-frame` to compare.
@@ -118,9 +144,11 @@ Do not do slow work in the frame function. Reading a large file or waiting on th
 
 ## Other threads
 
-A `cui_ctx` is used from one thread. Run long work on another thread, share plain data with it (an atomic, or a struct behind a mutex), and read that data in the frame function. In the callback form the worker never calls CUI. While it runs, call `cui_request_wakeup` each frame so the interface keeps up. [Recipes](recipes.md#a-long-task-on-another-thread) has the whole program.
+Keep the `cui_ctx` on the window thread. A worker can publish a result with an atomic or a mutex. In the loop form, give the worker the `cui_app *` and call `cui_app_wake(app)` after publishing. The window can sleep between results. Wakes before the next frame share that frame. Passing `NULL` does nothing.
 
-In the loop form, call `cui_app_wake(app)` from the worker after publishing a result. The window can sleep between results. Calls that arrive before the window finishes waiting share a wake. Use an atomic or a mutex to share the result. Join the worker before `cui_app_destroy`. Only `cui_app_wake` may run on the worker. Passing `NULL` does nothing.
+Only `cui_app_wake` may run on the worker. Join the worker before `cui_app_destroy`. [Recipes](recipes.md#a-long-task-on-another-thread) shows the whole program.
+
+The callback form (`cui_app_run`) gives you no app pointer to pass to the worker. While work is pending, call `cui_request_wakeup` from each frame to check for results, or switch to the loop form.
 
 ## What components hand back
 

@@ -1172,7 +1172,9 @@ CUI_API void cui_table_reveal_row(cui_ctx *ui, int row);
  * selected. It takes no row number, so cui_table_reveal_row counts only
  * cui_table_row calls, and the stripes start again after it. Add the group's
  * rows only while *open is true, sorted as you like. Returns true on the frame
- * *open changes. */
+ * *open changes. The keys it acts on are taken: cui_key_pressed reports Left,
+ * Right, Enter and Space as not pressed after it, also when *open was already
+ * as asked. Ctrl, Alt and Super chords neither fold it nor are taken. */
 typedef struct cui_table_group_row_opts {
     int _;
     bool disabled;             /* cannot be toggled or focused; the chevron is dimmed */
@@ -1269,6 +1271,9 @@ CUI_API cui_texture cui_image_create(cui_ctx *ui, int w, int h, const void *rgba
  * the byte distance between source rows: at least w * 4, or 0 for tightly packed. */
 CUI_API void cui_image_update(cui_ctx *ui, cui_texture tex, int x, int y, int w, int h, const void *rgba, int stride);
 CUI_API cui_texture cui_image_load(cui_ctx *ui, const char *path, int *w, int *h);   /* UTF-8 path, PNG/JPEG via stb_image */
+/* The same from the bytes of an image file in memory, such as one that came over the network.
+ * Reads the formats cui_image_load does and keeps nothing of data after it returns. */
+CUI_API cui_texture cui_image_load_memory(cui_ctx *ui, const void *data, size_t size, int *w, int *h);
 CUI_API void cui_image_destroy(cui_ctx *ui, cui_texture tex);
 typedef struct cui_image_opts {
     int _;
@@ -4053,6 +4058,8 @@ typedef struct cui_flame_opts {
     double min_range;          /* deepest zoom in seconds, default 1e-8 */
     const cui_color *colors;   /* span colors, theme tokens or RGBA, read during the call; `NULL`: the six series colors */
     int color_count;           /* number of `colors`; 0 or less: the six series colors */
+    double clock_epoch;        /* nonzero: span time 0 is this Unix time and the ruler reads the local clock, as the trace viewer's */
+    bool utc;                  /* with `clock_epoch`: the ruler reads UTC instead of local time */
 } cui_flame_opts;
 typedef struct cui_flame_result {
     bool selection_changed;    /* *selected changed (click or keys) */
@@ -4773,6 +4780,9 @@ typedef struct cui_trace_opts {
     int link_count;                  /* number of `links` */
     const cui_color *colors;         /* span colors, as in cui_flame_opts; `NULL`: the six series colors */
     int color_count;                 /* number of `colors`; 0 or less: the six series colors */
+    double clock_epoch;              /* nonzero: span time 0 is this Unix time (seconds) and the ruler reads the local clock -
+                                        "14:00", "Sat, Nov 15" - on whole clock steps, where it counts durations otherwise */
+    bool utc;                        /* with `clock_epoch`: the ruler reads UTC instead of local time */
 } cui_trace_opts;
 typedef struct cui_trace_result {
     bool selection_changed;    /* `*selected` changed this frame (click or keys) */

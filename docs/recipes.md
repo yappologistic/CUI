@@ -87,7 +87,7 @@ static int compare(const void *a, const void *b) {
 
 static void frame(cui_ctx *ui, void *user) {
     static int selected = -1;
-    static const cui_table_column cols[] = {
+    const cui_table_column cols[] = {
         { "Repository", CUI_FILL, CUI_TEXT_LEFT, true, false },  /* title, width, alignment, sortable, descending_first */
         { "Owner", CUI_PX(140), CUI_TEXT_LEFT, true, false },
         { "Stars", CUI_PX(90), CUI_TEXT_RIGHT, true, true },     /* most stars first */
@@ -163,7 +163,7 @@ int main(void) {
 
 ## A long task on another thread
 
-A `cui_ctx` belongs to one thread. Do the work on another thread, share plain data with it, and read that data in the frame function. In this callback example, the worker never calls CUI.
+The worker publishes its progress and wakes the loop. The window thread alone uses the `cui_ctx`.
 
 ```c
 #define _POSIX_C_SOURCE 200809L   /* nanosleep */
@@ -173,49 +173,55 @@ A `cui_ctx` belongs to one thread. Do the work on another thread, share plain da
 #include <stdatomic.h>
 #include <time.h>
 
-/* what the worker and the interface share: plain atomics, no CUI calls on the worker's side */
+/* The wake schedules a frame. The atomics protect the data the frame reads. */
 static atomic_int progress;      /* 0 to 100 */
 static atomic_bool running;
 
 static void *work(void *arg) {
-    (void)arg;
+    cui_app *app = arg;
     for (int i = 1; i <= 100; i++) {
         nanosleep(&(struct timespec){ 0, 30 * 1000 * 1000 }, NULL);   /* the real work goes here */
         atomic_store(&progress, i);
+        cui_app_wake(app);
     }
     atomic_store(&running, false);
+    cui_app_wake(app);
     return NULL;
 }
 
-static void frame(cui_ctx *ui, void *user) {
-    (void)user;
-    bool busy = atomic_load(&running);
-    int done = atomic_load(&progress);
-
-    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 24, .gap = 16, .bg = CUI_COLOR_BACKGROUND) {
-        if (cui_button(ui, "Start export", .variant = CUI_BUTTON_PRIMARY, .loading = busy) && !busy) {
-            pthread_t t;
-            atomic_store(&progress, 0);
-            atomic_store(&running, true);
-            if (pthread_create(&t, NULL, work, NULL) == 0) pthread_detach(t);
-            else atomic_store(&running, false);
-        }
-        cui_progress(ui, done / 100.0f, .label = "Exporting", .show_value = true);
-        if (!busy && done == 100) cui_alert(ui, "Export finished.", .tone = CUI_TONE_SUCCESS);
-    }
-    /* an idle app sleeps until there is input; while the worker runs, ask for a frame
-     * every 50 ms so the bar keeps up */
-    if (busy) cui_request_wakeup(ui, 0.05f);
-}
-
 int main(void) {
-    return cui_app_run(&(cui_app_desc){ .title = "Export", .width = 460, .height = 260 }, frame, NULL);
+    cui_app *app = cui_app_create(&(cui_app_desc){ .title = "Export", .width = 460, .height = 260 });
+    if (!app) return 1;
+    pthread_t worker;
+    bool started = false;
+    while (cui_app_frame(app)) {
+        cui_ctx *ui = cui_app_ui(app);
+        bool busy = atomic_load(&running);
+        int done = atomic_load(&progress);
+        if (started && !busy) {
+            pthread_join(worker, NULL);
+            started = false;
+        }
+        cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .pad = 24, .gap = 16, .bg = CUI_COLOR_BACKGROUND) {
+            if (cui_button(ui, "Start export", .variant = CUI_BUTTON_PRIMARY, .loading = busy) && !busy) {
+                atomic_store(&progress, 0);
+                atomic_store(&running, true);
+                started = pthread_create(&worker, NULL, work, app) == 0;
+                if (!started) atomic_store(&running, false);
+                done = 0;
+                cui_request_redraw(ui);
+            }
+            cui_progress(ui, done / 100.0f, .label = "Exporting", .show_value = true);
+            if (!busy && done == 100) cui_alert(ui, "Export finished.", .tone = CUI_TONE_SUCCESS);
+        }
+    }
+    if (started) pthread_join(worker, NULL);
+    cui_app_destroy(app);
+    return 0;
 }
 ```
 
-The call that matters is `cui_request_wakeup`. An app with nothing to animate sleeps until there is input, so without it the bar would only move when the mouse does. This program uses POSIX threads; on Windows use `CreateThread`, or the pthreads that MinGW provides. For more than a number, protect the shared data with a mutex and copy it out at the start of the frame.
-
-In the loop form, pass the app to the worker and call `cui_app_wake(app)` after each `atomic_store`. Join the worker after the loop and before `cui_app_destroy`. See [Other threads](apps.md#other-threads).
+The last wake lets the frame see that the export finished. If the user closes the window during an export, the loop joins the worker before destroying the app. This example uses POSIX threads and C11 atomics. For a larger result, protect it with a mutex and copy it at the start of the frame. See [Other threads](apps.md#other-threads).
 
 ## Something that changes with time
 

@@ -507,6 +507,7 @@ static void cui__wl_toggle_maximized(cui__wl *w) {
     else xdg_toplevel_set_maximized(w->toplevel);
 }
 
+/** Handle pointer buttons on the client-side title bar and resize borders. */
 static void cui__wl_decoration_button(cui__wl *w, uint32_t serial, uint32_t button, bool down) {
     if (w->over == CUI__WL_OVER_BORDER) {
         if (down && button == 0x110) xdg_toplevel_resize(w->toplevel, w->seat, serial, cui__wl_border_edge(w));
@@ -528,7 +529,7 @@ static void cui__wl_decoration_button(cui__wl *w, uint32_t serial, uint32_t butt
         return;
     }
     if (over && over == w->bar_pressed) {
-        if (over == 1) w->app->running = false;
+        if (over == 1) cui__app_request_close(w->app);
         else if (over == 2) cui__wl_toggle_maximized(w);
         else xdg_toplevel_set_minimized(w->toplevel);
     }
@@ -1107,11 +1108,12 @@ static void cui__wl_toplevel_configure(void *data, struct xdg_toplevel *t, int32
     }
 }
 
+/** Forward the compositor's close request to the app. */
 static void cui__wl_toplevel_close(void *data, struct xdg_toplevel *t) {
     cui__wl *w = data;
     w->events++;
     (void)t;
-    w->app->running = false;
+    cui__app_request_close(w->app);
 }
 
 static const struct xdg_toplevel_listener cui__wl_toplevel_listener = { cui__wl_toplevel_configure, cui__wl_toplevel_close };
@@ -1180,7 +1182,7 @@ static const struct wp_fractional_scale_v1_listener cui__wl_fractional_listener 
 
 /* ---- events ---- */
 
-/** Reads and handles what the compositor sent. Waits up to timeout seconds (< 0: without end)
+/* Reads and handles what the compositor sent. Waits up to timeout seconds (< 0: without end)
  * for news: an event for the app, or with for_frame the frame callback of the last swap. 0
  * only takes what is there. What does not end the wait: the renderer's own events (Mesa keeps
  * them on queues of its own: buffers released, frames presented), which come over the same
@@ -1232,7 +1234,6 @@ static bool cui__wl_pump(cui__wl *w, double timeout, bool for_frame) {
     }
 }
 
-/** Interrupt the window wait from a worker without touching the UI. */
 void cui__plat_wake(cui_app *app) { cui__wake_pipe_post(cui__wl_of(app)->wake); }
 
 void cui__plat_wait(cui_app *app, double timeout) {
@@ -1247,7 +1248,6 @@ void cui__plat_wait(cui_app *app, double timeout) {
 
 /* ---- window ---- */
 
-/** Release the display, wake pipe and any partially initialized window. */
 static void cui__wl_destroy(cui__wl *w) {
     if (!w) return;
     for (int i = 0; i < 4; i++) cui__wl_child_free(&w->border_surface[i], &w->border_sub[i], &w->border_viewport[i]);
@@ -1292,7 +1292,6 @@ static void cui__wl_destroy(cui__wl *w) {
     free(w);
 }
 
-/** Set up the window and its worker wake channel. */
 bool cui__plat_init(cui_app *app) {
     cui__wl *w = calloc(1, sizeof *w);
     if (!w) return false;

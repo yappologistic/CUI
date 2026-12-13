@@ -146,7 +146,9 @@ static void cui__win32_dpi_awareness(void) {
     HMODULE shcore = LoadLibraryW(L"shcore.dll");
     if (shcore) {
         PFN_SetProcessDpiAwareness f = (PFN_SetProcessDpiAwareness)(void *)GetProcAddress(shcore, "SetProcessDpiAwareness");
-        if (f && SUCCEEDED(f(2))) return;
+        bool ok = f && SUCCEEDED(f(2));
+        FreeLibrary(shcore);
+        if (ok) return;
     }
     SetProcessDPIAware();
 }
@@ -773,6 +775,7 @@ static void cui__win32_transition(cui_app *app) {
     if (!w->swap_fast) { w->set_swap_interval(0); w->swap_fast = true; app->present_fast = true; }
 }
 
+/** Dispatch Win32 window messages and let the app handle WM_CLOSE. */
 static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     cui_app *app = (cui_app *)GetWindowLongPtrW(hwnd, GWLP_USERDATA);
     if (!app) {
@@ -789,7 +792,7 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     if (cui__win32_frame_message(app, hwnd, msg, wp, lp, &frame_result)) return frame_result;
     switch (msg) {
     case WM_CLOSE:
-        app->running = false;
+        cui__app_request_close(app);
         return 0;
     case WM_SIZE:
         if (w) {
@@ -1439,7 +1442,6 @@ void cui__plat_set_size(cui_app *app, int width, int height) {
 
 void *cui__plat_native(cui_app *app) { return cui__w(app)->hwnd; }
 
-/** Interrupt the window wait from a worker without touching the UI. */
 void cui__plat_wake(cui_app *app) {
     PostMessageW(cui__w(app)->hwnd, WM_NULL, 0, 0);
 }

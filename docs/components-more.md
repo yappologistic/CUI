@@ -1084,7 +1084,7 @@ cui_flame_graph(ui, "capture", spans, span_count, &view, &selected,
 
 The array is read during the call. With `n` colors, `key % n` chooses a hue and `(key / n) % 3` its shade. The key is `color_key` when nonzero, or a hash of the span name otherwise. A null array or nonpositive count keeps the default colors and shades.
 
-A time ruler along the top picks its unit from the zoom (ns, µs, ms or s; past 20 seconds it steps like a clock and labels ticks as "4 min 50 s" or "33 d 10 h") and thins its ticks on a narrow panel; faint lines carry the ticks down through the rows. Spans take their color from the series palette, hashed from the name (or from `color_key` when you set one) so a function keeps its color across frames; the selected span gets the accent outline. Labels show inside spans that have room and are cut with an ellipsis, staying in the visible part of a span that runs off the edge. Spans thinner than a point are merged with their neighbours into a quiet gray run, so a capture zoomed out never turns into noise.
+A time ruler along the top picks its unit from the zoom (ns, µs, ms or s; past 20 seconds it steps like a clock and labels ticks as "4 min 50 s" or "33 d 10 h") and thins its ticks on a narrow panel; faint lines carry the ticks down through the rows. For a graph laid out on real time, set `.clock_epoch` to the Unix time of span time 0 so the ruler reads the local clock (or UTC with `.utc`) on whole clock steps, as in the [trace viewer](#trace-viewer). Spans take their color from the series palette, hashed from the name (or from `color_key` when you set one) so a function keeps its color across frames; the selected span gets the accent outline. Labels show inside spans that have room and are cut with an ellipsis, staying in the visible part of a span that runs off the edge. Spans thinner than a point are merged with their neighbours into a quiet gray run, so a capture zoomed out never turns into noise.
 
 The wheel scrolls deep stacks vertically; on the time ruler or when all rows fit, it zooms at the pointer. Ctrl/Cmd+vertical wheel zooms anywhere. Shift+wheel or a sideways scroll pans time, and dragging pans sideways and up and down. See the [chart interaction matrix](chart-navigation.md). Click a span to select it (empty space clears the selection); double-click it to zoom until it fills the view, or double-click empty space to fit everything. Hovering a span shows its name, its duration and its share of its parent (or of the view, for the top row). With the graph focused, Left and Right move to the previous or next span in the row, Up to the parent and Down to the first child, and the view follows the selection; Shift+Left and Right pan, + and - zoom, Enter or Space zooms to the selection, Home or F fits everything, and Esc fits everything or, when everything is already in view, clears the selection. Zooming to a span and fitting animate, and snap with reduced motion.
 
@@ -1373,6 +1373,15 @@ static const cui_trace_link links[] = { { 0, 5 }, { 2, 7, CUI_TONE_WARNING, 0, t
 cui_trace_result r = cui_trace_view(ui, "trace", tracks, 3, spans, span_count, &view, &selected,
                                     .links = links, .link_count = 2);
 if (r.hovered_link >= 0) cui_tooltip(ui, "waits on the upload");
+```
+
+For a recording of real activity (agent sessions, a server's day), set `.clock_epoch` to the Unix time of span time 0: the ruler then reads the local clock on whole clock steps ("14:00", "14:05:30", a day's start as "Sat, Nov 15", long steps as "Nov 15, 2025") where it would count durations from the first span. The ticks count from the midnight before the first span, so they stay on the same hours and days while the view pans. Add `.utc = true` to read UTC instead of local time. Zero, the default, keeps the durations; so does a time the platform cannot turn into a date.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/trace-clock-dark.png"><img src="images/components/trace-clock.png" alt="Trace viewer whose ruler reads the clock from 09:00 to 17:00"></picture>
+
+```c
+cui_trace_view(ui, "day", tracks, 3, spans, span_count, &view, &selected,
+               .clock_epoch = 1794441600, .utc = true);   /* span time 0 is Nov 12, 2026, 00:00 UTC */
 ```
 
 ### Regex tester

@@ -7,13 +7,12 @@
 #include <stdbool.h>
 #include <unistd.h>
 
-/** Close both ends after the last worker has stopped. */
 static void cui__wake_pipe_close(const int fds[2]) {
     close(fds[0]);
     close(fds[1]);
 }
 
-/** Open a nonblocking pipe that child processes do not inherit across exec. */
+/** Neither the worker nor the window thread can wait for the other end of the pipe. */
 static bool cui__wake_pipe_open(int fds[2]) {
     if (pipe(fds) != 0) return false;
     for (int i = 0; i < 2; i++) {
@@ -32,7 +31,7 @@ static void cui__wake_pipe_post(const int fds[2]) {
     /* A full pipe already has a pending wake. */
 }
 
-/** Consume pending bytes and report whether a worker woke the window. */
+/** Leaving a byte behind would start another frame without input. */
 static bool cui__wake_pipe_drain(const int fds[2]) {
     char bytes[128];
     bool pending = false;

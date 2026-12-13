@@ -28,6 +28,8 @@ struct cui_app {
     int sw_w, sw_h;
     bool software;
     bool running;
+    bool intercept_close;      /* cui_app_set_intercept_close: a close request sets close_requested */
+    bool close_requested;
     bool in_frame;
     bool presented_once;
     bool force_present;       /* software: the window needs the whole picture again (exposed, resized) */
@@ -52,6 +54,18 @@ struct cui_app {
     int frames;
     cui_window_placement placement;   /* the copy desc.placement points to, when one was given */
 };
+
+/* A burst of results must not fill the window's event queue. Only the first
+ * caller posts. Clear the flag before the loop reads the results so that a
+ * later publication gets its own frame. */
+#ifdef _MSC_VER
+#include <intrin.h>
+static inline bool cui__app_wake_claim(cui_app *app) { return _InterlockedExchange(&app->wake_posted, 1) == 0; }
+static inline void cui__app_wake_reset(cui_app *app) { _InterlockedExchange(&app->wake_posted, 0); }
+#else
+static inline bool cui__app_wake_claim(cui_app *app) { return __atomic_exchange_n(&app->wake_posted, 1, __ATOMIC_SEQ_CST) == 0; }
+static inline void cui__app_wake_reset(cui_app *app) { __atomic_store_n(&app->wake_posted, 0, __ATOMIC_SEQ_CST); }
+#endif
 
 /* Implemented by each backend. */
 bool cui__plat_init(cui_app *app);
@@ -82,6 +96,7 @@ bool cui__plat_open_url(const char *url);
 void cui__app_set_applied_backdrop(cui_app *app, cui_window_backdrop role);
 void cui__app_render(cui_app *app);                   /* end frame (if open), render, present */
 void cui__app_live_frame(cui_app *app);               /* run one frame from inside a resize loop */
+void cui__app_request_close(cui_app *app);            /* the user asked to close the window */
 void cui__app_set_clipboard_cache(cui_app *app, const char *utf8);
 /* cui_platform_iface hooks of cui_title_bar, for backends that can drop the system's title bar */
 bool cui__app_window_frame(void *user, cui_window_frame *frame);

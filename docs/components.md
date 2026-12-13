@@ -295,11 +295,11 @@ Returns true on a frame the value changes. During typing, only a complete finite
 A swatch that opens a saturation and brightness square, a hue bar and preset swatches.
 
 ```c
-static cui_color brand = CUI_RGB(0x7747ff);
+static cui_color brand = { 0x77, 0x47, 0xff, 255 };
 cui_color_picker(ui, "brand", &brand);
 ```
 
-Returns true on a frame the color changes, which during a drag is every frame the pointer moves it. `brand` is your `cui_color`, four bytes of red, green, blue and alpha, and `CUI_RGB(0x7747ff)` builds an opaque one from a hex number. The field shows a swatch and the color as `#RRGGBB`. The panel that opens is 240 points wide and holds the square for saturation and brightness, the hue bar and eight preset swatches. There is no alpha control and no field to type a hex value into, and a color picked here is always opaque. A color you change from code shows in the swatch at once, and the panel picks it up the next time it opens.
+Returns true on a frame the color changes, which during a drag is every frame the pointer moves it. `brand` is your `cui_color`, four bytes of red, green, blue and alpha. `CUI_RGB(0x7747ff)` builds the same opaque color from a hex number anywhere an expression goes; a `static` needs the braces, because MSVC's C compiler doesn't accept `CUI_RGB` there. The field shows a swatch and the color as `#RRGGBB`. The panel that opens is 240 points wide and holds the square for saturation and brightness, the hue bar and eight preset swatches. There is no alpha control and no field to type a hex value into, and a color picked here is always opaque. A color you change from code shows in the swatch at once, and the panel picks it up the next time it opens.
 
 Keyboard: Enter or Space on the swatch opens the picker and Esc closes it. Inside, the color is picked with the pointer: the square, the hue bar and the presets take no keyboard focus yet.
 
@@ -672,7 +672,7 @@ cui_table(ui, "orders", cols, 3, .sort = &sort, .selectable = true, .height = CU
 
 Cells hold any components. Clicking a sortable header updates `sort` (column and direction); you sort your data. A click on another column sorts by it low to high, or high to low for a column with `descending_first`, as counts, sizes and dates are read; a click on the sorted column reverses it. With `height` the body scrolls under a fixed header, and `cui_table_reveal_row(ui, i)` between the table's begin and end keeps row `i` (counted in `cui_table_row` calls, from 0) in view with the least movement, as [`cui_scroll_reveal`](layout.md#scrolling) does for a list: call it on the frame the selection changes. When the container is narrower than the fixed columns plus 96 points for each flexible one, the table scrolls sideways instead of squeezing cells. `plain` leaves out the table's own surface, border and rounded corners, so it sits on whatever you draw behind it; the header band, the row lines and the focus rings stay, and the sideways fade takes the color of the nearest opaque background around the table. Options: `sort`, `height`, `striped`, `compact`, `selectable`, `plain`.
 
-Group header rows fold the rows under them. `cui_table_group_row(ui, &open)` begins a row as `cui_table_row` does, with a chevron at the start of its first cell; the cells you add after it hold the group's name and its totals, in the same columns as its rows. Add the group's rows only while `open` is true.
+Group header rows fold the rows under them. `cui_table_group_row(ui, &open)` begins a row as `cui_table_row` does, with a chevron at the start of its first cell; the cells you add after it hold the group's name and its totals, in the same columns as its rows. Add the group's rows only while `open` is true. A focused group row takes the keys it acts on, Left, Right, Enter and Space, also when `open` was already as asked, so a shortcut your app checks with `cui_key_pressed` after the table does not act on the same key. Ctrl, Alt and Super chords do not fold the group and are left for your shortcuts.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/components/table-groups-dark.png"><img src="images/components/table-groups.png" alt="Table with group rows"></picture>
 
@@ -783,10 +783,12 @@ int w, h;
 cui_texture tex = cui_image_load(ui, "photo.jpg", &w, &h);      /* PNG or JPEG */
 cui_image(ui, tex, .width = CUI_PX(240), .height = CUI_PX(160), .radius = 12);
 cui_texture raw = cui_image_create(ui, w, h, rgba_pixels);        /* from memory */
+cui_texture got = cui_image_load_memory(ui, bytes, size, &w, &h); /* a file's bytes */
 cui_image_destroy(ui, tex);
+cui_image_destroy(ui, got);
 ```
 
-`cui_image_load` returns a `cui_texture`, or 0 when the file cannot be read or decoded. Call it once, not on every frame, keep the texture for as long as you draw it, and free it with `cui_image_destroy`. `cui_image_create` takes `w * h` pixels of four bytes each, red, green, blue and alpha, and copies them. `cui_image` returns nothing and stretches the texture over the box given by `width` and `height`, 64 by 64 points when they are not set, so work the height out from the pixel size to keep the proportions.
+`cui_image_load` returns a `cui_texture`, or 0 when the file cannot be read or decoded. `cui_image_load_memory` does the same for the bytes of a file you already hold, such as one that came over the network, so it doesn't have to be written to disk first. It keeps nothing of the bytes. Call either one once, not on every frame, keep the texture for as long as you draw it, and free it with `cui_image_destroy`. `cui_image_create` takes `w * h` pixels of four bytes each, red, green, blue and alpha, and copies them. `cui_image` returns nothing and stretches the texture over the box given by `width` and `height`, 64 by 64 points when they are not set, so work the height out from the pixel size to keep the proportions.
 
 For a live preview, keep the same texture and call `cui_image_update(ui, tex, x, y, w, h, rgba, stride)` when new pixels arrive. The destination rectangle must fit in the texture. Pass the byte distance between source rows, or 0 for tightly packed RGBA8. The update requests a redraw; pixels outside the rectangle are unchanged.
 

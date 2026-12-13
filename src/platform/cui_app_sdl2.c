@@ -78,7 +78,6 @@ static bool cui__sdl_on_screen(int x, int y, int w) {
     return false;
 }
 
-/** Set up the window and its worker wake channel. */
 bool cui__plat_init(cui_app *app) {
     /* The app ID becomes WM_CLASS (X11) and the app_id (Wayland). SDL2 reads it
      * from these variables in SDL_Init, Wayland falling back to the X11 one;
@@ -270,12 +269,13 @@ static int cui__sdl_mods(Uint16 m) {
     return r;
 }
 
+/** Dispatch SDL2 input, window events and quit requests to the app. */
 static void cui__sdl_event(cui_app *app, SDL_Event *e) {
     cui_ctx *ui = app->ui;
     switch (e->type) {
-    case SDL_QUIT: app->running = false; break;
+    case SDL_QUIT: cui__app_request_close(app); break;
     case SDL_WINDOWEVENT:
-        if (e->window.event == SDL_WINDOWEVENT_CLOSE) app->running = false;
+        if (e->window.event == SDL_WINDOWEVENT_CLOSE) cui__app_request_close(app);
         else if (e->window.event == SDL_WINDOWEVENT_LEAVE) cui_input_mouse_leave(ui);
         else if (e->window.event == SDL_WINDOWEVENT_FOCUS_GAINED) cui_input_focus(ui, true);
         else if (e->window.event == SDL_WINDOWEVENT_FOCUS_LOST) cui_input_focus(ui, false);
@@ -315,7 +315,6 @@ static void cui__sdl_event(cui_app *app, SDL_Event *e) {
     }
 }
 
-/** Interrupt the window wait from a worker without touching the UI. */
 void cui__plat_wake(cui_app *app) {
     SDL_Event event = { .type = cui__s(app)->wake_event };
     SDL_PushEvent(&event);

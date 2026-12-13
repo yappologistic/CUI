@@ -4417,6 +4417,32 @@ static void body_trace(cui_ctx *ui) {
         cui_trace_view(ui, "trace", tr_tracks, 5, tr_spans, tr_n, &tr_view, &tr_sel, .markers = tr_marks, .marker_count = 4, .height = 320);
     }
 }
+/* a coding agent's working day on the clock (.clock_epoch): Thu Nov 12 2026, 08:20 to 18:00 UTC */
+SCENE(trace_clock) {
+    static cui_trace_track tracks[] = { { "Agent" }, { "Tools" }, { "Network" } };
+    #define TC_H(h, m) ((h) * 3600.0 + (m) * 60.0)
+    static cui_trace_span spans[] = {
+        { "Session", TC_H(8, 30), TC_H(12, 10), 0, 0 }, { "Plan", TC_H(8, 30), TC_H(8, 55), 0, 1 },
+        { "Edit", TC_H(8, 55), TC_H(10, 45), 0, 1 }, { "Review", TC_H(10, 45), TC_H(12, 10), 0, 1 },
+        { "Session", TC_H(13, 5), TC_H(17, 40), 0, 0 }, { "Debug", TC_H(13, 5), TC_H(15, 20), 0, 1 },
+        { "Test", TC_H(15, 20), TC_H(16, 35), 0, 1 }, { "Ship", TC_H(16, 35), TC_H(17, 40), 0, 1 },
+        { "build", TC_H(9, 20), TC_H(9, 48), 1, 0 }, { "tests", TC_H(10, 5), TC_H(10, 50), 1, 0 },
+        { "lint", TC_H(11, 30), TC_H(11, 42), 1, 0 }, { "build", TC_H(13, 40), TC_H(14, 15), 1, 0 },
+        { "tests", TC_H(15, 25), TC_H(16, 30), 1, 0 }, { "release", TC_H(16, 45), TC_H(17, 30), 1, 0 },
+        { "fetch docs", TC_H(8, 35), TC_H(9, 0), 2, 0 }, { "clone", TC_H(9, 5), TC_H(9, 18), 2, 0 },
+        { "API", TC_H(12, 0), TC_H(12, 8), 2, 0 }, { "fetch logs", TC_H(13, 10), TC_H(13, 35), 2, 0 },
+        { "upload", TC_H(17, 15), TC_H(17, 38), 2, 0 },
+    };
+    #undef TC_H
+    static cui_trace_view view = { 8 * 3600.0 + 20 * 60, 18 * 3600.0, 0 };
+    static int selected = -1;
+    static bool sorted;
+    if (!sorted) { cui_trace_sort(spans, (int)(sizeof spans / sizeof spans[0])); sorted = true; }
+    cui_column(ui, .gap = 10, .width = CUI_FILL, .max_width = 1000) {
+        cui_trace_view(ui, "day", tracks, 3, spans, (int)(sizeof spans / sizeof spans[0]), &view, &selected,
+                       .clock_epoch = 1794441600, .utc = true, .height = 150);
+    }
+}
 static void scene_dev_kv(cui_ctx *ui, int f) { if (f < 0) return; frame_wrap(ui, body_kv); }
 static void scene_dev_problems(cui_ctx *ui, int f) { if (f < 0) return; frame_wrap(ui, body_problems); }
 static void scene_dev_pipeline(cui_ctx *ui, int f) { if (f < 0) return; frame_wrap(ui, body_pipeline); }
@@ -4883,7 +4909,7 @@ int main(int argc, char **argv) {
         { "flame-graph", scene_flame, 1000, 300, true },
         { "span-palette", scene_span_palette, 720, 242, true },
         { "regex-tester", scene_dev2_regex, 760, 330, true }, { "test-explorer", scene_dev2_tests, 800, 560, true }, { "stack-trace", scene_dev2_stack, 800, 400, true }, { "request-bar", scene_dev2_request, 800, 270, true }, { "uptime", scene_dev2_uptime, 900, 380, true }, { "time-histogram", scene_dev2_histogram, 940, 250, true }, { "coverage", scene_dev2_coverage, 860, 430, true }, { "blame", scene_dev2_blame, 940, 380, true }, { "feature-flags", scene_dev2_flags, 900, 320, true }, { "api-explorer", scene_dev2_api, 860, 510, true },
-        { "kv-editor", scene_dev_kv, 720, 300, true }, { "problems", scene_dev_problems, 800, 410, true }, { "pipeline", scene_dev_pipeline, 960, 240, true }, { "query-builder", scene_dev_query, 760, 330, true }, { "schedule-picker", scene_dev_schedule, 600, 270, true }, { "keymap", scene_dev_keymap, 960, 420, true }, { "commit-graph", scene_dev_commits, 960, 380, true }, { "graph-view", scene_dev_graph, 1000, 400, true }, { "waterfall", scene_dev_waterfall, 1000, 420, true }, { "trace-view", scene_dev_trace, 1000, 380, true },
+        { "kv-editor", scene_dev_kv, 720, 300, true }, { "problems", scene_dev_problems, 800, 410, true }, { "pipeline", scene_dev_pipeline, 960, 240, true }, { "query-builder", scene_dev_query, 760, 330, true }, { "schedule-picker", scene_dev_schedule, 600, 270, true }, { "keymap", scene_dev_keymap, 960, 420, true }, { "commit-graph", scene_dev_commits, 960, 380, true }, { "graph-view", scene_dev_graph, 1000, 400, true }, { "waterfall", scene_dev_waterfall, 1000, 420, true }, { "trace-view", scene_dev_trace, 1000, 380, true }, { "trace-clock", scene_trace_clock, 1000, 210, true },
         { "heatmap", scene_heatmap, 900, 330, true }, { "calendar-heatmap", scene_calendar_heatmap, 880, 220, true },
         { "treemap-radar", scene_treemap_radar, 1000, 370, true }, { "funnel-split", scene_funnel_split, 1000, 330, true },
         { "month-calendar", scene_month_calendar, 880, 720, true }, { "file-browser", scene_file_browser, 900, 460, true }, { "image-viewer", scene_image_viewer, 900, 380, true }, { "tour", scene_tour, 820, 420, true }, { "gauges", scene_gauges, 760, 250, true }, { "candlestick", scene_candlestick, 860, 400, true }, { "sankey", scene_sankey, 900, 360, true }, { "bar-list-rings", scene_bar_list_rings, 860, 260, true },

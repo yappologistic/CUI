@@ -26,6 +26,7 @@ static void expect(bool ok, const char *what) {
 #ifdef _WIN32
 /** Give the window time to enter its wait before waking it. */
 static DWORD WINAPI wake_worker(void *arg) {
+    cui_app_wake(NULL);
     Sleep(150);
     cui_app_wake(arg);
     return 0;
@@ -33,6 +34,7 @@ static DWORD WINAPI wake_worker(void *arg) {
 #else
 /** Give the window time to enter its wait before waking it. */
 static void *wake_worker(void *arg) {
+    cui_app_wake(NULL);
     nanosleep(&(struct timespec){ .tv_nsec = 150000000 }, NULL);
     cui_app_wake(arg);
     return NULL;
@@ -49,10 +51,11 @@ static bool settle(cui_app *app) {
     return !cui_needs_redraw(ui) && cui_next_wakeup(ui) < 0;
 }
 
-/** Check that a worker interrupts an idle wait before the fallback timer. */
+/** A NULL wake would return too early. A missed wake would hit the fallback timer. */
 static void test_worker_wakes_idle_frame(cui_app *app) {
     cui_ctx *ui = cui_app_ui(app);
     expect(settle(app), "the next frame has no redraw or timer");
+    cui_app_wake(NULL);
     cui_request_wakeup(ui, 3.0f);
     double start = cui_time(ui);
 #ifdef _WIN32
@@ -76,7 +79,7 @@ static void test_worker_wakes_idle_frame(cui_app *app) {
     expect(running && elapsed >= 0.075 && elapsed < 2, "the worker's wake ends the idle frame's wait");
 }
 
-/** Check preposted wakes and the next idle frame separately. */
+/** A burst must neither block the producer nor leave work for the following frame. */
 static void test_wakes_share_one_frame(cui_app *app) {
     cui_ctx *ui = cui_app_ui(app);
     expect(settle(app), "settle before the wakes");
@@ -92,7 +95,6 @@ static void test_wakes_share_one_frame(cui_app *app) {
     expect(running && elapsed >= 0.15, "the wakes before that frame left none for the next");
 }
 
-/** Run the wake tests on a hidden software window. */
 int main(void) {
 #if defined(CUI_WAKE_X11)
     if (!getenv("DISPLAY")) return 77;
@@ -108,7 +110,6 @@ int main(void) {
     cui_app *app = cui_app_create(&desc);
     expect(app != NULL, "create the loop-form app");
     if (!app) return 1;
-    cui_app_wake(NULL);
     test_worker_wakes_idle_frame(app);
     test_wakes_share_one_frame(app);
     cui_app_destroy(app);

@@ -214,7 +214,6 @@ static XIC cui__x11_create_ic(cui__x11 *x) {
     return XCreateIC(x->im, XNInputStyle, style, XNClientWindow, x->win, XNFocusWindow, x->win, NULL);
 }
 
-/** Set up the window and its worker wake channel. */
 bool cui__plat_init(cui_app *app) {
     cui__x11 *x = calloc(1, sizeof *x);
     if (!x) return false;
@@ -395,7 +394,6 @@ void cui__plat_show(cui_app *app) {
     x->mapped = true;
 }
 
-/** Close the wake pipe and release the X11 window resources. */
 void cui__plat_shutdown(cui_app *app) {
     cui__x11 *x = cui__x(app);
     if (!x) return;
@@ -782,6 +780,7 @@ static void cui__x11_xdnd_selection(cui_app *app, XSelectionEvent *se) {
     x->xdnd_source = 0;
 }
 
+/** Dispatch X11 events, including the window manager's delete request. */
 static void cui__x11_event(cui_app *app, XEvent *ev) {
     cui__x11 *x = cui__x(app);
     cui_ctx *ui = app->ui;
@@ -790,7 +789,7 @@ static void cui__x11_event(cui_app *app, XEvent *ev) {
     switch (ev->type) {
     case ClientMessage:
         if (cui__x11_xdnd_message(app, &ev->xclient)) break;
-        if ((Atom)ev->xclient.data.l[0] == x->wm_delete) app->running = false;
+        if ((Atom)ev->xclient.data.l[0] == x->wm_delete) cui__app_request_close(app);
         break;
     case SelectionNotify:
         if (ev->xselection.property == x->cui_xdnd || (ev->xselection.selection == x->xdnd_selection)) cui__x11_xdnd_selection(app, &ev->xselection);
@@ -879,10 +878,8 @@ static void cui__x11_event(cui_app *app, XEvent *ev) {
     }
 }
 
-/** Interrupt the window wait from a worker without touching the UI. */
 void cui__plat_wake(cui_app *app) { cui__wake_pipe_post(cui__x(app)->wake); }
 
-/** Wait for input, a worker wake or the frame deadline. */
 void cui__plat_wait(cui_app *app, double timeout) {
     cui__x11 *x = cui__x(app);
     XFlush(x->dpy);

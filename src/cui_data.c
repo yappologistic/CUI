@@ -525,6 +525,9 @@ typedef struct { cui_spring t; float hover; bool init; bool rtl; } cui__table_gr
 static bool cui__table_group_keys(cui_ctx *ui, bool open, bool rtl) {
     if (cui_key_pressed(ui, rtl ? CUI_KEY_LEFT : CUI_KEY_RIGHT)) open = true;
     if (cui_key_pressed(ui, rtl ? CUI_KEY_RIGHT : CUI_KEY_LEFT)) open = false;
+    /* the row takes them, also when it is already open or closed, so a shortcut
+     * the app checks after the table does not act on them too */
+    ui->kpressed[CUI_KEY_LEFT] = ui->kpressed[CUI_KEY_RIGHT] = 0;
     return open;
 }
 
@@ -546,8 +549,13 @@ bool cui_table_group_row_ex(cui_ctx *ui, bool *open, const cui_table_group_row_o
     cui_pop_disabled(ui);
     cui__table_group_state *st = cui_state(ui, gid, sizeof *st);
     bool was = open ? *open : true, is_open = was;
-    if (open && r.clicked) is_open = !is_open;
-    if (open && r.focus_visible) is_open = cui__table_group_keys(ui, is_open, st->rtl);
+    /* Leave command chords such as Alt+Left to the pane around the table. */
+    bool command = (ui->mods & (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER)) != 0;
+    if (open && r.clicked && !(command && r.keyboard_activate)) {
+        is_open = !is_open;
+        if (r.keyboard_activate) ui->kpressed[CUI_KEY_ENTER] = ui->kpressed[CUI_KEY_SPACE] = 0;
+    }
+    if (open && r.focus_visible && !command) is_open = cui__table_group_keys(ui, is_open, st->rtl);
     if (open) *open = is_open;
     if (!st->init) { st->t.x = is_open ? 1.0f : 0.0f; st->init = true; }
     cui__spring(ui, &st->t, is_open ? 1.0f : 0.0f, CUI__SPRING_EXPAND);

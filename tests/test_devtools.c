@@ -4,6 +4,9 @@
  * Interactions find their targets by moving the pointer over the component
  * until it reports what is under it, so the tests do not depend on pixel
  * positions. */
+#if !defined(_WIN32) && !defined(__APPLE__) && !defined(_POSIX_C_SOURCE)
+#define _POSIX_C_SOURCE 200809L
+#endif
 #include <cui/cui.h>
 #include <cui/cui_render.h>
 
@@ -1108,6 +1111,8 @@ const char *cui__fl_dur(cui_ctx *ui, double s);
 const char *cui__fl_tick(cui_ctx *ui, double t, double step);
 double cui__fl_ruler_step(cui_ctx *ui, float pw, double t0, double t1, double origin);
 float cui__fl_tick_x(float px0, double k, double t0, double origin, double q, double step);
+const char *cui__fl_clock_tick(cui_ctx *ui, double t, double step, bool utc);
+bool cui__fl_clock_origin(double origin, double epoch, bool utc, double *out);
 float cui__text_width(cui_ctx *ui, cui_font font, float size, const char *text, int len, bool tabular);
 static void test_time_ruler(void) {
     printf("time ruler: steps and units past a minute (hours-long and days-long traces)\n");
@@ -1198,6 +1203,97 @@ static void test_time_ruler(void) {
         cui_end_frame(ui);
     }
     CHECK(deep.end > deep.start);
+    /* clock_epoch: the ruler reads the local clock on whole clock steps */
+    {
+        const char *prev_tz = getenv("TZ");
+        char saved_tz[128] = "";
+        bool had_tz = prev_tz != NULL;
+        if (had_tz) snprintf(saved_tz, sizeof saved_tz, "%s", prev_tz);
+#if defined(_WIN32)
+        _putenv_s("TZ", "UTC");
+        _tzset();
+#else
+        setenv("TZ", "UTC", 1);
+        tzset();
+#endif
+        double sat = 1763164800;   /* Sat 15 Nov 2025 00:00 UTC */
+        cui_begin_frame(ui, 1.0f / 60.0f);
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 14 * 3600, 3600, false), "14:00");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, false), "Sat, Nov 15");         /* a day's start names the day */
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 14 * 3600 + 5 * 60 + 30, 30, false), "14:05:30");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 86400, 86400, false), "Sun, Nov 16");
+        CHECK_STR(cui__fl_clock_tick(ui, sat - 10 * 86400, 86400, false), "Wed, Nov 5");   /* no zero before the day */
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 30 * 86400, false), "Nov 15, 2025");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 1.25, 0.05, false), "00:00:01.250");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 1.9996, 0.001, false), "00:00:02.000");      /* rounds into the next second */
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 1.000003, 1e-6, false), "00:00:01.000003"); /* microseconds below a millisecond */
+        CHECK_STR(cui__fl_clock_tick(ui, sat - 1e-7, 3600, false), "Sat, Nov 15");          /* a hair before midnight is midnight */
+#if defined(_WIN32)
+        CHECK_STR(cui__fl_clock_tick(ui, -86400 * 365.0, 86400, false), "");                /* Windows has no time before 1970 */
+#else
+        CHECK_STR(cui__fl_clock_tick(ui, -86400 * 365.0, 86400, false), "Wed, Jan 1");      /* before 1970: 1969 */
+#endif
+        /* Out-of-range and non-finite timestamps return "" cleanly without UB. */
+        CHECK_STR(cui__fl_clock_tick(ui, 1e20, 3600, false), "");
+        CHECK_STR(cui__fl_clock_tick(ui, -1e20, 3600, false), "");
+        CHECK_STR(cui__fl_clock_tick(ui, (double)NAN, 3600, false), "");
+        /* Custom cui_set_strings names flow into weekday/month clock labels. */
+        cui_strings custom = { .month_short = { [10] = "Nov." }, .weekday_short = { [5] = "Sa" } };
+        cui_set_strings(ui, &custom);
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, false), "Sa, Nov. 15");
+        cui_set_strings(ui, NULL);
+        cui_end_frame(ui);
+        double mid = -1;
+        CHECK(cui__fl_clock_origin(14 * 3600 + 7, sat, false, &mid) && mid == 0);   /* midnight before the origin, in view time */
+        CHECK(cui__fl_clock_origin(30 * 3600, sat, false, &mid) && mid == 86400);
+        CHECK(cui__fl_clock_origin(-3600, sat + 0.5, false, &mid) && mid == -86400.5);
+        CHECK(cui__fl_clock_origin(30 * 3600, sat + 0.5, true, &mid) && mid == 86400 - 0.5);
+        mid = 7;
+        CHECK(!cui__fl_clock_origin(0, 1e20, false, &mid) && mid == 7);              /* out of range: durations instead */
+        CHECK(!cui__fl_clock_origin(0, (double)NAN, false, &mid) && mid == 7);
+        static cui_trace_track ct[1] = { { "Lane" } };
+        static cui_trace_span cs[1] = { { "Work", 3600, 7200, 0, 0 } };
+        cui_trace_view cv = { 0, 86400, 0 };
+        int csel = -1;
+        static cui_flame_span cf[1] = { { "Work", 3600, 7200, 0, 0 } };
+        cui_flame_view fv = { 0, 86400, 0 };
+        int fsel = -1;
+        cui_begin_frame(ui, 1.0f / 60.0f);
+        cui_trace_view(ui, "clock", ct, 1, cs, 1, &cv, &csel, .height = 200, .clock_epoch = sat);
+        cui_flame_graph(ui, "fclock", cf, 1, &fv, &fsel, .height = 120, .clock_epoch = sat);
+        cui_trace_view(ui, "clock-utc", ct, 1, cs, 1, &cv, &csel, .height = 120, .clock_epoch = sat, .utc = true);
+        /* Non-finite and finite out-of-range clock_epoch values fall back without UB. */
+        cui_trace_view(ui, "clock-inf", ct, 1, cs, 1, &cv, &csel, .height = 120, .clock_epoch = (double)INFINITY);
+        cui_flame_graph(ui, "fclock-nan", cf, 1, &fv, &fsel, .height = 120, .clock_epoch = (double)NAN);
+        cui_trace_view(ui, "clock-far", ct, 1, cs, 1, &cv, &csel, .height = 120, .clock_epoch = 1e20);
+        cui_flame_graph(ui, "fclock-negfar", cf, 1, &fv, &fsel, .height = 120, .clock_epoch = -1e20);
+        cui_end_frame(ui);
+        CHECK(cv.end > cv.start && fv.end > fv.start);
+        /* five hours behind UTC in November: local labels and midnights move, .utc ones do not */
+#if defined(_WIN32)
+        _putenv_s("TZ", "EST5EDT");
+        _tzset();
+#else
+        setenv("TZ", "EST5EDT", 1);
+        tzset();
+#endif
+        cui_begin_frame(ui, 1.0f / 60.0f);
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, false), "19:00");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 5 * 3600, 3600, false), "Sat, Nov 15");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, true), "Sat, Nov 15");
+        CHECK_STR(cui__fl_clock_tick(ui, sat + 14 * 3600, 3600, true), "14:00");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 30 * 86400, true), "Nov 15, 2025");
+        cui_end_frame(ui);
+        CHECK(cui__fl_clock_origin(0, sat, false, &mid) && mid == -19 * 3600.0);
+        CHECK(cui__fl_clock_origin(0, sat, true, &mid) && mid == 0);
+#if defined(_WIN32)
+        _putenv_s("TZ", had_tz ? saved_tz : "");
+        _tzset();
+#else
+        if (had_tz) setenv("TZ", saved_tz, 1); else unsetenv("TZ");
+        tzset();
+#endif
+    }
     cui_destroy(ui);
 }
 

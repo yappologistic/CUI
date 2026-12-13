@@ -178,9 +178,11 @@ typedef struct {
     cui_app *app;
     HWND hwnd;
     cui_rect tool;
+    cui_id tool_id;
     int clicks;
 } bar_window;
 
+/** Draw the two title bar segments and record the tool button for input checks. */
 static void bar_frame(bar_window *w) {
     cui_ctx *ui = cui_app_ui(w->app);
     cui_vec2 size = cui_app_size(w->app);
@@ -198,6 +200,7 @@ static void bar_frame(bar_window *w) {
                 cui_spacer(ui);
                 if (cui_button(ui, "Tool", .size = CUI_SIZE_SM)) w->clicks++;
                 w->tool = cui_last_rect(ui);
+                w->tool_id = cui_last_id(ui);
             }
         }
     }
@@ -296,7 +299,7 @@ static void use_window_buttons(bar_window *w, POINT side, POINT caption) {
     expect(!IsZoomed(w->hwnd), "a double click on the main segment restores");
 }
 
-/* Close turns red under the pointer, and a click on it closes the window. */
+/** Check the close button's hover color, focus retention and default close behavior. */
 static void close_window(bar_window *w) {
     POINT close = bar_point(w, cui_app_size(w->app).x - 12, 18);
     send_mouse(w, WM_MOUSEMOVE, 0, close);
@@ -310,6 +313,15 @@ static void close_window(bar_window *w) {
         expect(px[0] > px[1] + 40 && px[0] > px[2] + 40, "close is red under the pointer");
     }
     free(pixels);
+    cui_ctx *ui = cui_app_ui(w->app);
+    cui_focus_id(ui, w->tool_id);
+    bar_frame(w);
+    expect(w->tool_id && cui_focused_id(ui) == w->tool_id, "the tool has keyboard focus");
+    cui_app_set_intercept_close(w->app, true);
+    bar_click(w, close);
+    expect(cui_app_close_requested(w->app), "with interception, the close button asks the app");
+    expect(cui_focused_id(ui) == w->tool_id, "intercepting close keeps keyboard focus on the tool");
+    cui_app_set_intercept_close(w->app, false);
     bar_click(w, close);
     expect(!cui_app_frame(w->app), "the close button closes the window");
 }

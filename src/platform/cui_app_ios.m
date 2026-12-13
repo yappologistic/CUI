@@ -536,7 +536,6 @@ static void cui__ios_text_input_rect(void *user, cui_rect caret) {
 
 /* ---- wait: give the app thread's time to the OS, then drain pending input ---- */
 
-/** Interrupt the window wait from a worker without touching the UI. */
 void cui__plat_wake(cui_app *app) {
     (void)app;
     pthread_mutex_lock(&cui__ios_lock);
@@ -545,7 +544,7 @@ void cui__plat_wake(cui_app *app) {
     pthread_mutex_unlock(&cui__ios_lock);
 }
 
-/** Wait for input, a worker wake or the frame deadline. */
+/* A signal sent before the wait needs a predicate of its own. */
 void cui__plat_wait(cui_app *app, double timeout) {
     struct timespec ts;
     bool timed = timeout > 0;
