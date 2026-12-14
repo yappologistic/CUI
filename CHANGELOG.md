@@ -38,6 +38,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Changed
 
+- Software rendering on Windows paces continuous and animated frames against DWM VBlank via a pre-warmed background `DwmFlush` thread (with automatic timer fallback when `DwmFlush` fails or returns immediately).
 - The software renderer keeps its worker threads between frames, waiting, instead of starting new ones for every part it repaints, and hands out a frame in strips of 16 to 32 rows from a list of the shapes that reach the part. With four threads a full 2560x1600 frame of the Dashboard example takes 4.2 ms instead of 5.4, and a hover frame 1.05 ms instead of 1.57; one thread is unchanged, and the pixels are the same ([#193](https://github.com/yappologistic/CUI/pull/193)).
 - Windows builds that list the source files by hand add `src/platform/cui_win32_composition.c` next to `cui_app_win32.c` ([Without CMake](docs/getting-started.md#without-cmake)); CMake and the single-file build include it ([#176](https://github.com/yappologistic/CUI/pull/176)).
 - `cui_sw_render` and `cui_gl_render` clear to the alpha of `cui_draw_data.clear_color`, premultiplied, where they always cleared opaque, so a frame drawn with a theme background that is not opaque comes out translucent. A `cui_app` window without a backdrop stays opaque ([#176](https://github.com/yappologistic/CUI/pull/176)).

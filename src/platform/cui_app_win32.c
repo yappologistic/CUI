@@ -64,6 +64,18 @@ typedef HANDLE (WINAPI *PFN_CreateWaitableTimerExW)(LPSECURITY_ATTRIBUTES, LPCWS
 enum { CUI__WIN32_CORNER_DIP = 8, CUI__WIN32_MAX_CORNER = 64 };
 
 typedef struct {
+    CRITICAL_SECTION lock;
+    CONDITION_VARIABLE cv;
+    HANDLE thread;
+    HANDLE event;
+    volatile LONG64 seq;
+    volatile LONG failed;
+    double min_period;
+    bool active;
+    bool shutdown;
+} cui__win32_vblank;
+
+typedef struct {
     HWND hwnd;
     cui__win32_comp *composition;
     bool composition_retry;   /* one automatic retry per run of failed presents */
@@ -98,6 +110,8 @@ typedef struct {
         int inset[CUI__WIN32_MAX_CORNER];   /* how far each corner row is clipped at both ends */
     } shape;
     HANDLE timer;          /* timed waits: high resolution where Windows has it (10 1803 and later) */
+    cui__win32_vblank *vblank;
+    LONG64 last_vblank_seq;
     int frame_dark;        /* the theme the system's frame was last set to: 1 dark, 0 light, -1 not yet */
 } cui__win32;
 
@@ -112,6 +126,10 @@ static uint8_t *cui__win32_scratch(cui__win32 *w, size_t size);
 static bool cui__win32_alpha_dib(cui_app *app, int width, int height);
 static bool cui__win32_present_layered(cui_app *app, const void *bgra, int width, int height, int stride);
 static bool cui__win32_set_backdrop_frame(cui_app *app, bool layered, bool material);
+static void cui__win32_vblank_destroy(cui__win32 *w);
+static void cui__win32_vsync_prewarm(cui_app *app);
+static bool cui__win32_vsync_wait(cui_app *app);
+static void cui__win32_vsync_idle(cui_app *app);
 
 double cui__plat_now(void) {
     static LARGE_INTEGER freq;
@@ -1078,6 +1096,9 @@ bool cui__plat_init(cui_app *app) {
     cui_set_platform(app->ui, &pi);
     app->backdrop.apply = cui__win32_set_backdrop;
     app->set_custom_title_bar = cui__win32_set_custom_title_bar;
+    app->vsync_prewarm = cui__win32_vsync_prewarm;
+    app->vsync_wait = cui__win32_vsync_wait;
+    app->vsync_idle = cui__win32_vsync_idle;
     return true;
 }
 
@@ -1092,6 +1113,7 @@ void cui__plat_shutdown(cui_app *app) {
     cui__win32 *w = cui__w(app);
     if (!w) return;
     SetWindowLongPtrW(w->hwnd, GWLP_USERDATA, 0);   /* teardown can pump dispatcher messages */
+    cui__win32_vblank_destroy(w);
     if (w->glrc) { wglMakeCurrent(NULL, NULL); wglDeleteContext(w->glrc); }
     cui__win32_comp_destroy(w->composition);
     cui__win32_alpha_dib_release(w);
@@ -1468,6 +1490,166 @@ void cui__plat_wait(cui_app *app, double timeout) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+}
+
+static double cui__win32_min_vblank_period(const cui_app *app) {
+    double hz = app && app->hz >= 24.0 && app->hz <= 1000.0 ? app->hz : 60.0;
+    return 0.5 / CUI_MAX(hz, 480.0);
+}
+
+static DWORD WINAPI cui__win32_vblank_thread(LPVOID arg) {
+    cui__win32_vblank *vb = arg;
+    int fast_streak = 0;
+    for (;;) {
+        EnterCriticalSection(&vb->lock);
+        bool slept = false;
+        while (!vb->shutdown && !vb->active) {
+            slept = true;
+            SleepConditionVariableCS(&vb->cv, &vb->lock, INFINITE);
+        }
+        bool stop = vb->shutdown;
+        double min_period = vb->min_period > 0.0 ? vb->min_period : (0.5 / 480.0);
+        LeaveCriticalSection(&vb->lock);
+        if (stop) break;
+        if (slept) fast_streak = 0;
+        double t0 = cui__plat_now();
+        HRESULT hr = DwmFlush();
+        double elapsed = cui__plat_now() - t0;
+        bool no_wait = false;
+        if (SUCCEEDED(hr)) {
+            if (elapsed < min_period) {
+                if (++fast_streak >= 6) no_wait = true;
+            } else {
+                fast_streak = 0;
+            }
+        }
+        if (FAILED(hr) || no_wait) {
+            InterlockedExchange(&vb->failed, 1);
+            EnterCriticalSection(&vb->lock);
+            vb->active = false;
+            LeaveCriticalSection(&vb->lock);
+            SetEvent(vb->event);
+            break;
+        }
+        InterlockedIncrement64(&vb->seq);
+        SetEvent(vb->event);
+    }
+    return 0;
+}
+
+static void cui__win32_vblank_destroy(cui__win32 *w) {
+    cui__win32_vblank *vb = w ? w->vblank : NULL;
+    if (!vb) return;
+    EnterCriticalSection(&vb->lock);
+    vb->shutdown = true;
+    vb->active = false;
+    LeaveCriticalSection(&vb->lock);
+    WakeAllConditionVariable(&vb->cv);
+    DWORD wr = WAIT_OBJECT_0;
+    if (vb->thread) {
+        wr = WaitForSingleObject(vb->thread, 250);
+        CloseHandle(vb->thread);
+    }
+    if (wr == WAIT_OBJECT_0) {
+        if (vb->event) CloseHandle(vb->event);
+        DeleteCriticalSection(&vb->lock);
+        free(vb);
+    }
+    w->vblank = NULL;
+    w->last_vblank_seq = 0;
+}
+
+static cui__win32_vblank *cui__win32_vblank_ensure(cui__win32 *w) {
+    if (w->vblank) return w->vblank;
+    cui__win32_vblank *vb = calloc(1, sizeof *vb);
+    if (!vb) return NULL;
+    vb->event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!vb->event) { free(vb); return NULL; }
+    InitializeCriticalSection(&vb->lock);
+    InitializeConditionVariable(&vb->cv);
+    vb->min_period = 0.5 / 480.0;
+    vb->thread = CreateThread(NULL, 0, cui__win32_vblank_thread, vb, 0, NULL);
+    if (!vb->thread) {
+        DeleteCriticalSection(&vb->lock);
+        CloseHandle(vb->event);
+        free(vb);
+        return NULL;
+    }
+    w->vblank = vb;
+    return vb;
+}
+
+static void cui__win32_vblank_set_active(cui__win32 *w, bool active, double min_period) {
+    cui__win32_vblank *vb = w ? w->vblank : NULL;
+    if (!vb) return;
+    EnterCriticalSection(&vb->lock);
+    if (min_period > 0.0) vb->min_period = min_period;
+    bool wake = active && !vb->active;
+    vb->active = active;
+    LeaveCriticalSection(&vb->lock);
+    if (wake) WakeAllConditionVariable(&vb->cv);
+}
+
+static void cui__win32_vsync_prewarm(cui_app *app) {
+    cui__win32 *w = app ? cui__w(app) : NULL;
+    if (!w || !w->hwnd || app->desc.hidden || app->desc.no_vsync) return;
+    cui__win32_vblank_ensure(w);
+    if (app->desc.continuous) cui__win32_vblank_set_active(w, true, cui__win32_min_vblank_period(app));
+}
+
+static void cui__win32_vsync_idle(cui_app *app) {
+    cui__win32 *w = app ? cui__w(app) : NULL;
+    if (!w) return;
+    cui__win32_vblank *vb = w->vblank;
+    cui__win32_vblank_set_active(w, false, 0.0);
+    if (vb) w->last_vblank_seq = InterlockedCompareExchange64(&vb->seq, 0, 0);
+}
+
+static bool cui__win32_vsync_wait(cui_app *app) {
+    cui__win32 *w = app ? cui__w(app) : NULL;
+    if (!w || !w->hwnd || app->desc.hidden || IsIconic(w->hwnd)) {
+        cui__win32_vsync_idle(app);
+        return false;
+    }
+    cui__win32_vblank *vb = cui__win32_vblank_ensure(w);
+    if (!vb || InterlockedCompareExchange(&vb->failed, 0, 0) != 0) return false;
+    cui__win32_vblank_set_active(w, true, cui__win32_min_vblank_period(app));
+
+    LONG64 cur = InterlockedCompareExchange64(&vb->seq, 0, 0);
+    if (cur > w->last_vblank_seq) {
+        w->last_vblank_seq = cur;
+        cui__plat_wait(app, 0);
+        return true;
+    }
+
+    DWORD mask = QS_KEY | QS_MOUSE | QS_POSTMESSAGE | QS_TIMER | QS_PAINT | QS_SENDMESSAGE | QS_HOTKEY | QS_ALLPOSTMESSAGE;
+    double period = app->hz >= 24.0 && app->hz <= 1000.0 ? 1.0 / app->hz : 1.0 / 60.0;
+    double deadline = cui__plat_now() + CUI_MAX(0.025, period * 1.5);
+    while (app->running) {
+        LONG64 now_seq = InterlockedCompareExchange64(&vb->seq, 0, 0);
+        if (now_seq > w->last_vblank_seq) {
+            w->last_vblank_seq = now_seq;
+            cui__plat_wait(app, 0);
+            return true;
+        }
+        if (InterlockedCompareExchange(&vb->failed, 0, 0) != 0) return false;
+        double rem = deadline - cui__plat_now();
+        if (rem <= 0.0) return false;
+        DWORD wait_ms = (DWORD)(rem * 1000.0 + 0.5);
+        if (wait_ms < 1) wait_ms = 1;
+        DWORD res = MsgWaitForMultipleObjectsEx(1, &vb->event, wait_ms, mask, MWMO_INPUTAVAILABLE);
+        if (res == WAIT_OBJECT_0 + 1) {
+            cui__plat_wait(app, 0);
+            now_seq = InterlockedCompareExchange64(&vb->seq, 0, 0);
+            if (now_seq > w->last_vblank_seq) {
+                w->last_vblank_seq = now_seq;
+                return true;
+            }
+        } else if (res == WAIT_TIMEOUT || res == WAIT_FAILED) {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool cui__plat_present_part(cui_app *app, const void *bgra, int w, int h, int stride, int x, int y, int pw, int ph) {
