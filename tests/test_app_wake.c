@@ -41,11 +41,16 @@ static void *wake_worker(void *arg) {
 }
 #endif
 
-/** Draws frames until the app has nothing left to animate, so the next frame sleeps. */
+/** Draws frames until the app has nothing left to animate, so the next frame sleeps. On macOS
+ * the first wait after those frames ends early without a wake, so a few short waits go first. */
 static bool settle(cui_app *app) {
     cui_ctx *ui = cui_app_ui(app);
     for (int i = 0; i < 5; i++) {
         cui_request_redraw(ui);
+        if (!cui_app_frame(app)) return false;
+    }
+    for (int i = 0; i < 3; i++) {
+        cui_request_wakeup(ui, 0.05f);
         if (!cui_app_frame(app)) return false;
     }
     return !cui_needs_redraw(ui) && cui_next_wakeup(ui) < 0;
