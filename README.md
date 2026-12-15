@@ -380,7 +380,7 @@ ctest --test-dir build --output-on-failure
 | [Icons](docs/icons.md) | The built-in Lucide icons, and how to use another icon font |
 | [Custom components](docs/custom-components.md) | The canvas, the drawing API, state and animation |
 | [Integration](docs/integration.md) | Your own window, input and renderer; C++; binary size |
-| [Rendering](docs/rendering.md) | The vertex format and the reference shader |
+| [Rendering](docs/rendering.md) | The record and vertex formats and the reference shader |
 | [Performance](docs/performance.md) | How memory and speed are tested, and the results |
 | [Function reference](https://yappologistic.github.io/CUI/#/reference) | Every public function with its signature, on the site |
 | [Questions](docs/faq.md) | What CUI is and is not, how it compares, what it cannot do |

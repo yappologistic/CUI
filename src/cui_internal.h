@@ -83,6 +83,13 @@ char *cui__frame_strdup(cui_ctx *ui, const char *s, int len);
 char *cui__frame_printf(cui_ctx *ui, const char *fmt, ...) CUI_PRINTF(2, 3);
 char *cui__frame_vprintf(cui_ctx *ui, const char *fmt, va_list ap);
 
+/* Kept out of line so a hot function stays small enough for the decoded instruction cache. */
+#if defined(_MSC_VER) && !defined(__clang__)
+#define CUI__NOINLINE __declspec(noinline)
+#else
+#define CUI__NOINLINE __attribute__((noinline))
+#endif
+
 #define CUI__GROW(ui, arr, count, cap, need) do {                                 \
     if ((count) + (need) > (cap)) {                                               \
         int ncap__ = (cap) ? (cap) * 2 : 64;                                      \
@@ -210,15 +217,23 @@ typedef struct cui_draw_list {
     cui_vertex *vtx; int vtx_count, vtx_cap;
     uint32_t *idx; int idx_count, idx_cap;
     cui_draw_cmd *cmd; int cmd_count, cmd_cap;
+    cui_instance *inst; int inst_count, inst_cap;
     cui_rect clip_stack[64]; int clip_depth;
     int clip_overflow;   /* pushes past the stack's capacity: their pops must not pop a parent */
     cui_xform xform_stack[32]; int xform_depth;
     cui_texture cur_tex;
+    bool inst_open;     /* the last command takes records with the clip and texture set now */
+    float shear;        /* not 0: quads lean right by this share of their height above shear_base */
+    float shear_base;   /* the line the lean is measured from, y in pixels */
 } cui_draw_list;
 
 void cui__draw_reset(cui_ctx *ui);
 void cui__push_xform(cui_ctx *ui, float scale, float ox, float oy, float alpha, float tx, float ty);
 void cui__pop_xform(cui_ctx *ui);
+/* A length in a record: 64ths of a pixel below 512 pixels, quarters past it. */
+static inline float cui__len16(uint16_t v) { return v < 32768 ? v * (1.0f / 64.0f) : 512.0f + (float)(v - 32768) * 0.25f; }
+void cui__draw_glyph(cui_ctx *ui, float x, float y, const cui_glyph *g, cui_color c);   /* a glyph of the atlas */
+void cui__draw_glyph_at(cui_ctx *ui, int x, int y, const cui_glyph *g, cui_color c);   /* the same on a whole pixel */
 void cui__draw_glyph_quad(cui_ctx *ui, float x0, float y0, float x1, float y1,
                           float u0, float v0, float u1, float v1, cui_color c);
 void cui__draw_check(cui_ctx *ui, cui_rect r, float t, float thickness, cui_color c);
@@ -559,7 +574,7 @@ struct cui_ctx {
     /* frame arena */
     char *arena; size_t arena_used, arena_cap;
     /* the most each per-frame buffer needed lately: much bigger ones shrink (cui__trim_buffers) */
-    int peak_vtx, peak_idx, peak_cmd, peak_nodes; size_t peak_arena; uint64_t peak_since;
+    int peak_vtx, peak_idx, peak_cmd, peak_inst, peak_nodes; size_t peak_arena; uint64_t peak_since;
     struct cui_arena_block { struct cui_arena_block *next; } *arena_overflow;
 
     /* nodes */
@@ -668,6 +683,7 @@ struct cui_ctx {
     int glyph_buckets[4096];
     uint64_t atlas_check_frame;   /* when the atlas last looked at shrinking */
     uint8_t *atlas; int atlas_w, atlas_h;
+    int atlas_su, atlas_sv;       /* 65536ths of the atlas in a texel when its size is a power of two, else 0 */
     int pack_x, pack_y, pack_row_h;
     bool atlas_dirty; int dirty_x0, dirty_y0, dirty_x1, dirty_y1;
     bool atlas_reset_pending;

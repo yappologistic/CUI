@@ -60,9 +60,11 @@ static void hash_bytes(const void *p, size_t n) {
 static void hash_draw_data(const cui_draw_data *dd) {
     hash_bytes(dd->vertices, sizeof dd->vertices[0] * (size_t)dd->vertex_count);
     hash_bytes(dd->indices, sizeof dd->indices[0] * (size_t)dd->index_count);
+    hash_bytes(dd->instances, sizeof dd->instances[0] * (size_t)dd->instance_count);
     for (int i = 0; i < dd->command_count; i++) {
         const cui_draw_cmd *c = &dd->commands[i];
         hash_bytes(&c->clip, sizeof c->clip); hash_bytes(&c->index_offset, sizeof c->index_offset); hash_bytes(&c->index_count, sizeof c->index_count);
+        hash_bytes(&c->instance_offset, sizeof c->instance_offset); hash_bytes(&c->instance_count, sizeof c->instance_count);
     }
 }
 static const char *opt_csv;

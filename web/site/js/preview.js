@@ -284,7 +284,10 @@ export class Preview {
       this.ctx2d.putImageData(new ImageData(px.data, px.w, px.h), 0, 0);
       this.stats.paint = x.inst_paint_ms(this.inst);
     }
-    this.stats.tris = x.inst_triangles ? (this.gl ? Math.round(x.dd_index_count(x.inst_draw_data(this.inst)) / 3) : x.inst_triangles(this.inst)) : 0;
+    if (x.inst_triangles) {
+      const dd = this.gl ? x.inst_draw_data(this.inst) : 0;
+      this.stats.tris = this.gl ? Math.round(x.dd_index_count(dd) / 3) + (x.dd_instance_count ? x.dd_instance_count(dd) * 2 : 0) : x.inst_triangles(this.inst);
+    } else this.stats.tris = 0;
     this.stats.fps = this.fpsWindow.length;
   }
 

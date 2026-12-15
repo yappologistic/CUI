@@ -1,9 +1,10 @@
 /* Metal renderer (cui_gpu_*, built with CUI_METAL, macOS): the draw data
- * the OpenGL renderer takes (cui_draw_data's vertices, indices and commands), drawn the same
- * way. One pipeline; its fragment function is cui_render_gl.c's fragment shader in the Metal
- * Shading Language, branching on the vertex's mode. Keep the two in step.
+ * the OpenGL renderer takes (cui_draw_data's vertices, indices, records and commands), drawn the
+ * same way. Two pipelines, one for vertices and one for cui_instance records (a four vertex strip
+ * per record); their fragment function is cui_render_gl.c's
+ * fragment shader in the Metal Shading Language, branching on the vertex's mode. Keep them in step.
  *
- * - A frame's vertices and indices are copied into a shared-storage buffer (one of three in
+ * - A frame's vertices, indices and records are copied into a shared-storage buffer (one of three in
  *   turn, reused once the frame that read it is done), then a draw per command with its clip
  *   rectangle as the scissor and its texture.
  * - Drawn straight into a BGRA8 UNORM drawable of a CAMetalLayer, which becomes the layer of
@@ -34,14 +35,70 @@ static const char cui__mtl_msl[] =
 "  float4 radii [[attribute(4)]]; float2 params [[attribute(5)]]; float4 color [[attribute(6)]]; float4 bcolor [[attribute(7)]];\n"
 "};\n"
 "struct VO {\n"
-"  float4 pos [[position]]; float2 uv; float2 local;\n"
-"  float2 half_ [[flat]]; float4 radii [[flat]]; float2 params [[flat]]; float4 color; float4 bcolor [[flat]];\n"
+"  float4 pos [[position]]; float2 uv [[center_no_perspective]]; float2 local [[center_no_perspective]];\n"
+"  float2 half_ [[flat]]; float4 radii [[flat]]; float2 params [[flat]]; float4 color [[center_no_perspective]]; float4 bcolor [[flat]];\n"
 "};\n"
 "vertex VO vs_main(VI i [[stage_in]], constant float4 &viewport [[buffer(1)]]) {\n"
 "  VO o;\n"
 "  o.uv = i.uv; o.local = i.local; o.half_ = i.half_; o.radii = i.radii;\n"
 "  o.params = i.params; o.color = i.color; o.bcolor = i.bcolor;\n"
 "  o.pos = float4(i.pos.x / viewport.x * 2.0 - 1.0, 1.0 - i.pos.y / viewport.y * 2.0, 0.0, 1.0);\n"
+"  return o;\n"
+"}\n"
+/* a cui_instance record, 40 bytes: one corner of its quad, as cui_render_vulkan_instance.vert */
+"struct II {\n"
+"  short4 rect; ushort4 uv; ushort4 radii; ushort param; uchar mode; char shear;\n"
+"  uchar4 top; uchar4 bottom; uchar4 bcolor;\n"
+"};\n"
+"static float2 joint(float2 j, float2 m, float c) { return j + m * c; }\n"
+"static float len16(float v) { return v < 32768.0 ? v / 64.0 : 512.0 + (v - 32768.0) * 0.25; }\n"
+"vertex VO vs_instance(const device II *records [[buffer(0)]], constant float4 &viewport [[buffer(1)]],\n"
+"                      uint vid [[vertex_id]], uint iid [[instance_id]]) {\n"
+"  II i = records[iid];\n"
+"  VO o;\n"
+"  float2 corner = float2(float(vid & 1), float(vid >> 1));\n"
+"  int mode = int(i.mode);\n"
+"  float4 raw_uv = float4(as_type<short4>(i.uv));\n"
+"  float4 fine = mode == 1 || mode == 2 ? raw_uv / 16384.0 : float4(as_type<char4>(i.bcolor)) / 256.0;\n"
+"  float4 rect = float4(i.rect);\n"
+"  if (mode != 7) rect += fine;\n"
+"  float2 lo = rect.xy * 0.25, hi = rect.zw * 0.25;\n"
+"  float2 center = (lo + hi) * 0.5, half_size = (hi - lo) * 0.5;\n"
+"  float param = len16(float(i.param));\n"
+"  float pad = mode == 2 ? param * 3.0 : ((mode == 1 || mode == 3) ? 1.0 : 0.0);\n"
+"  float2 pos = mix(lo - pad, hi + pad, corner);\n"
+"  o.local = pos - center;\n"
+"  pos.x += float(i.shear) / 128.0 * (hi.y - pos.y);\n"
+"  float4 radii = float4(len16(float(i.radii.x)), len16(float(i.radii.y)), len16(float(i.radii.z)), len16(float(i.radii.w)));\n"
+"  if (mode == 6) {\n"
+"    float2 m0 = raw_uv.xy / 2048.0, m1 = raw_uv.zw / 2048.0;\n"
+"    float2 along = hi - lo;\n"
+"    float len = length(along);\n"
+"    along = len > 0.0 ? along / len : float2(1.0, 0.0);\n"
+"    float2 perp = float2(-along.y, along.x);\n"
+"    center += along * (radii.z - radii.w) * 0.5;\n"
+"    half_size = float2((len + radii.z + radii.w) * 0.5, max(param * 0.5, 0.5));\n"
+"    float c = (corner.y * 2.0 - 1.0) * (half_size.y + 0.5);\n"
+"    pos = center + along * ((corner.x * 2.0 - 1.0) * (half_size.x + 0.5)) + perp * c;\n"
+"    if (corner.x < 0.5 && any(m0 != 0.0)) pos = joint(lo, m0, c);\n"
+"    if (corner.x > 0.5 && any(m1 != 0.0)) pos = joint(hi, m1, c);\n"
+"    o.local = float2(dot(pos - center, along), dot(pos - center, perp));\n"
+"    radii = radii.xyyx;\n"
+"    param = 0.0;\n"
+"  } else if (mode == 7) {\n"
+"    o.local = pos - (raw_uv.xy + fine.xy) * 0.25;\n"
+"    half_size = float2(radii.x, max(param * 0.5, 0.5));\n"
+"    radii = float4(raw_uv.zw, float(as_type<short>(i.radii.y)), float(as_type<short>(i.radii.z))) / 32767.0;\n"
+"    param = float(i.radii.w);\n"
+"  }\n"
+"  float4 uv = float4(i.uv) / 65536.0;\n"
+"  o.half_ = half_size;\n"
+"  o.uv = uv.xy + (o.local + half_size) / (2.0 * half_size) * (uv.zw - uv.xy);\n"
+"  o.radii = radii;\n"
+"  o.params = float2(param, float(mode));\n"
+"  o.color = mix(float4(i.top), float4(i.bottom), corner.y) / 255.0;\n"
+"  o.bcolor = float4(i.bcolor) / 255.0;\n"
+"  o.pos = float4(pos.x / viewport.x * 2.0 - 1.0, 1.0 - pos.y / viewport.y * 2.0, 0.0, 1.0);\n"
 "  return o;\n"
 "}\n"
 "static float sd_rrect(float2 p, float2 b, float4 r) {\n"
@@ -63,9 +120,26 @@ static const char cui__mtl_msl[] =
 "  int m = ((a & 1) << 5) | ((y & 1) << 4) | ((a & 2) << 2) | ((y & 2) << 1) | ((a & 4) >> 1) | ((y & 4) >> 2);\n"
 "  return (float(m) + 0.5) / 64.0;\n"
 "}\n"
+"static float sd_arc(float2 p, float2 m, float2 sc, float r, float ht, bool closed) {\n"
+"  float2 q = float2(abs(p.x * m.y - p.y * m.x), dot(p, m));\n"
+"  if (closed || sc.y * q.x <= sc.x * q.y) return abs(length(q) - r) - ht;\n"
+"  float2 b = float2(dot(q, float2(sc.y, -sc.x)) - 0.5, abs(dot(q, sc) - r) - ht);\n"
+"  return min(max(b.x, b.y), 0.0) + length(max(b, float2(0.0)));\n"
+"}\n"
 "fragment float4 ps_main(VO i [[stage_in]], texture2d<float> tex [[texture(0)]], sampler smp [[sampler(0)]]) {\n"
 "  int mode = int(i.params.y + 0.5);\n"
 "  float4 c = i.color;\n"
+"  if (mode == 6) {\n"                                                    /* a line: sd_rrect's distance, a square root only where round */
+"    float rr = min(i.local.x < 0.0 ? i.radii.x : i.radii.y, min(i.half_.x, i.half_.y));\n"
+"    float2 q = abs(i.local) - i.half_ + rr;\n"
+"    float d = q.x > 0.0 && q.y > 0.0 ? length(q) - rr : max(q.x, q.y) - rr;\n"
+"    float a = c.a * saturate(0.5 - d);\n"
+"    return float4(c.rgb * a, a);\n"
+"  }\n"
+"  if (mode == 7) {\n"
+"    float a = c.a * saturate(0.5 - sd_arc(i.local, i.radii.xy, i.radii.zw, i.half_.x, i.half_.y, i.params.x > 0.5));\n"
+"    return float4(c.rgb * a, a);\n"
+"  }\n"
 "  if (mode == 4) return float4(c.rgb * c.a, c.a);\n"
 "  float4 t = tex.sample(smp, i.uv, level(0.0));\n"   /* (textures have one level) */
 "  if (mode == 0) { float a = c.a * t.r; return float4(c.rgb * a, a); }\n"
@@ -91,7 +165,7 @@ static const char cui__mtl_msl[] =
 "}\n";
 
 @interface CUIMetalSlot : NSObject
-@property (nonatomic, strong) id<MTLBuffer> vertices, indices;
+@property (nonatomic, strong) id<MTLBuffer> vertices, indices, records;
 @property (nonatomic, strong) id<MTLCommandBuffer> reader;   /* the frame that last read it */
 @end
 @implementation CUIMetalSlot
@@ -103,6 +177,7 @@ static const char cui__mtl_msl[] =
 @property (nonatomic, strong) id<MTLDevice> device;
 @property (nonatomic, strong) id<MTLCommandQueue> queue;
 @property (nonatomic, strong) id<MTLRenderPipelineState> pso;
+@property (nonatomic, strong) id<MTLRenderPipelineState> pso_instance;   /* cui_instance records: a four vertex strip per record */
 @property (nonatomic, strong) id<MTLSamplerState> sampler;
 @property (nonatomic, strong) id<MTLTexture> none;   /* a black texel, for a command with no texture */
 @property (nonatomic, strong) NSArray<CUIMetalSlot *> *slots;
@@ -203,6 +278,11 @@ static bool cui__mtl_pipeline(CUIMetalWindow *w) {
     c.destinationAlphaBlendFactor = MTLBlendFactorOneMinusSourceAlpha;
     w.pso = [w.device newRenderPipelineStateWithDescriptor:d error:&error];
     if (!w.pso) { fprintf(stderr, "cui: metal: %s\n", error.localizedDescription.UTF8String); return false; }
+    /* records are read from their buffer by the instance id: no vertex descriptor */
+    d.vertexFunction = [lib newFunctionWithName:@"vs_instance"];
+    d.vertexDescriptor = nil;
+    w.pso_instance = [w.device newRenderPipelineStateWithDescriptor:d error:&error];
+    if (!w.pso_instance) { fprintf(stderr, "cui: metal: %s\n", error.localizedDescription.UTF8String); return false; }
     return true;
 }
 
@@ -320,15 +400,17 @@ static CUIMetalSlot *cui__mtl_slot(CUIMetalWindow *w) {
     return slot;
 }
 
-/* The frame's vertices and indices into the slot; false when there is nothing to draw. */
+/* The frame's vertices, indices and records into the slot; false when they found no room. */
 static bool cui__mtl_upload(CUIMetalWindow *w, CUIMetalSlot *slot, const cui_draw_data *dd) {
-    size_t vbytes = sizeof(cui_vertex) * (size_t)dd->vertex_count, ibytes = sizeof(uint32_t) * (size_t)dd->index_count;
-    if (dd->index_count <= 0 || dd->vertex_count <= 0) return false;
-    slot.vertices = cui__mtl_room(w.device, slot.vertices, vbytes);
-    slot.indices = cui__mtl_room(w.device, slot.indices, ibytes);
-    if (!slot.vertices || !slot.indices) return false;
-    memcpy(slot.vertices.contents, dd->vertices, vbytes);
-    memcpy(slot.indices.contents, dd->indices, ibytes);
+    bool indexed = dd->index_count > 0 && dd->vertex_count > 0;
+    size_t vbytes = indexed ? sizeof(cui_vertex) * (size_t)dd->vertex_count : 0, ibytes = indexed ? sizeof(uint32_t) * (size_t)dd->index_count : 0;
+    size_t nbytes = sizeof(cui_instance) * (size_t)(dd->instance_count > 0 ? dd->instance_count : 0);
+    if (vbytes) slot.vertices = cui__mtl_room(w.device, slot.vertices, vbytes);
+    if (ibytes) slot.indices = cui__mtl_room(w.device, slot.indices, ibytes);
+    if (nbytes) slot.records = cui__mtl_room(w.device, slot.records, nbytes);
+    if ((vbytes && (!slot.vertices || !slot.indices)) || (nbytes && !slot.records)) return false;
+    if (vbytes) { memcpy(slot.vertices.contents, dd->vertices, vbytes); memcpy(slot.indices.contents, dd->indices, ibytes); }
+    if (nbytes) memcpy(slot.records.contents, dd->instances, nbytes);
     return true;
 }
 
@@ -347,17 +429,15 @@ static void cui__mtl_draw(CUIMetalWindow *w, id<MTLRenderCommandEncoder> enc, CU
     int fw = dd->width_px, fh = dd->height_px;
     float viewport[4] = { (float)fw, (float)fh, 0, 0 };
     MTLViewport vp = { 0, 0, fw, fh, 0, 1 };
-    [enc setViewport:vp];
-    [enc setCullMode:MTLCullModeNone];
-    [enc setRenderPipelineState:w.pso];
-    [enc setVertexBuffer:slot.vertices offset:0 atIndex:0];
-    [enc setVertexBytes:viewport length:sizeof viewport atIndex:1];
-    [enc setFragmentSamplerState:w.sampler atIndex:0];
-    void *bound = NULL;
+    bool indexed = dd->index_count > 0 && dd->vertex_count > 0, records = dd->instance_count > 0;
+    MTLScissorRect prev_sc = { 0 };
+    id<MTLTexture> bound = nil;
     bool first = true;
+    int kind = -1;   /* 0: the vertex pipeline is set, 1: the record pipeline */
     for (int i = 0; i < dd->command_count; i++) {
         const cui_draw_cmd *c = &dd->commands[i];
-        if (!c->index_count) continue;
+        int want = c->instance_count ? 1 : 0;
+        if (want ? !records : (!indexed || !c->index_count)) continue;
         int x0 = (int)floorf(c->clip.x), y0 = (int)floorf(c->clip.y);
         int x1 = (int)ceilf(c->clip.x + c->clip.w), y1 = (int)ceilf(c->clip.y + c->clip.h);
         if (x0 < 0) x0 = 0;
@@ -365,17 +445,33 @@ static void cui__mtl_draw(CUIMetalWindow *w, id<MTLRenderCommandEncoder> enc, CU
         if (x1 > tw) x1 = tw;
         if (y1 > th) y1 = th;
         if (x1 <= x0 || y1 <= y0) continue;
-        MTLScissorRect sc = { (NSUInteger)x0, (NSUInteger)y0, (NSUInteger)(x1 - x0), (NSUInteger)(y1 - y0) };
-        [enc setScissorRect:sc];
-        void *tex = (void *)(uintptr_t)(c->texture ? c->texture : dd->font_atlas);
-        if (first || tex != bound) {
-            id<MTLTexture> live = tex ? w.textures[@((uintptr_t)tex)] : nil;
-            [enc setFragmentTexture:live ? live : w.none atIndex:0];
-            bound = tex;
-            first = false;
+        if (first) {
+            [enc setViewport:vp];
+            [enc setCullMode:MTLCullModeNone];
+            [enc setVertexBytes:viewport length:sizeof viewport atIndex:1];
+            [enc setFragmentSamplerState:w.sampler atIndex:0];
         }
-        [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:c->index_count indexType:MTLIndexTypeUInt32
-                       indexBuffer:slot.indices indexBufferOffset:(NSUInteger)c->index_offset * sizeof(uint32_t)];
+        MTLScissorRect sc = { (NSUInteger)x0, (NSUInteger)y0, (NSUInteger)(x1 - x0), (NSUInteger)(y1 - y0) };
+        if (first || memcmp(&prev_sc, &sc, sizeof sc)) {
+            [enc setScissorRect:sc];
+            prev_sc = sc;
+        }
+        if (want != kind) {
+            [enc setRenderPipelineState:want ? w.pso_instance : w.pso];
+            [enc setVertexBuffer:want ? slot.records : slot.vertices offset:0 atIndex:0];
+            kind = want;
+        }
+        void *tex = (void *)(uintptr_t)(c->texture ? c->texture : dd->font_atlas);
+        id<MTLTexture> live = tex ? w.textures[@((uintptr_t)tex)] : nil;
+        id<MTLTexture> want_tex = live ? live : w.none;
+        if (first || want_tex != bound) {
+            [enc setFragmentTexture:want_tex atIndex:0];
+            bound = want_tex;
+        }
+        first = false;
+        if (want) [enc drawPrimitives:MTLPrimitiveTypeTriangleStrip vertexStart:0 vertexCount:4 instanceCount:c->instance_count baseInstance:c->instance_offset];
+        else [enc drawIndexedPrimitives:MTLPrimitiveTypeTriangle indexCount:c->index_count indexType:MTLIndexTypeUInt32
+                            indexBuffer:slot.indices indexBufferOffset:(NSUInteger)c->index_offset * sizeof(uint32_t)];
     }
 }
 
@@ -413,8 +509,7 @@ static bool cui__mtl_render(cui_gpu_renderer *r, const cui_draw_data *dd, void *
         if (fw <= 0 || fh <= 0) return false;
         cui__mtl_layer(r, w, fw, fh, rgba != NULL);
         CUIMetalSlot *slot = cui__mtl_slot(w);
-        bool any = cui__mtl_upload(w, slot, dd);
-        bool drawn = any || dd->index_count <= 0 || dd->vertex_count <= 0;   /* false: the vertices found no room */
+        bool drawn = cui__mtl_upload(w, slot, dd);   /* false: the vertices or the records found no room */
 
         id<CAMetalDrawable> drawable = [w.layer nextDrawable];   /* waits for one to be free: the pacing */
         if (!drawable) return false;
@@ -422,7 +517,7 @@ static bool cui__mtl_render(cui_gpu_renderer *r, const cui_draw_data *dd, void *
         id<MTLCommandBuffer> cmd = [w.queue commandBuffer];
         id<MTLRenderCommandEncoder> enc = cui__mtl_encoder(cmd, drawable, dd);
         if (!enc) return false;   /* (no pass: nothing drawn, nothing to show or capture) */
-        if (any) cui__mtl_draw(w, enc, slot, dd, tw, th);
+        if (drawn) cui__mtl_draw(w, enc, slot, dd, tw, th);
         [enc endEncoding];
 
         id<MTLBuffer> readback = nil;

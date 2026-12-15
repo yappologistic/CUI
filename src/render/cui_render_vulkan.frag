@@ -29,9 +29,28 @@ float bayer8(vec2 p) {
   int m = ((a & 1) << 5) | ((y & 1) << 4) | ((a & 2) << 2) | ((y & 2) << 1) | ((a & 4) >> 1) | ((y & 4) >> 2);
   return (float(m) + 0.5) / 64.0;
 }
+float sd_arc(vec2 p, vec2 m, vec2 sc, float r, float ht, bool closed) {
+  vec2 q = vec2(abs(p.x * m.y - p.y * m.x), dot(p, m));
+  if (closed || sc.y * q.x <= sc.x * q.y) return abs(length(q) - r) - ht;
+  vec2 b = vec2(dot(q, vec2(sc.y, -sc.x)) - 0.5, abs(dot(q, sc) - r) - ht);
+  return min(max(b.x, b.y), 0.0) + length(max(b, 0.0));
+}
 void main() {
   int mode = int(v_params.y + 0.5);
   vec4 c = v_color;
+  if (mode == 6) {   /* a line: sd_rrect's distance, a square root only where round */
+    float rr = min(v_local.x < 0.0 ? v_radii.x : v_radii.y, min(v_half.x, v_half.y));
+    vec2 q = abs(v_local) - v_half + rr;
+    float d = q.x > 0.0 && q.y > 0.0 ? length(q) - rr : max(q.x, q.y) - rr;
+    float a = c.a * clamp(0.5 - d, 0.0, 1.0);
+    frag = vec4(c.rgb * a, a);
+    return;
+  }
+  if (mode == 7) {
+    float a = c.a * clamp(0.5 - sd_arc(v_local, v_radii.xy, v_radii.zw, v_half.x, v_half.y, v_params.x > 0.5), 0.0, 1.0);
+    frag = vec4(c.rgb * a, a);
+    return;
+  }
   if (mode == 4) { frag = vec4(c.rgb * c.a, c.a); return; }
   if (mode == 0) { float a = c.a * texture(u_tex, v_uv).r; frag = vec4(c.rgb * a, a); return; }
   float d = sd_rrect(v_local, v_half, v_radii);

@@ -20,6 +20,19 @@ static int g_failed, g_checks;
 static cui_sw_renderer *g_sw;
 static char g_clip[1024];
 static size_t g_clip_len;   /* the whole length, when g_clip holds only the start */
+static int drawn(const cui_draw_data *d) { return d->vertex_count + 4 * d->instance_count; }
+/* every vertex the last frame drew: its triangles' and the four each record stands for */
+static const cui_vertex *frame_vertices(const cui_draw_data *d, int *n) {
+    static cui_vertex *buf;
+    static int cap;
+    int need = drawn(d);
+    if (need > cap) { cap = need * 2 + 16; buf = realloc(buf, sizeof *buf * (size_t)cap); }
+    if (d->vertex_count) memcpy(buf, d->vertices, sizeof *buf * (size_t)d->vertex_count);
+    for (int i = 0; i < d->instance_count; i++) cui_instance_vertices(&d->instances[i], buf + d->vertex_count + i * 4);
+    *n = need;
+    return buf;
+}
+
 static void clip_set(void *u, const char *s) { (void)u; g_clip_len = strlen(s); snprintf(g_clip, sizeof g_clip, "%s", s); }
 static const char *clip_get(void *u) { (void)u; return g_clip; }
 
@@ -565,6 +578,10 @@ static cui_rect clip_of_fill(const cui_draw_data *dd, cui_color c) {
         const cui_draw_cmd *cmd = &dd->commands[k];
         for (uint32_t i = 0; i < cmd->index_count; i++) {
             cui_color v = dd->vertices[dd->indices[cmd->index_offset + i]].color;
+            if (v.r == c.r && v.g == c.g && v.b == c.b && v.a == c.a) return cmd->clip;
+        }
+        for (uint32_t i = 0; i < cmd->instance_count; i++) {
+            cui_color v = dd->instances[cmd->instance_offset + i].color_top;
             if (v.r == c.r && v.g == c.g && v.b == c.b && v.a == c.a) return cmd->clip;
         }
     }
@@ -1318,6 +1335,19 @@ static void test_image_update(void) {
     cui_image_update(ui, tex, 0, 0, 4, 4, white, 0);    /* packed full update */
     cui_sw_render(sw, cui_get_draw_data(ui), fb, 4, 4, 16, CUI_SW_RGBA);
     CHECK(memcmp(fb, white, sizeof fb) == 0);
+
+    for (int flip = 1; flip <= 3; flip++) {
+        bool x = flip & 1, y = flip & 2;
+        cui_rect uv = { x ? 1 : 0, y ? 1 : 0, x ? -1 : 1, y ? -1 : 1 };
+        cui_begin_frame(ui, 1.0f / 60.0f);
+        cui_draw_image(ui, tex, (cui_rect){ 0, 0, 4, 4 }, uv, CUI_CORNERS(0), (cui_color){ 255, 255, 255, 255 });
+        cui_end_frame(ui);
+        cui_sw_render(sw, cui_get_draw_data(ui), fb, 4, 4, 16, CUI_SW_RGBA);
+        cui_image_update(ui, tex, 1, 1, 1, 1, rows[0], 4);
+        cui_sw_render(sw, cui_get_draw_data(ui), fb, 4, 4, 16, CUI_SW_RGBA);
+        CHECK(memcmp(fb + 4 * ((y ? 2 : 1) * 4 + (x ? 2 : 1)), rows[0], 4) == 0);
+        cui_image_update(ui, tex, 1, 1, 1, 1, white, 4);
+    }
     cui_image_destroy(ui, tex);
     cui_destroy(ui);
     cui_sw_destroy(sw);
@@ -2180,9 +2210,9 @@ static void test_range_slider_keyboard(void) {
     cui_input_mouse_leave(ui);
     range_keyboard_ctx r = { 20, 75, 40 };
     run(ui, build_range_keyboard, &r, 1);
-    int unfocused_vertices = cui_get_draw_data(ui)->vertex_count;
+    int unfocused_vertices = drawn(cui_get_draw_data(ui));
     key(ui, build_range_keyboard, &r, CUI_KEY_TAB, 0);
-    CHECK(cui_get_draw_data(ui)->vertex_count > unfocused_vertices);
+    CHECK(drawn(cui_get_draw_data(ui)) > unfocused_vertices);
     key(ui, build_range_keyboard, &r, CUI_KEY_RIGHT, 0);
     CHECK_NEAR(r.lo, 21, 0.01);
     CHECK_NEAR(r.hi, 75, 0.01);
@@ -4361,9 +4391,9 @@ static void test_tree_table(void) {
       g = rect_of(ui, t.grid_id);
       cui_input_mouse_move(ui, g.x + 160, ttab_row_y(g, 0));
       run(ui, build_ttab, &t, 3);
-      int before = cui_get_draw_data(ui)->vertex_count;
+      int before = drawn(cui_get_draw_data(ui));
       run(ui, build_ttab, &t, 70);
-      CHECK(cui_get_draw_data(ui)->vertex_count > before); }
+      CHECK(drawn(cui_get_draw_data(ui)) > before); }
     cui_destroy(ui);
 
     /* a very deep tree: depth 200, all open */
@@ -4404,7 +4434,7 @@ static void test_tree_table(void) {
     t.nodes = big; t.count = big_n; t.cursor = -1; t.activated = -1;
     run(ui, build_ttab, &t, 3);
     CHECK(t.rows_built > 5 && t.rows_built < 30);
-    CHECK(cui_get_draw_data(ui)->vertex_count < 20000);
+    CHECK(drawn(cui_get_draw_data(ui)) < 20000);
     clock_t c0 = clock();
     run(ui, build_ttab, &t, 20);
     double secs = (double)(clock() - c0) / CLOCKS_PER_SEC;
@@ -6965,8 +6995,10 @@ static void gauge_probe(gauge_case g, int *breaks, bool *bottom) {
 static int text_in_color(cui_ctx *ui, cui_color c) {
     const cui_draw_data *dd = cui_get_draw_data(ui);
     int n = 0;
-    for (int i = 0; i < dd->vertex_count; i++) {
-        const cui_vertex *v = &dd->vertices[i];
+    int nv;
+    const cui_vertex *vs = frame_vertices(dd, &nv);
+    for (int i = 0; i < nv; i++) {
+        const cui_vertex *v = &vs[i];
         if (v->mode == CUI_SHADE_TEXT && memcmp(&v->color, &c, sizeof c) == 0) n++;
     }
     return n;
@@ -7213,7 +7245,7 @@ static void test_atlas_pressure(void) {
     atlas_ctx a = { 8 };
     for (; a.size < 400; a.size += 9) run(ui, build_atlas, &a, 2);
     const cui_draw_data *dd = cui_get_draw_data(ui);
-    CHECK(dd->vertex_count > 0);
+    CHECK(drawn(dd) > 0);
     unsigned char *px = malloc((size_t)dd->width_px * dd->height_px * 4);
     cui_sw_render(g_sw, dd, px, dd->width_px, dd->height_px, dd->width_px * 4, CUI_SW_RGBA);
     free(px);
@@ -7286,7 +7318,7 @@ static void test_long_number_roll(void) {
         roll_ctx r = { values[k] };
         run(ui, build_roll, &r, 2);
         run(reference, build_number_roll_reference, (void *)values[k], 2);
-        CHECK(cui_get_draw_data(ui)->vertex_count == cui_get_draw_data(reference)->vertex_count);
+        CHECK(drawn(cui_get_draw_data(ui)) == drawn(cui_get_draw_data(reference)));
         cui_destroy(reference);
         cui_destroy(ui);
     }
@@ -7447,7 +7479,7 @@ static int paint_hover_tooltip(cui_ctx *ui, float elapsed, bool show_hint) {
     cui_button(ui, "Anchor");
     if (show_hint) cui_tooltip(ui, "Tooltip");
     cui_end_frame(ui);
-    return cui_get_draw_data(ui)->vertex_count;
+    return drawn(cui_get_draw_data(ui));
 }
 
 /** A cold hover waits for its deadline and appears on the requested wake. */
@@ -7476,12 +7508,12 @@ static void test_truncated_tooltip(void) {
     trunc_ctx t = { 600, 0 };
     cui_input_mouse_move(ui, 60, 36);
     run(ui, build_trunc, &t, 70);
-    int wide = cui_get_draw_data(ui)->vertex_count;
+    int wide = drawn(cui_get_draw_data(ui));
     t.w = 140;
     run(ui, build_trunc, &t, 3);
-    int before = cui_get_draw_data(ui)->vertex_count;
+    int before = drawn(cui_get_draw_data(ui));
     run(ui, build_trunc, &t, 70);
-    int after = cui_get_draw_data(ui)->vertex_count;
+    int after = drawn(cui_get_draw_data(ui));
     CHECK(after > before);      /* the tooltip appeared */
     (void)wide;
     /* the row under the label keeps its click */
@@ -7496,9 +7528,9 @@ static void test_truncated_tooltip(void) {
     run(ui, build_trunc, &t, 30);
     cui_input_mouse_move(ui, 60, 36);
     run(ui, build_trunc, &t, 3);
-    int fit0 = cui_get_draw_data(ui)->vertex_count;
+    int fit0 = drawn(cui_get_draw_data(ui));
     run(ui, build_trunc, &t, 70);
-    CHECK(cui_get_draw_data(ui)->vertex_count == fit0);
+    CHECK(drawn(cui_get_draw_data(ui)) == fit0);
     cui_destroy(ui);
 }
 
@@ -7529,10 +7561,10 @@ static void test_truncated_tooltip_covered(void) {
     CHECK(lr.w > 100 && lr.h > 10);
     cui_input_mouse_move(ui, lr.x + 40, lr.y + lr.h * 0.5f);
     run(ui, build_trunc_covered, NULL, 3);
-    int before = cui_get_draw_data(ui)->vertex_count;
+    int before = drawn(cui_get_draw_data(ui));
     run(ui, build_trunc_covered, NULL, 70);
     CHECK(cui_popover_is_open(ui, "pop"));
-    CHECK(cui_get_draw_data(ui)->vertex_count == before);   /* no tooltip appeared */
+    CHECK(drawn(cui_get_draw_data(ui)) == before);   /* no tooltip appeared */
     cui_destroy(ui);
 }
 
@@ -7551,17 +7583,17 @@ static void test_scroll_fade(void) {
     cui_ctx *ui = new_ctx();
     fade_ctx f = { false, 30 };
     run(ui, build_fade, &f, 3);
-    int plain = cui_get_draw_data(ui)->vertex_count;
+    int plain = drawn(cui_get_draw_data(ui));
     f.fade = true;
     run(ui, build_fade, &f, 3);
-    int faded = cui_get_draw_data(ui)->vertex_count;
+    int faded = drawn(cui_get_draw_data(ui));
     CHECK(faded > plain);              /* a bottom fade, none at the top yet */
     f.rows = 2;
     run(ui, build_fade, &f, 3);
-    int short_fade = cui_get_draw_data(ui)->vertex_count;
+    int short_fade = drawn(cui_get_draw_data(ui));
     f.fade = false;
     run(ui, build_fade, &f, 3);
-    CHECK(cui_get_draw_data(ui)->vertex_count == short_fade);   /* nothing to scroll, nothing drawn */
+    CHECK(drawn(cui_get_draw_data(ui)) == short_fade);   /* nothing to scroll, nothing drawn */
     cui_destroy(ui);
 }
 
@@ -7589,7 +7621,7 @@ static void test_stress(void) {
     stress_ctx s = { 2000 };
     run(ui, build_stress, &s, 3);
     const cui_draw_data *dd = cui_get_draw_data(ui);
-    CHECK(dd->vertex_count > 0);
+    CHECK(drawn(dd) > 0);
     s.n = 50;
     run(ui, build_stress, &s, 400);   /* state for the removed rows gets collected */
     CHECK(cui_frame_count(ui) == 403);
@@ -8280,7 +8312,7 @@ static int board_line_vertices(cui_board_dash dash, bool caps, float to_x) {
     cui_ctx *ui = new_ctx();
     board_line_ctx c = { .a = { 40, 40, 100, 60 }, .b = { to_x, 40, 100, 60 }, .path = CUI_BOARD_STRAIGHT, .dash = dash, .no_caps = !caps };
     run(ui, build_board_line, &c, 3);
-    int v = cui_get_draw_data(ui)->vertex_count;
+    int v = drawn(cui_get_draw_data(ui));
     cui_destroy(ui);
     return v;
 }
@@ -9349,12 +9381,12 @@ static void test_timeline(void) {
     /* hovering a key shows its time and value after the delay */
     cui_input_mouse_move(ui, tl_x(&m, &a, 3.6f), tl_y(&m, &a, 1));
     run(ui, build_tl, &a, 70);
-    int idle = cui_get_draw_data(ui)->vertex_count;
+    int idle = drawn(cui_get_draw_data(ui));
     cui_input_mouse_move(ui, tl_x(&m, &a, 2.0f), tl_y(&m, &a, 1));
     run(ui, build_tl, &a, 3);
     CHECK(a.r.hovered_track == 1 && a.r.hovered_key == 2);
     run(ui, build_tl, &a, 70);
-    CHECK(cui_get_draw_data(ui)->vertex_count > idle + 40);
+    CHECK(drawn(cui_get_draw_data(ui)) > idle + 40);
 
     /* collapsing a group hides its rows: Audio moves up to row 1 */
     click_at(ui, build_tl, &a, m.rx + 10, tl_y(&m, &a, 0));
@@ -9424,14 +9456,14 @@ static void test_timeline(void) {
     a.big = big; a.big_n = bn;
     clock_t c0 = clock();
     run(ui, build_tl, &a, 3);
-    int verts = cui_get_draw_data(ui)->vertex_count;
+    int verts = drawn(cui_get_draw_data(ui));
     CHECK(verts < 30000);
     m = tl_map_of(ui, &a);
     /* scroll the rows from the track list, zoom and pan over the time area */
     cui_input_mouse_move(ui, m.rx + 60, m.by + 100);
     for (int i = 0; i < 200; i++) { cui_input_scroll(ui, 0, -5); run(ui, build_tl, &a, 1); }
     CHECK(a.view.scroll > 30000);
-    CHECK(cui_get_draw_data(ui)->vertex_count < 30000);
+    CHECK(drawn(cui_get_draw_data(ui)) < 30000);
     cui_input_mouse_move(ui, tl_x(&m, &a, 2), m.by + 100);
     for (int i = 0; i < 20; i++) { cui_input_scroll(ui, 0, i < 10 ? 2 : -2); run(ui, build_tl, &a, 1); }
     key_press(ui, build_tl, &a, CUI_KEY_A, CUI_MOD_PRIMARY);   /* nothing focused yet: no-op */
@@ -9446,7 +9478,7 @@ static void test_timeline(void) {
     CHECK(all == bn * 10);
     key_press(ui, build_tl, &a, CUI_KEY_RIGHT, CUI_MOD_ALT);   /* every key moves a frame */
     CHECK(a.r.keys_moved);
-    CHECK(cui_get_draw_data(ui)->vertex_count < 40000);
+    CHECK(drawn(cui_get_draw_data(ui)) < 40000);
     double secs = (double)(clock() - c0) / CLOCKS_PER_SEC;
     CHECK(secs < 5.0);
     printf("  2000 tracks: %d vertices, %.3f s for ~240 frames\n", verts, secs);
@@ -9970,12 +10002,13 @@ static void test_large_chart_ranges(void) {
         cui_ctx *ui = new_ctx();
         run(ui, build_large_range, &kind, 2);
         const cui_draw_data *dd = cui_get_draw_data(ui);
-        int invalid = 0;
-        for (int v = 0; v < dd->vertex_count; v++)
-            if (!isfinite(dd->vertices[v].x) || !isfinite(dd->vertices[v].y)) invalid++;
-        CHECK(dd->vertex_count > 0);
+        int invalid = 0, nv;
+        const cui_vertex *vs = frame_vertices(dd, &nv);
+        for (int v = 0; v < nv; v++)
+            if (!isfinite(vs[v].x) || !isfinite(vs[v].y)) invalid++;
+        CHECK(nv > 0);
         CHECK(invalid == 0);
-        if (invalid) printf("    chart %d: %d of %d vertices are not finite\n", kind, invalid, dd->vertex_count);
+        if (invalid) printf("    chart %d: %d of %d vertices are not finite\n", kind, invalid, nv);
         cui_destroy(ui);
     }
 }
@@ -9990,7 +10023,9 @@ static void test_viz(void) {
     run(ui, build_viz, &a, 4);
     const cui_draw_data *dd = cui_get_draw_data(ui);
     bool finite = true;
-    for (int v = 0; v < dd->vertex_count; v++) if (!isfinite(dd->vertices[v].x) || !isfinite(dd->vertices[v].y)) finite = false;
+    int nv;
+    const cui_vertex *vs = frame_vertices(dd, &nv);
+    for (int v = 0; v < nv; v++) if (!isfinite(vs[v].x) || !isfinite(vs[v].y)) finite = false;
     CHECK(finite);
     a.empty = 0;
     cui_rect r;
@@ -10772,18 +10807,18 @@ static void test_hex_view(void) {
     p = hex_cell(ui, 2, 5, false);   /* 0x52: no range */
     cui_input_mouse_move(ui, p.x, p.y);
     run(ui, build_hex, &h, 70);
-    int plain = cui_get_draw_data(ui)->vertex_count;
+    int plain = drawn(cui_get_draw_data(ui));
     p = hex_cell(ui, 3, 4, false);   /* 0x43: in "Header" */
     cui_input_mouse_move(ui, p.x, p.y);
     run(ui, build_hex, &h, 70);
     CHECK(h.res.hovered == 0x43);
-    int tipped = cui_get_draw_data(ui)->vertex_count;
+    int tipped = drawn(cui_get_draw_data(ui));
     CHECK(tipped > plain + 40);   /* the tooltip's text and panel */
     p = hex_cell(ui, 2, 8, false);   /* 0x82: a range without a label */
     cui_input_mouse_move(ui, p.x, p.y);
     run(ui, build_hex, &h, 70);
     CHECK(h.res.hovered == 0x82);
-    CHECK(cui_get_draw_data(ui)->vertex_count < tipped - 40);
+    CHECK(drawn(cui_get_draw_data(ui)) < tipped - 40);
 
     /* go to offset scrolls the byte into view and selects it */
     cui_hex_view_goto(ui, "hex", 0x900);
@@ -10826,11 +10861,11 @@ static void test_hex_view(void) {
     memset(&hb, 0, sizeof hb);
     hb.data = small; hb.size = sizeof small;
     run(ui, build_hex, &hb, 3);
-    int small_vtx = cui_get_draw_data(ui)->vertex_count;
+    int small_vtx = drawn(cui_get_draw_data(ui));
     hb.data = big; hb.size = big_n;
     g_hex_digits = 6;
     run(ui, build_hex, &hb, 3);
-    int big_vtx = cui_get_draw_data(ui)->vertex_count;
+    int big_vtx = drawn(cui_get_draw_data(ui));
     CHECK(big_vtx < small_vtx * 2 && big_vtx > small_vtx / 2);
     p = hex_cell(ui, 0, 0, false);
     click_at(ui, build_hex, &hb, p.x, p.y);
@@ -11447,23 +11482,23 @@ static void test_flame(void) {
     cui_input_mouse_move(ui, 790, 590);
     run(ui, build_flame, &f, 70);
     CHECK(f.last.hovered == -1);
-    int idle = cui_get_draw_data(ui)->vertex_count;
+    int idle = drawn(cui_get_draw_data(ui));
     run(ui, build_flame, &f, 70);
-    CHECK(cui_get_draw_data(ui)->vertex_count == idle);   /* not hovering: no tooltip */
+    CHECK(drawn(cui_get_draw_data(ui)) == idle);   /* not hovering: no tooltip */
     c = flame_at(&f, ui, 4);
     cui_input_mouse_move(ui, c.x, c.y);
     run(ui, build_flame, &f, 3);
     CHECK(f.last.hovered == 4);
-    int before = cui_get_draw_data(ui)->vertex_count;
+    int before = drawn(cui_get_draw_data(ui));
     run(ui, build_flame, &f, 70);
-    CHECK(cui_get_draw_data(ui)->vertex_count > before);
+    CHECK(drawn(cui_get_draw_data(ui)) > before);
     /* empty space in the graph: nothing hovered, the tooltip leaves */
     cui_input_mouse_move(ui, c.x, fr.y + 150);
     run(ui, build_flame, &f, 70);
     CHECK(f.last.hovered == -1);
-    int gone = cui_get_draw_data(ui)->vertex_count;
+    int gone = drawn(cui_get_draw_data(ui));
     run(ui, build_flame, &f, 30);
-    CHECK(cui_get_draw_data(ui)->vertex_count == gone);
+    CHECK(drawn(cui_get_draw_data(ui)) == gone);
     cui_destroy(ui);
 
     /* 100k spans: only what is in view is visited, thin spans merge */
@@ -11483,7 +11518,7 @@ static void test_flame(void) {
     clock_t t0 = clock();
     run(ui, build_flame, &f, 3);
     CHECK_NEAR(f.view.end, 1.0, 1e-12);
-    CHECK(cui_get_draw_data(ui)->vertex_count < 60000);   /* bounded by pixels, not spans */
+    CHECK(drawn(cui_get_draw_data(ui)) < 60000);   /* bounded by pixels, not spans */
     fr = cui_flame_span_rect(ui, f.id, &big[0]);
     cui_input_mouse_move(ui, fr.x + fr.w * 0.5f, fr.y + 50);
     for (int k = 0; k < 40; k++) { cui_input_scroll(ui, 0, 2); run(ui, build_flame, &f, 1); }
@@ -11572,9 +11607,10 @@ static void test_code_editor_indented_text(void) {
             ced_text(&c, inputs[i]);
             run(ui, build_ced_render, &c, 3);
             const cui_draw_data *dd = cui_get_draw_data(ui);
-            int glyph_vertices = 0;
-            for (int v = 0; v < dd->vertex_count; v++)
-                if (dd->vertices[v].mode == CUI_SHADE_TEXT) glyph_vertices++;
+            int glyph_vertices = 0, nv;
+            const cui_vertex *vs = frame_vertices(dd, &nv);
+            for (int v = 0; v < nv; v++)
+                if (vs[v].mode == CUI_SHADE_TEXT) glyph_vertices++;
             CHECK(glyph_vertices == 3 * 4);   /* a, b, c each emit one quad */
             cui_destroy(ui);
         }
@@ -11851,7 +11887,7 @@ static void test_code_editor(void) {
     run(ui, build_ced, &c, 3);
     ced_text(&c, "int main(void) {\n    return 0;\n}\n");
     run(ui, build_ced, &c, 3);
-    int small_vtx = cui_get_draw_data(ui)->vertex_count;
+    int small_vtx = drawn(cui_get_draw_data(ui));
     size_t big_n = 20000 * 40 + 1;
     char *big = malloc(big_n + 4096);
     size_t off = 0;
@@ -11874,7 +11910,7 @@ static void test_code_editor(void) {
     cui_input_mouse_move(ui, er.x + 300, er.y + 150);
     for (int i = 0; i < 20; i++) { cui_input_scroll(ui, 0, 5); run(ui, build_ced, &c, 1); }
     double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
-    int big_vtx = cui_get_draw_data(ui)->vertex_count;
+    int big_vtx = drawn(cui_get_draw_data(ui));
     CHECK(big_vtx < small_vtx * 4 + 4000);   /* bounded by the lines in view, not the file */
     CHECK(secs < 5.0);
     printf("  20k lines: %d frames in %.3f s, %d vertices (a 3 line file: %d)\n", 3 + 2 + 20 + 1 + 30 + 1 + 20, secs, big_vtx, small_vtx);
@@ -12424,11 +12460,11 @@ static void test_candlestick_focus_ring(void) {
     }
     cui_input_mouse_leave(ui);
     run(ui, build_candle_wheel, &c, 4);
-    int unfocused = cui_get_draw_data(ui)->vertex_count;
+    int unfocused = drawn(cui_get_draw_data(ui));
     CHECK(unfocused > 100);
     key(ui, build_candle_wheel, &c, CUI_KEY_TAB, 0);
     run(ui, build_candle_wheel, &c, 2);
-    CHECK(cui_get_draw_data(ui)->vertex_count > unfocused);   /* the candles, plus the ring */
+    CHECK(drawn(cui_get_draw_data(ui)) > unfocused);   /* the candles, plus the ring */
     cui_destroy(ui);
 }
 
@@ -12479,7 +12515,7 @@ static void test_candles(void) {
     key(ui, build_cs, &c, CUI_KEY_0, 0);
     run(ui, build_cs, &c, 2);
     const cui_draw_data *dd = cui_get_draw_data(ui);
-    CHECK(dd->vertex_count < 60000);   /* one wick per column, not 100,000 candles */
+    CHECK(drawn(dd) < 60000);   /* one wick per column, not 100,000 candles */
     clock_t t0 = clock();
     for (int i = 0; i < 20; i++) { cui_input_mouse_move(ui, c.r.x + 100 + i * 20, c.r.y + 100); run(ui, build_cs, &c, 1); }
     double ms = (double)(clock() - t0) / CLOCKS_PER_SEC * 1000 / 20;
@@ -12493,8 +12529,9 @@ static void test_candles(void) {
 static uint64_t draw_hash(cui_ctx *ui) {
     const cui_draw_data *d = cui_get_draw_data(ui);
     uint64_t h = 1469598103934665603ull;
-    const unsigned char *b = (const unsigned char *)d->vertices;
-    for (size_t i = 0; i < sizeof(cui_vertex) * (size_t)d->vertex_count; i++) h = (h ^ b[i]) * 1099511628211ull;
+    int nv;
+    const unsigned char *b = (const unsigned char *)frame_vertices(d, &nv);
+    for (size_t i = 0; i < sizeof(cui_vertex) * (size_t)nv; i++) h = (h ^ b[i]) * 1099511628211ull;
     return h;
 }
 static void build_dates(cui_ctx *ui, void *u) {
@@ -12542,8 +12579,10 @@ static void build_sqlc(cui_ctx *ui, void *u) {
 }
 static bool has_color(cui_ctx *ui, cui_color want) {
     const cui_draw_data *d = cui_get_draw_data(ui);
-    for (int i = 0; i < d->vertex_count; i++) {
-        cui_color k = d->vertices[i].color;
+    int nv;
+    const cui_vertex *vs = frame_vertices(d, &nv);
+    for (int i = 0; i < nv; i++) {
+        cui_color k = vs[i].color;
         if (k.r == want.r && k.g == want.g && k.b == want.b && k.a == want.a) return true;
     }
     return false;
@@ -12582,8 +12621,10 @@ static void test_sql_colors(void) {
 static uint64_t shape_hash(cui_ctx *ui) {
     const cui_draw_data *d = cui_get_draw_data(ui);
     uint64_t h = 1469598103934665603ull;
-    for (int i = 0; i < d->vertex_count; i++) {
-        cui_vertex v = d->vertices[i];
+    int nv;
+    const cui_vertex *vs = frame_vertices(d, &nv);
+    for (int i = 0; i < nv; i++) {
+        cui_vertex v = vs[i];
         v.u = v.v = 0;
         const unsigned char *b = (const unsigned char *)&v;
         for (size_t k = 0; k < sizeof v; k++) h = (h ^ b[k]) * 1099511628211ull;
@@ -14163,6 +14204,110 @@ static void test_click_on_press(void) {
     cui_destroy(ui);
 }
 
+static void test_record_edge_cases(void) {
+    printf("draw: record edge cases (negative coords, polyline cut, large arc angles, 8k clamp)\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 9000, 400, 1);
+    float nan_v = strtof("NAN", NULL);
+    cui_begin_frame(ui, 1.0f / 60.0f);
+    cui_color red = CUI_RGB(0xDC2828);
+    cui_draw_line(ui, (cui_vec2){ -40.3f, -20.7f }, (cui_vec2){ 80.2f, 60.4f }, 3.0f, red);
+    cui_draw_rect(ui, (cui_rect){ -8200.0f, -50.0f, 8300.0f, 120.0f }, CUI_CORNERS(6), red);
+    cui_draw_text(ui, CUI_FONT_BODY, 14.0f, (cui_vec2){ -15.4f, 10.2f }, red, "Neg", -1);
+    cui_draw_arc(ui, (cui_vec2){ -12.3f, 40.6f }, 20.0f, -1.2f, 0.8f, 2.0f, red);
+    cui_vec2 boundary_line[2] = { { 4600.57177734f, 100.0f }, { -924769.6875f, 100.0f } };
+    cui_draw_polyline(ui, boundary_line, 2, 2.0f, red, false);
+    cui_draw_arc(ui, (cui_vec2){ 120.0f, 120.0f }, 24.0f, 1e6f, 1e6f + 1.5f, 3.0f, red);
+    cui_draw_arc(ui, (cui_vec2){ 120.0f, 120.0f }, -15.0f, 0.0f, 2.0f, 2.0f, red);
+    cui_draw_line(ui, (cui_vec2){ nan_v, 10.0f }, (cui_vec2){ 20.0f, 30.0f }, 2.0f, red);
+    cui_draw_arc(ui, (cui_vec2){ 50.0f, 50.0f }, nan_v, 0.0f, 1.0f, 2.0f, red);
+    cui_draw_rect(ui, (cui_rect){ nan_v, 10.0f, 20.0f, 20.0f }, CUI_CORNERS(0), red);
+    cui_end_frame(ui);
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    CHECK(dd->instance_count >= 5);
+    for (int i = 0; i < dd->instance_count; i++) {
+        const cui_instance *in = &dd->instances[i];
+        if (in->mode != CUI_SHADE_LINE) CHECK(in->x1 > in->x0 && in->y1 > in->y0);
+    }
+
+    cui_begin_frame(ui, 1.0f / 60.0f);   /* a large angle keeps its sweep, and no thickness is a hairline */
+    cui_draw_arc(ui, (cui_vec2){ 120.0f, 120.0f }, 24.0f, 1e6f, 1e6f + 1.5f, 3.0f, red);
+    cui_draw_arc(ui, (cui_vec2){ 120.0f, 120.0f }, 24.0f, 0.0f, 1.5f, 0.0f, red);
+    cui_end_frame(ui);
+    dd = cui_get_draw_data(ui);
+    CHECK(dd->instance_count == 2);
+    for (int i = 0; i < dd->instance_count && i < 2; i++) {
+        const cui_instance *in = &dd->instances[i];
+        CHECK(in->mode == CUI_SHADE_ARC && in->r_bl == 0 && in->color_top.a == 255);
+        CHECK(abs((int16_t)in->r_tr - (int)(sinf(0.75f) * 32767.0f)) <= 1 && abs((int16_t)in->r_br - (int)(cosf(0.75f) * 32767.0f)) <= 1);
+    }
+
+    cui_begin_frame(ui, 1.0f / 60.0f);   /* a sweep of one float step at a large angle keeps its middle */
+    cui_draw_arc(ui, (cui_vec2){ 120.0f, 120.0f }, 24.0f, 8192.0f, 8192.0f + 0.0009765625f, 3.0f, red);
+    cui_end_frame(ui);
+    dd = cui_get_draw_data(ui);
+    CHECK(dd->instance_count == 1 && dd->instances[0].mode == CUI_SHADE_ARC);
+    if (dd->instance_count == 1) {
+        double mid_angle = 8192.0 + 0.0009765625 * 0.5;
+        CHECK(abs((int16_t)dd->instances[0].u1 - (int)lround(cos(mid_angle) * 32767.0)) <= 2);
+        CHECK(abs((int16_t)dd->instances[0].v1 - (int)lround(sin(mid_angle) * 32767.0)) <= 2);
+    }
+
+    cui_begin_frame(ui, 1.0f / 60.0f);   /* a line far longer than a record reaches keeps its visible part */
+    cui_draw_line(ui, (cui_vec2){ -1e12f, 50.0f }, (cui_vec2){ 1e12f, 50.0f }, 2.0f, red);
+    cui_draw_line(ui, (cui_vec2){ -1e12f, -1e12f + 100.0f }, (cui_vec2){ 1e12f, 1e12f + 100.0f }, 2.0f, red);
+    cui_draw_line(ui, (cui_vec2){ -0x1p60f, 50.0f }, (cui_vec2){ 100.0f, 50.0f }, 2.0f, red);
+    cui_end_frame(ui);
+    dd = cui_get_draw_data(ui);
+    CHECK(dd->instance_count == 3);
+    if (dd->instance_count == 3) {
+        CHECK(dd->instances[2].mode == CUI_SHADE_LINE && dd->instances[2].x1 == 400);   /* its end in range stays put */
+        const cui_instance *in = dd->instances;
+        CHECK(in[0].mode == CUI_SHADE_LINE && in[0].x0 == -8191 * 4 && in[0].x1 == 8191 * 4 && in[0].y0 == 200 && in[0].y1 == 200);
+        CHECK(in[1].mode == CUI_SHADE_LINE && in[1].x1 - in[1].x0 == in[1].y1 - in[1].y0 && in[1].x1 - in[1].x0 > 60000);
+    }
+
+    cui_begin_frame(ui, 1.0f / 60.0f);   /* a sweep too wide to subtract is a ring of segments */
+    cui_draw_arc(ui, (cui_vec2){ 120.0f, 120.0f }, 24.0f, -3e38f, 3e38f, 3.0f, red);
+    cui_end_frame(ui);
+    dd = cui_get_draw_data(ui);
+    CHECK(dd->instance_count >= 8);
+    for (int i = 0; i < dd->instance_count; i++) CHECK(dd->instances[i].mode == CUI_SHADE_LINE);
+
+    cui_begin_frame(ui, 1.0f / 60.0f);
+    cui_draw_arc(ui, (cui_vec2){ 100.0f, 100.0f }, -10.0f, 0.0f, 1.5f, 2.0f, red);
+    cui_end_frame(ui);
+    CHECK(cui_get_draw_data(ui)->instance_count == 0);
+
+    cui_begin_frame(ui, 1.0f / 60.0f);
+    cui_draw_rect(ui, (cui_rect){ 8191.75f, 20.0f, 40.0f, 30.0f }, CUI_CORNERS(0), red);
+    cui_draw_text(ui, CUI_FONT_BODY, 14.0f, (cui_vec2){ 8191.75f, 20.0f }, red, "A", -1);
+    cui_end_frame(ui);
+    dd = cui_get_draw_data(ui);
+    CHECK(dd->instance_count >= 2);
+    for (int i = 0; i < dd->instance_count; i++) {
+        CHECK(dd->instances[i].x0 == 32766);
+        CHECK(dd->instances[i].x1 == 32767);
+    }
+
+    cui_begin_frame(ui, 1.0f / 60.0f);
+    cui_vec2 cut_run[4] = { { -12000.0f, 100.0f }, { 50.0f, 100.0f }, { 150.0f, 100.0f }, { 150.0f, 200.0f } };
+    cui_draw_polyline(ui, cut_run, 4, 6.0f, red, false);
+    cui_end_frame(ui);
+    dd = cui_get_draw_data(ui);
+    CHECK(dd->instance_count == 3);
+    if (dd->instance_count == 3) {
+        CHECK(dd->instances[1].u1 != 0 || dd->instances[1].v1 != 0);
+        CHECK(dd->instances[1].u1 == dd->instances[2].u0 && dd->instances[1].v1 == dd->instances[2].v0);
+        cui_vertex va[4], vb[4];
+        cui_instance_vertices(&dd->instances[1], va);
+        cui_instance_vertices(&dd->instances[2], vb);
+        CHECK(fabsf(va[1].x - vb[0].x) < 0.01f && fabsf(va[1].y - vb[0].y) < 0.01f);
+        CHECK(fabsf(va[2].x - vb[3].x) < 0.01f && fabsf(va[2].y - vb[3].y) < 0.01f);
+    }
+    cui_destroy(ui);
+}
+
 /** Share one software renderer across the test contexts and return a failing
  * exit status to CTest if any check in the suite fails. */
 int main(void) {
@@ -14371,6 +14516,7 @@ int main(void) {
     test_click_on_press_scope_overflow();
     test_stress();
     test_atlas_pressure();
+    test_record_edge_cases();
     cui_sw_destroy(g_sw);
     printf("\n%d checks, %d failed\n", g_checks, g_failed);
     return g_failed ? 1 : 0;

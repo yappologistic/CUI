@@ -1,10 +1,124 @@
-# Failed performance experiments
+# Performance experiments
 
-Things built to lower the cost of drawing that were measured and did not. They are recorded so they are not built twice. Unless a section says otherwise, the numbers are from the forms benchmark (a five-panel forms app driven by a fixed script of hovers, presses, panel changes, scrolling, dialogs and typing; not part of this repository): the same session in every entry, per-process counters sampled outside the app, the idle desktop as baseline. CPU is percent of one core, GPU percent of the GPU, and "together" is the app plus the system compositor less the baseline.
+Things built to lower the cost of drawing and measured: those kept are under Adopted, those removed under Dismissed, recorded so they are not built twice. Unless a section says otherwise, the numbers are from the forms benchmark (a five-panel forms app driven by a fixed script of hovers, presses, panel changes, scrolling, dialogs and typing; not part of this repository): the same session in every entry, per-process counters sampled outside the app, the idle desktop as baseline. CPU is percent of one core, GPU percent of the GPU, and "together" is the app plus the system compositor less the baseline.
 
-All of this code was removed on 2026-11-17 and was never committed. What did lower the cost is in [Performance and memory](performance.md#direct3d-12-vulkan-and-metal-against-opengl).
+The dismissed code was removed on 2026-11-17 and was never committed.
 
-## Instanced shape rendering
+## Adopted
+
+### Records for shapes, lines and arcs
+
+**What it is.** One 40-byte record per rounded rect, shadow, image, glyph, line segment and arc (now how CUI draws every such shape), drawn by the vertices' own shader in the same order, built on 2026-12-02.
+
+**Gallery.** `cui_gpu_bench`, vertices against records, mean of 15 alternated pinned runs on 2026-12-14. The 12900KF-2080Ti-Win GPU column uses direct GPU timestamps in ms per scripted frame instead of the noisy Windows busy counter.
+
+| Machine | Renderer | Path | App CPU % | GPU busy % / ms | Peak RAM MB | GPU memory MB |
+|---|---|---|---|---|---|---|
+| HX370-890M-Arch | Vulkan | vertices | 6.1 | 2.9 | 114 | 48.3 |
+|  |  | records | 6.0 | 2.9 | 114 | 48.3 |
+|  | OpenGL | vertices | 6.8 | 3.9 | 170 | 66.3 |
+|  |  | records | 6.8 | 3.9 | 172 | 68.3 |
+| C7-350-Fedora | Vulkan | vertices | 2.8 | 2.5 | 60 | 84.1 |
+|  |  | records | 2.8 | 2.5 | 60 | 84.2 |
+|  | OpenGL | vertices | 3.7 | 3.8 | 67 | 311.0 |
+|  |  | records | 3.7 | 3.8 | 67 | 299.2 |
+| 5950X-6650XT-Win | Direct3D 12 | vertices | 5.4 | 2.4 | 71 | 21.7 |
+|  |  | records | 5.3 | 2.4 | 70 | 23.6 |
+|  | OpenGL | vertices | 6.7 | 2.5 | 108 | 58.1 |
+|  |  | records | 6.4 | 2.6 | 107 | 62.8 |
+| 12900KF-2080Ti-Win | Direct3D 12 | vertices | 4.8 | 0.079 ms | 103 | 54.3 |
+|  |  | records | 4.6 | 0.076 ms | 103 | 54.3 |
+|  | OpenGL | vertices | 5.7 | 0.075 ms | 101 | 59.3 |
+|  |  | records | 5.5 | 0.060 ms | 90 | 60.1 |
+| A18Pro-A18Pro-macOS | Metal | vertices | 29.3 | 34.8 | 115 | n/a |
+|  |  | records | 29.0 | 35.9 | 110 | n/a |
+|  | OpenGL | vertices | 27.3 | 42.8 | 125 | n/a |
+|  |  | records | 27.2 | 44.4 | 112 | n/a |
+| M5-M5-macOS | Metal | vertices | 20.5 | 17.9 | 116 | n/a |
+|  |  | records | 20.4 | 16.9 | 111 | n/a |
+|  | OpenGL | vertices | 21.9 | 24.5 | 127 | n/a |
+|  |  | records | 21.9 | 25.2 | 114 | n/a |
+
+Records cost what vertices cost or less: CPU is level or up to 4.6% lower and GPU is within 4% (20.2% lower GPU time on 12900KF-2080Ti-Win OpenGL, 5.5% lower on M5-M5-macOS Metal, and 3.7% lower on 12900KF-2080Ti-Win Direct3D 12). On A18Pro-A18Pro-macOS the display clamped the window to 10 of 13 requested resize sizes in every build.
+
+**Arcs and lines.** Milliseconds per frame for 100 copies of 432 arcs, 30 zigzag lines or 30 smooth curves, old records (arcs as chords) against new, on 2026-12-02.
+
+| Machine | Renderer | Arcs | Translucent lines | Opaque lines | Smooth curves | All |
+|---|---|---|---|---|---|---|
+| C7-350-Fedora | Vulkan | 61.9 → 21.4 | 26.8 → 18.5 | 39.5 → 39.2 | 66.9 → 29.6 | 98.4 → 50.1 |
+|  | OpenGL | 80.1 → 22.7 | 33.8 → 20.9 | 43.0 → 42.3 | 71.1 → 24.0 | 127.1 → 57.7 |
+| 5950X-6650XT-Win | Direct3D 12 | 50.7 → 8.6 | 18.4 → 11.7 | 16.3 → 11.7 | 50.8 → 35.1 | 83.7 → 27.2 |
+|  | OpenGL | 67.6 → 8.6 | 19.9 → 11.9 | 16.4 → 11.9 | 60.1 → 33.0 | 85.9 → 27.4 |
+| 12900KF-2080Ti-Win | Direct3D 12 | 56.3 → 8.7 | 17.4 → 10.8 | 13.5 → 10.8 | 47.0 → 32.2 | 87.6 → 24.8 |
+|  | OpenGL | 113.6 → 8.8 | 28.9 → 11.1 | 13.8 → 11.1 | 93.1 → 32.4 | 188.1 → 25.3 |
+| A18Pro-A18Pro-macOS | Metal | 76.7 → 75.0 | 66.8 → 71.3 | 77.4 → 72.2 | 85.2 → 77.0 | 135.5 → 103.4 |
+|  | OpenGL | 169.4 → 84.7 | 75.0 → 78.9 | 84.2 → 78.8 | 105.8 → 25.4 | 203.5 → 107.7 |
+| M5-M5-macOS | Metal | 29.6 → 26.9 | 24.0 → 25.2 | 27.9 → 25.5 | 30.8 → 28.5 | 47.6 → 39.0 |
+|  | OpenGL | 97.2 → 32.2 | 29.6 → 29.3 | 31.2 → 29.3 | 53.3 → 16.8 | 124.2 → 40.7 |
+
+Arcs and curves draw up to 13 times faster; translucent lines on Apple's GPUs read 5% to 7% slower here, and Metal has since taken that back by interpolating without perspective correction (4% faster lines and arcs on the A18Pro-A18Pro-macOS with pictures identical, 3% to 4% on the M5-M5-macOS).
+
+**Combined lines and arcs vs. original vertices.** Milliseconds per frame on 2026-12-14, alternating pairs of the original vertex path against records: 100 copies per frame for 10 s timed on native renderers (6 pairs each; 15 pairs on A18Pro-A18Pro-macOS Metal), and 20 copies per frame for 300 timed frames with `gl.finish()` on WebGL 2 (3 pairs each).
+
+| Machine | Renderer | Vertices ms | Records ms | Change |
+|---|---|---|---|---|
+| HX370-890M-Arch | Vulkan | 104.4 | 29.8 | −71.4% |
+|  | OpenGL | 110.1 | 38.7 | −64.9% |
+|  | WebGL 2 | 38.5 | 11.5 | −70.2% |
+| C7-350-Fedora | Vulkan | 105.8 | 50.0 | −52.7% |
+|  | OpenGL | 151.1 | 55.6 | −63.2% |
+|  | WebGL 2 | 58.8 | 8.5 | −85.5% |
+| 5950X-6650XT-Win | Direct3D 12 | 76.9 | 22.4 | −70.9% |
+|  | OpenGL | 82.2 | 26.4 | −67.9% |
+|  | WebGL 2 | 42.0 | 10.8 | −74.2% |
+| 12900KF-2080Ti-Win | Direct3D 12 | 94.3 | 21.0 | −77.7% |
+|  | OpenGL | 185.7 | 21.4 | −88.5% |
+|  | WebGL 2 | 47.0 | 8.8 | −81.4% |
+| A18Pro-A18Pro-macOS | Metal | 264.5 | 99.8 | −62.3% |
+|  | OpenGL | 188.7 | 113.7 | −39.8% |
+| M5-M5-macOS | Metal | 42.8 | 35.1 | −17.8% |
+|  | OpenGL | 85.0 | 42.7 | −49.8% |
+|  | WebGL 2 | 20.0 | 3.6 | −81.8% |
+
+Records were faster in every single pair across all 17 renderer paths (−18% to −88%).
+
+**Browsers.** The WebGL 2 build, milliseconds per frame, vertices against records, mean of 3 runs of 300 frames on 2026-12-08.
+
+| Machine | Browser | Gallery | Arcs | Translucent lines | Opaque lines | All |
+|---|---|---|---|---|---|---|
+| HX370-890M-Arch | Chromium 158 | 1.34 → 1.16 | 18.45 → 3.64 | 8.96 → 5.55 | 8.91 → 5.67 | 36.83 → 12.42 |
+| C7-350-Fedora | Chromium 158 | 1.96 → 2.02 | 37.05 → 5.39 | 16.74 → 8.29 | 17.55 → 10.18 | 85.80 → 21.14 |
+|  | Firefox 158 | 2.33 → 2.41 | 46.16 → 4.22 | 21.24 → 7.48 | 23.38 → 9.22 | 92.71 → 16.27 |
+| 5950X-6650XT-Win | Edge 158 | 10.88 → 1.08 | 39.43 → 3.76 | 14.86 → 6.23 | 15.96 → 6.19 | 69.07 → 14.21 |
+| 12900KF-2080Ti-Win | Edge 158 | 1.77 → 2.16 | 43.60 → 3.32 | 17.12 → 5.24 | 16.85 → 5.10 | 83.48 → 12.65 |
+|  | Firefox 160 | 1.86 → 2.52 | 72.76 → 3.02 | 28.50 → 5.31 | 28.56 → 5.32 | 130.29 → 11.86 |
+| M5-M5-macOS | Chrome 158 | 2.78 → 2.76 | 15.15 → 7.87 | 11.55 → 10.99 | 11.61 → 10.97 | 27.80 → 12.65 |
+|  | Safari 27 | 2.82 → 2.84 | 19.58 → 8.00 | 12.38 → 8.69 | 12.30 → 8.64 | 37.09 → 12.58 |
+
+Arcs draw 2 to 24 times faster. The gallery is level except on 12900KF-2080Ti-Win, where records are 0.39 ms slower in Edge and 0.66 ms slower in Firefox (Edge's 10.88 on 5950X-6650XT-Win is vertices missing a display frame).
+
+**The Windows clock.** The benches count CPU cycles on Windows (`QueryProcessCycleTime`), since the 15.6 ms process clock made records look 9% to 13% slower.
+
+### Records that keep a shape's exact place
+
+**What it is.** A record keeps the fraction its quarter pixel bounds round away in a field its mode leaves free, so a shape is drawn exactly where the vertices drew it; built on 2026-12-05.
+
+**Results.** Across 377 component images, pixels more than 8 levels off the vertices fell from 116,751 to 3,269.
+
+**Cost.** GPU busy %, before and after, mean of 8 runs:
+
+| Machine | Renderer | animators | full |
+|---|---|---|---|
+| C7-350-Fedora | Vulkan | 0.35, 0.35 | 2.35, 2.35 |
+|  | OpenGL | 1.10, 1.10 | 3.62, 3.62 |
+
+No change past noise.
+
+## Dismissed
+
+### Instanced shape rendering
+
+Superseded on 2026-12-02 by [Records for shapes, lines and arcs](#records-for-shapes-lines-and-arcs).
 
 **What it was.** A second path through the library. In place of four vertices per shape, CUI wrote one 36-byte record per rect, glyph, shadow, stroke segment, arc and triangle (positions in whole pixels) into mapped GPU memory, batched by layer and kind and drawn with one instanced draw per kind, so a frame was a few dozen draws. Because a kind's shapes draw together, components declared draw layers for whatever had to cover an earlier shape. Lines and arcs became distance fields in the shader. Built for OpenGL, Direct3D 12, Vulkan and Metal.
 
@@ -44,7 +158,7 @@ Baselines for the second table: compositor CPU 0.19 (5950X-6650XT-Win), 0.87 (M5
 
 Not established: whether it gains with far more shapes than these sessions draw (the gallery's fullest pages are a few thousand), and why OpenGL took more memory with it.
 
-## Partial redraw
+### Partial redraw
 
 **What it was.** The instanced renderers drew and presented only what had changed. Each frame's shape records were hashed in draw order into 32 pixel tiles; differing tiles became one box (four at first), and a frame that changed nothing was neither drawn nor presented. A back buffer two or three frames old was brought up to date by clearing and drawing the boxes it had missed. Direct3D 12 used `Present1` with dirty rectangles on a flip-sequential swapchain, Vulkan `VK_KHR_incremental_present`, and OpenGL drew into a texture it kept. It was off unless asked for.
 
@@ -67,9 +181,41 @@ In that session 14% of the frames changed nothing, and a frame that did drew 40%
 
 Not established: what one damage box costs against four (in the forms session a drawn frame covered 43% of the window with one and 30% with four; the cost was not measured), and whether Direct3D 12 needs to draw what an older buffer missed (`Present1` with dirty rectangles appeared to bring the buffers up to date itself).
 
-## Scroll copy
+### Records drawn without instancing
 
-**What it was.** With partial redraw a scroll makes the whole scroll area damage, though most of its pixels only moved. Scroll copy copied the area from the last frame's back buffer, offset by the scroll, and drew only the strip that came into view and what had not moved with the content (scrollbars, hover, popups). Built for Direct3D 12 and for Vulkan on X11 and Wayland.
+**What it was.** Vulkan and OpenGL uploaded each record four times, once a corner, and drew two triangles a record with no instancing; built on 2026-12-03.
+
+**Results.** GPU busy %, mean of 6 runs.
+
+| Machine | Renderer | Bench | Vertices | Instanced | Not instanced |
+|---|---|---|---|---|---|
+| C7-350-Fedora | Vulkan | animators | 4.16 | 4.13 | 4.13 |
+|  |  | full | 2.51 | 2.51 | 2.51 |
+|  | OpenGL | animators | 4.28 | 4.38 | 4.24 |
+|  |  | full | 3.78 | 3.89 | 3.78 |
+| A18Pro-A18Pro-macOS | Metal (tried, not kept) | animators | 34.2 | 35.6 | 35.3 |
+|  |  | full | 34.5 | 35.8 | 35.8 |
+
+GPU time moved at most 4% and CPU not at all.
+
+**Changed back on 2026-12-06.** Vulkan and OpenGL instance the records again; GPU busy %, mean of 8 runs:
+
+| Machine | Renderer | Bench | Four copies | Instanced |
+|---|---|---|---|---|
+| C7-350-Fedora | Vulkan | animators | 0.35 | 0.35 |
+|  |  | full | 2.35 | 2.35 |
+|  | OpenGL | animators | 1.10 | 1.10 |
+|  |  | full | 3.61 | 3.62 |
+| 5950X-6650XT-Win | OpenGL | animators | 1.16 | 1.19 |
+|  |  | full | 2.54 | 2.50 |
+| A18Pro-A18Pro-macOS | OpenGL | animators | 17.4 | 17.5 |
+|  |  | full | 43.3 | 43.1 |
+
+Level, so instancing was kept for its smaller upload.
+
+### Scroll copy
+
+**What it was.** With partial redraw (drawing and presenting only what changed) a scroll makes the whole scroll area damage, though most of its pixels only moved. Scroll copy copied the area from the last frame's back buffer, offset by the scroll, and drew only the strip that came into view and what had not moved with the content (scrollbars, hover, popups). Built for Direct3D 12 and for Vulkan on X11 and Wayland.
 
 **Results.** The 90 s session, three interleaved rounds.
 
@@ -95,7 +241,7 @@ Baselines: compositor CPU 0.01 (5950X-6650XT-Win), 0.22 (HX370-890M-Arch), 0.07 
 
 Not established: whether a slow scroll gains (not measured), and why 20 of 226 frames differed from a full redraw by 1 to 26 pixels at a display scale of 1.5 (none at a scale of 1). The Vulkan path also read a swapchain image after presenting it, which the specification does not allow; it worked on the three drivers tried.
 
-## A scroll surface moved by the compositor
+### A scroll surface moved by the compositor
 
 **What it was.** The scroll area's content was drawn into a surface of its own, taller than the viewport, which the system compositor showed through a hole in the window. A scroll was then a new offset for the compositor and no drawing by the app until the content ran out. Built for Direct3D 12 with DirectComposition and for Vulkan with a Wayland subsurface cropped by a viewport.
 
@@ -112,7 +258,7 @@ On HX370-890M-Arch the compositor's video memory rose from 471 MB to 608 MB with
 
 **Why it failed.** The work moves into the compositor and does not go away. The app's GPU share fell (to a third on Windows, by 0.8 of a point on HX370-890M-Arch) and the compositor's rose by more: dwm went from nothing to 1 to 2% of the GPU and from half a percent of a core to 3 to 5, and gnome-shell's GPU share doubled. Add the surface's own memory (15 MB of video memory on Windows; 72 MB in the app plus about 140 MB in the compositor on HX370-890M-Arch) and the CPU to build the rows held past the viewport. On Direct3D 12 its pacing was never settled: the first build ran up to 12 s behind the script, a later one 0.4 s in a clean run and 3.6 s on a busy desktop. Not tried: a scroll the compositor runs by itself, with no app frames during a fling, which is what a surface is for.
 
-## Drawing only the damage on Metal
+### Drawing only the damage on Metal
 
 **What it was.** Partial redraw on Direct3D 12 and Vulkan kept a back buffer's contents and drew only the changed box into it. A second mode did the same on Metal; the default there only left out the frames that changed nothing.
 
@@ -126,7 +272,7 @@ On HX370-890M-Arch the compositor's video memory rose from 471 MB to 608 MB with
 
 **Why it failed.** 34% more GPU, not less. Apple's GPUs render in tiles, and a pass that keeps its target's contents loads them into tile memory first, which a clearing pass does not; loading the frame costs more than drawing the UI again. This is the documented behaviour of load actions on these GPUs; it was not confirmed with a GPU trace.
 
-## Vulkan on macOS through MoltenVK
+### Vulkan on macOS through MoltenVK
 
 **What it was.** The Vulkan renderer on macOS: a `CAMetalLayer` on the window, a surface from `VK_EXT_metal_surface`, and MoltenVK translating to Metal. The renderer needed no change.
 
@@ -141,7 +287,7 @@ The pictures were byte-identical.
 
 **Why it failed.** A translation layer over Metal costs CPU in the app and the window server and several times the GPU load for the same frames. One possible part of the GPU difference was not tested: the Vulkan renderer asks for readable swapchain images, so MoltenVK's drawables were not framebuffer-only, while the Metal renderer's are. Single pass; the difference is far outside what a pass varies by.
 
-## Vulkan on Windows
+### Vulkan on Windows
 
 **What it was.** The Vulkan renderer on a Win32 window, beside Direct3D 12.
 
@@ -156,7 +302,7 @@ The pictures were byte-identical.
 
 **Why it failed.** The frames and the compositor's cost were the same, but Vulkan took 40 to 70 MB more memory and about 25 MB more video memory on both cards, and 1.1 points more CPU on the AMD card. The GPU share went either way (a point or less, single passes). Nothing gained would pay for a second renderer on Windows, so Direct3D 12 is the Windows renderer and Vulkan is for Linux.
 
-## Writing draw data straight into GPU memory
+### Writing draw data straight into GPU memory
 
 **What it was.** The renderer lent the draw list a region of its mapped upload buffer before each frame, so vertices and indices were written straight into GPU memory and the per-frame copy from the heap buffer went away. Three lent buffers in rotation, each twice the last frame's size; a frame that outgrew its region moved to a heap buffer and was copied as before. Run on Direct3D 12 and Vulkan; the Metal version was never built.
 
@@ -172,7 +318,7 @@ The pictures were byte-identical.
 
 **Why it failed.** A frame of the session is about 100 KB of vertices and indices (148 KB at most), so the copy is about 6 MB a second at 60 Hz, which no counter can see. The heap buffer it removes is a few hundred KB, and the rotating GPU buffers that replace it are about as large: 0.4 MB less memory on 5950X-6650XT-Win, nothing on the SC8280XP-A690-Arch. It also put a hook into the draw list for the renderer to reach, for no gain.
 
-## A lag that was the benchmark's
+### A lag that was the benchmark's
 
 On the SC8280XP-A690-Arch every renderer ran about two seconds behind the session with the compositor at 35 to 45% of a core, and for a day that was taken for a cost of drawing there. It was the sampler: it read the compositor's DRM fdinfo once a second, and on that board's msm driver the read takes about half a second and stalls gnome-shell's rendering. The same binary and session with nothing reading fdinfo: 7106 frames, 35 ms late at worst, compositor at 16.8%. With the read once a second: 5056 frames, 2003 ms late, 43.6%. The sampler now times its first read and, where it is slow, reads the compositor's figures only before and after the app runs. SC8280XP-A690-Arch rows above that show the compositor near 40% predate that.
 

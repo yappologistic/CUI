@@ -464,7 +464,7 @@ void cui__app_live_frame(cui_app *app) {
     if (!app->frame_cb || app->in_live_resize) {
         if (!app->in_frame) {
             const cui_draw_data *dd = cui_get_draw_data(app->ui);
-            if (dd->vertex_count) cui__app_render(app);
+            if (dd->vertex_count || dd->instance_count) cui__app_render(app);
         }
         return;
     }

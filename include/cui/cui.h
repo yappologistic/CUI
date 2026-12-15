@@ -5497,7 +5497,11 @@ CUI_API float cui_animate_spring(cui_ctx *ui, cui_id id, float target, float dur
 
 /* Vertex shading modes. See docs/rendering.md for the reference shader. */
 enum { CUI_SHADE_TEXT = 0, CUI_SHADE_RRECT = 1, CUI_SHADE_SHADOW = 2, CUI_SHADE_IMAGE = 3, CUI_SHADE_SOLID = 4,
-       CUI_SHADE_DITHER = 5   /* ordered dither: dots of border_color where border <= threshold(u, v) < color.a */ };
+       CUI_SHADE_DITHER = 5,  /* ordered dither: dots of border_color where border <= threshold(u, v) < color.a */
+       /* cui_instance only: a straight stroke from (x0, y0) to (x1, y1); fields in docs/rendering.md */
+       CUI_SHADE_LINE = 6,
+       /* cui_instance only: a stroked arc in its bounds; see docs/rendering.md for the field layout */
+       CUI_SHADE_ARC = 7 };
 
 typedef struct cui_vertex {
     float x, y;            /* position in pixels */
@@ -5511,11 +5515,27 @@ typedef struct cui_vertex {
     cui_color border_color;
 } cui_vertex;
 
+/* One shape, expanded to a quad by the renderer; margins and shear: docs/rendering.md. 40 bytes. */
+typedef struct cui_instance {
+    int16_t x0, y0, x1, y1;            /* shape bounds, quarter pixels */
+    uint16_t u0, v0, u1, v1;           /* texture rectangle in 65536ths; RRECT, SHADOW: the bounds' fractions, int16 */
+    uint16_t r_tl, r_tr, r_br, r_bl;   /* corner radii: 64ths of a pixel below 32768, quarters past 512 pixels */
+    uint16_t param;                    /* border width (RRECT) or blur sigma (SHADOW), as the radii */
+    uint8_t mode;                      /* CUI_SHADE_TEXT, RRECT, SHADOW, IMAGE, LINE or ARC */
+    int8_t shear;                      /* slant in 128ths: the quad leans right by shear / 128 of its height above the bottom edge */
+    cui_color color_top;               /* fill at the top edge */
+    cui_color color_bottom;            /* fill at the bottom edge */
+    cui_color border_color;            /* RRECT: border; TEXT, IMAGE, LINE: bounds' fractions; ARC: centre's, int8 */
+} cui_instance;
+
+/* A command draws indexed triangles (index_count) or instances (instance_count), never both. */
 typedef struct cui_draw_cmd {
     cui_rect clip;         /* pixels */
     cui_texture texture;   /* 0 = font atlas */
     uint32_t index_offset;
     uint32_t index_count;
+    uint32_t instance_offset;
+    uint32_t instance_count;
 } cui_draw_cmd;
 
 typedef struct cui_draw_data {
@@ -5525,10 +5545,15 @@ typedef struct cui_draw_data {
     int index_count;
     const cui_draw_cmd *commands;
     int command_count;
+    const cui_instance *instances;   /* shapes, lines and arcs; vertices hold polygons, meshes and dither */
+    int instance_count;
     int width_px, height_px;   /* framebuffer size */
     cui_color clear_color;
     cui_texture font_atlas;
 } cui_draw_data;
+
+/* The four vertices an instance stands for: top left, top right, bottom right, bottom left. */
+CUI_API void cui_instance_vertices(const cui_instance *instance, cui_vertex out[4]);
 
 /* Valid after cui_end_frame until the next cui_begin_frame. */
 CUI_API const cui_draw_data *cui_get_draw_data(cui_ctx *ui);

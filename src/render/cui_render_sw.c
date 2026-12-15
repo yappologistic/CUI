@@ -47,7 +47,7 @@ typedef struct cui__sw_item {
     int cx0, cy0, cx1, cy1;
     const cui__sw_tex *tex;
     uint32_t idx_off;
-    bool is_quad;
+    uint8_t kind;   /* 0 = triangle, 1 = quad, 2 = instance */
 } cui__sw_item;
 
 typedef struct cui__sw_job {
@@ -665,6 +665,120 @@ static bool cui__raster_quad(const cui__sw_job *job, const cui_vertex *v0, const
     return true;
 }
 
+/* the pixels a record can touch: its shape, its quad's margin, its slant and a line's ends */
+static void cui__sw_instance_box(const cui_instance *in, float box[4]) {
+    if (in->mode == CUI_SHADE_ARC) { box[0] = in->x0 * 0.25f; box[1] = in->y0 * 0.25f; box[2] = in->x1 * 0.25f; box[3] = in->y1 * 0.25f; return; }
+    float x0 = CUI_MIN(in->x0, in->x1) * 0.25f, y0 = CUI_MIN(in->y0, in->y1) * 0.25f;
+    float x1 = CUI_MAX(in->x0, in->x1) * 0.25f, y1 = CUI_MAX(in->y0, in->y1) * 0.25f;
+    float pad = in->mode == CUI_SHADE_SHADOW ? cui__len16(in->param) * 3.0f : in->mode == CUI_SHADE_LINE ? cui__len16(CUI_MAX(in->r_bl, in->r_br)) + cui__len16(in->param) * 0.5f + 1.25f : 1.0f;
+    float lean = fabsf((float)in->shear) / 128.0f * (y1 - y0 + 2.0f * pad);
+    box[0] = x0 - pad - lean - 1.0f; box[1] = y0 - pad - 1.0f; box[2] = x1 + pad + lean + 1.0f; box[3] = y1 + pad + 1.0f;
+}
+
+/* which side of the line through a joint's shared corners a pixel centre is on */
+static float cui__sw_side(float px, float py, float jx, float jy, float nx, float ny) {
+    float dx = px - jx, dy = py - jy;
+    return dx * nx + dy * ny;
+}
+/* a line record from its own numbers: per row, the middle filled at once and the edges shaded */
+static void cui__raster_line(const cui__sw_job *job, const cui_instance *in, int cx0, int cy0, int cx1, int cy1) {
+    const float fine = 0.25f / 256.0f;   /* the ends' fractions are in the border color */
+    float ax = in->x0 * 0.25f + (int8_t)in->border_color.r * fine, ay = in->y0 * 0.25f + (int8_t)in->border_color.g * fine;
+    float bx = in->x1 * 0.25f + (int8_t)in->border_color.b * fine, by = in->y1 * 0.25f + (int8_t)in->border_color.a * fine;
+    float n0x = (int16_t)in->v0, n0y = -(float)(int16_t)in->u0, n1x = (int16_t)in->v1, n1y = -(float)(int16_t)in->u1;   /* across the miter */
+    bool joint0 = in->u0 || in->v0, joint1 = in->u1 || in->v1;
+    float dx = bx - ax, dy = by - ay, len = sqrtf(dx * dx + dy * dy);
+    if (len > 0) { dx /= len; dy /= len; } else { dx = 1; dy = 0; }
+    float r0 = cui__len16(in->r_tl), r1 = cui__len16(in->r_tr), e0 = cui__len16(in->r_bl), e1 = cui__len16(in->r_br);
+    float hl = (len + e0 + e1) * 0.5f, ht = CUI_MAX(cui__len16(in->param) * 0.5f, 0.5f), rmax = CUI_MIN(CUI_MAX(r0, r1), CUI_MIN(hl, ht));
+    float mx = (ax + bx) * 0.5f + dx * (e1 - e0) * 0.5f, my = (ay + by) * 0.5f + dy * (e1 - e0) * 0.5f;
+    float el = hl + 0.5f, et = ht + 0.5f;   /* past these: no coverage */
+    float deep_l = hl - 0.5f - rmax, deep_t = ht - 0.5f - rmax;
+    float reach_y = fabsf(dy) * el + fabsf(dx) * et;
+    int y0 = CUI_MAX(cy0, (int)ceilf(my - reach_y - 0.5f)), y1 = CUI_MIN(cy1, (int)floorf(my + reach_y - 0.5f) + 1);
+    cui_color c = in->color_top;
+    float cr = c.r / 255.0f, cg = c.g / 255.0f, cb = c.b / 255.0f, ca = c.a / 255.0f;
+    bool bgra = job->fmt == CUI_SW_BGRA;
+    uint8_t opaque[4] = { bgra ? c.b : c.r, c.g, bgra ? c.r : c.b, 255 };
+    for (int y = y0; y < y1; y++) {
+        float w = (float)y + 0.5f - my, ua = -1e30f, ub = 1e30f;
+        if (fabsf(dx) > 1e-6f) { float p = (-el - w * dy) / dx, q = (el - w * dy) / dx; ua = CUI_MAX(ua, CUI_MIN(p, q)); ub = CUI_MIN(ub, CUI_MAX(p, q)); }
+        else if (fabsf(w * dy) > el) continue;
+        if (fabsf(dy) > 1e-6f) { float p = (w * dx - et) / dy, q = (w * dx + et) / dy; ua = CUI_MAX(ua, CUI_MIN(p, q)); ub = CUI_MIN(ub, CUI_MAX(p, q)); }
+        else if (fabsf(w * dx) > et) continue;
+        int x0 = CUI_MAX(cx0, (int)ceilf(mx + ua - 0.5f)), x1 = CUI_MIN(cx1, (int)floorf(mx + ub - 0.5f) + 1);
+        uint8_t *row = job->pixels + (size_t)y * (size_t)job->stride;
+        for (int x = x0; x < x1; x++) {
+            if (joint0 && cui__sw_side((float)x + 0.5f, (float)y + 0.5f, ax, ay, n0x, n0y) < 0) continue;
+            if (joint1 && cui__sw_side((float)x + 0.5f, (float)y + 0.5f, bx, by, n1x, n1y) >= 0) continue;
+            float u = (float)x + 0.5f - mx, lx = u * dx + w * dy, ly = w * dx - u * dy;
+            float alx = fabsf(lx), aly = fabsf(ly), cov;
+            if ((alx <= deep_l && aly <= ht - 0.5f) || (alx <= hl - 0.5f && aly <= deep_t)) {
+                if (ca >= 0.999f) { memcpy(row + (size_t)x * 4, opaque, 4); continue; }
+                cov = 1.0f;
+            } else {
+                cov = cui__sat(0.5f - cui__sd_rrect(lx, ly, hl, ht, r0, r1, r1, r0));
+                if (cov <= 0) continue;
+            }
+            float fa = ca * cov;
+            cui__blend(row + (size_t)x * 4, (cui__px){ cr * fa, cg * fa, cb * fa, fa }, bgra);
+        }
+    }
+}
+
+/* an arc's signed distance from p, taken from its centre: the ring, or a square end past it */
+static float cui__sd_arc(float px, float py, float mx, float my, float sh, float ch, float rad, float ht, bool closed) {
+    float qx = fabsf(px * my - py * mx), qy = px * mx + py * my;
+    if (closed || ch * qx <= sh * qy) return fabsf(sqrtf(qx * qx + qy * qy) - rad) - ht;
+    float bx = qx * ch - qy * sh - 0.5f, by = fabsf(qx * sh + qy * ch - rad) - ht;
+    float ox = CUI_MAX(bx, 0.0f), oy = CUI_MAX(by, 0.0f);
+    return CUI_MIN(CUI_MAX(bx, by), 0.0f) + sqrtf(ox * ox + oy * oy);
+}
+static void cui__raster_arc(const cui__sw_job *job, const cui_instance *in, int cx0, int cy0, int cx1, int cy1) {
+    float ccx = (int16_t)in->u0 * 0.25f + (int8_t)in->border_color.r * (0.25f / 256.0f), ccy = (int16_t)in->v0 * 0.25f + (int8_t)in->border_color.g * (0.25f / 256.0f);
+    float mx = (int16_t)in->u1 / 32767.0f, my = (int16_t)in->v1 / 32767.0f;
+    float sh = (int16_t)in->r_tr / 32767.0f, ch = (int16_t)in->r_br / 32767.0f;
+    float rad = cui__len16(in->r_tl), ht = CUI_MAX(cui__len16(in->param) * 0.5f, 0.5f);
+    bool closed = in->r_bl != 0;
+    int x0 = CUI_MAX(cx0, (int)ceilf(in->x0 * 0.25f - 0.5f)), x1 = CUI_MIN(cx1, (int)floorf(in->x1 * 0.25f - 0.5f) + 1);
+    int y0 = CUI_MAX(cy0, (int)ceilf(in->y0 * 0.25f - 0.5f)), y1 = CUI_MIN(cy1, (int)floorf(in->y1 * 0.25f - 0.5f) + 1);
+    cui_color c = in->color_top;
+    float cr = c.r / 255.0f, cg = c.g / 255.0f, cb = c.b / 255.0f, ca = c.a / 255.0f;
+    bool bgra = job->fmt == CUI_SW_BGRA;
+    uint8_t opaque[4] = { bgra ? c.b : c.r, c.g, bgra ? c.r : c.b, 255 };
+    float ro = rad + ht + 2.0f, ri = rad - ht - 1.0f;   /* no coverage past ro or within ri, each with half a pixel to spare */
+    for (int y = y0; y < y1; y++) {
+        float wy = (float)y + 0.5f - ccy, o2 = ro * ro - wy * wy, i2 = ri > 0 ? ri * ri - wy * wy : 0;
+        if (o2 <= 0) continue;
+        float xo = sqrtf(o2), xi = i2 > 0 ? sqrtf(i2) : 0;
+        int xa = CUI_MAX(x0, (int)floorf(ccx - xo - 0.5f)), xb = CUI_MIN(x1, (int)ceilf(ccx + xo - 0.5f) + 1);
+        int ha = (int)ceilf(ccx - xi - 0.5f), hb = i2 > 0 ? (int)floorf(ccx + xi - 0.5f) + 1 : ha;   /* the ring's hollow */
+        uint8_t *row = job->pixels + (size_t)y * (size_t)job->stride;
+        for (int x = xa; x < xb; x++) {
+            if (x >= ha && x < hb) { x = hb - 1; continue; }
+            float cov = cui__sat(0.5f - cui__sd_arc((float)x + 0.5f - ccx, (float)y + 0.5f - ccy, mx, my, sh, ch, rad, ht, closed));
+            if (cov <= 0) continue;
+            if (cov >= 1.0f && ca >= 0.999f) { memcpy(row + (size_t)x * 4, opaque, 4); continue; }
+            float fa = ca * cov;
+            cui__blend(row + (size_t)x * 4, (cui__px){ cr * fa, cg * fa, cb * fa, fa }, bgra);
+        }
+    }
+}
+
+/* a record drawn from its own numbers: the quad it stands for, through the same rasterizers */
+static void cui__raster_instance(const cui__sw_job *job, const cui_instance *in, const cui__sw_tex *tex, int cx0, int cy0, int cx1, int cy1) {
+    float box[4];
+    cui__sw_instance_box(in, box);
+    if (box[2] <= (float)cx0 || box[0] >= (float)cx1 || box[3] <= (float)cy0 || box[1] >= (float)cy1) return;
+    if (in->mode == CUI_SHADE_LINE) { cui__raster_line(job, in, cx0, cy0, cx1, cy1); return; }
+    if (in->mode == CUI_SHADE_ARC) { cui__raster_arc(job, in, cx0, cy0, cx1, cy1); return; }
+    cui_vertex q[4];
+    cui_instance_vertices(in, q);
+    if (cui__raster_quad(job, &q[0], &q[1], &q[2], &q[3], tex, cx0, cy0, cx1, cy1)) return;
+    cui__raster_tri(job, &q[0], &q[1], &q[2], tex, cx0, cy0, cx1, cy1);
+    cui__raster_tri(job, &q[0], &q[2], &q[3], tex, cx0, cy0, cx1, cy1);
+}
+
 static void cui__sw_run(cui__sw_job *job) {
     const cui_draw_data *dd = job->dd;
     if (job->items) {
@@ -675,8 +789,12 @@ static void cui__sw_run(cui__sw_job *job) {
             int bx0 = CUI_MAX(it->cx0, jx0), by0 = CUI_MAX(it->cy0, jy0);
             int bx1 = CUI_MIN(it->cx1, jx1), by1 = CUI_MIN(it->cy1, jy1);
             if (bx0 >= bx1 || by0 >= by1) continue;
+            if (it->kind == 2) {
+                cui__raster_instance(job, &dd->instances[it->idx_off], it->tex, bx0, by0, bx1, by1);
+                continue;
+            }
             const uint32_t *ix = dd->indices + it->idx_off;
-            if (it->is_quad) {
+            if (it->kind == 1) {
                 const cui_vertex *q = &dd->vertices[ix[0]];
                 if (cui__raster_quad(job, &q[0], &q[1], &q[2], &q[3], it->tex, bx0, by0, bx1, by1)) continue;
                 cui__raster_tri(job, &dd->vertices[ix[0]], &dd->vertices[ix[1]], &dd->vertices[ix[2]], it->tex, bx0, by0, bx1, by1);
@@ -709,6 +827,8 @@ static void cui__sw_run(cui__sw_job *job) {
             }
             cui__raster_tri(job, &dd->vertices[ix[0]], &dd->vertices[ix[1]], &dd->vertices[ix[2]], tex, cx0, cy0, cx1, cy1);
         }
+        for (uint32_t k = 0; k < cmd->instance_count; k++)
+            cui__raster_instance(job, &dd->instances[cmd->instance_offset + k], tex, cx0, cy0, cx1, cy1);
     }
 }
 
@@ -905,7 +1025,7 @@ static void cui__sw_paint_rect(cui_sw_renderer *r, const cui_draw_data *dd, void
     int h = y1 - y0;
     size_t area = (size_t)(x1 - x0) * (size_t)h;
     int threads = r->threads;
-    if (h < 48 || dd->index_count < 120 || area < 65536) {
+    if (h < 48 || dd->index_count + dd->instance_count * 6 < 120 || area < 65536) {
         threads = 1;
     } else {
         int by_area = (int)((area + 49151) / 65536);
@@ -969,9 +1089,28 @@ static void cui__sw_paint_rect(cui_sw_renderer *r, const cui_draw_data *dd, void
             }
             r->items[item_count++] = (cui__sw_item){
                 CUI_MAX(px0, cx0), CUI_MAX(py0, cy0), CUI_MIN(px1, cx1), CUI_MIN(py1, cy1),
-                cx0, cy0, cx1, cy1, tex, cmd->index_offset + k, is_quad
+                cx0, cy0, cx1, cy1, tex, cmd->index_offset + k, is_quad ? 1 : 0
             };
             if (is_quad) k += 3;
+        }
+        if (items_oom) break;
+        for (uint32_t k = 0; k < cmd->instance_count; k++) {
+            float box[4];
+            cui__sw_instance_box(&dd->instances[cmd->instance_offset + k], box);
+            int px0 = (int)floorf(box[0]), py0 = (int)floorf(box[1]);
+            int px1 = (int)ceilf(box[2]),  py1 = (int)ceilf(box[3]);
+            if (px1 <= cx0 || px0 >= cx1 || py1 <= cy0 || py0 >= cy1) continue;
+            if (item_count >= r->items_cap) {
+                int ncap = r->items_cap ? r->items_cap * 2 : 512;
+                cui__sw_item *np = realloc(r->items, (size_t)ncap * sizeof(cui__sw_item));
+                if (!np) { items_oom = true; break; }
+                r->items = np;
+                r->items_cap = ncap;
+            }
+            r->items[item_count++] = (cui__sw_item){
+                CUI_MAX(px0, cx0), CUI_MAX(py0, cy0), CUI_MIN(px1, cx1), CUI_MIN(py1, cy1),
+                cx0, cy0, cx1, cy1, tex, cmd->instance_offset + k, 2
+            };
         }
         if (items_oom) break;
     }
@@ -1060,6 +1199,16 @@ static inline uint64_t cui__sw_hash_quad(const cui_vertex q[4], uint64_t seed) {
     return h;
 }
 
+static void cui__sw_mark_tiles(uint64_t *tiles, uint8_t *force, int tw, int th, float x0, float y0, float x1, float y1, uint64_t h, bool forced) {
+    int tx0 = CUI_MAX(0, (int)floorf(x0 - 1) / CUI__SW_TILE), ty0 = CUI_MAX(0, (int)floorf(y0 - 1) / CUI__SW_TILE);
+    int tx1 = CUI_MIN(tw - 1, (int)ceilf(x1 + 1) / CUI__SW_TILE), ty1 = CUI_MIN(th - 1, (int)ceilf(y1 + 1) / CUI__SW_TILE);
+    for (int ty = ty0; ty <= ty1; ty++)
+        for (int tx = tx0; tx <= tx1; tx++) {
+            tiles[ty * tw + tx] = cui__sw_mix(tiles[ty * tw + tx], h);
+            if (forced) force[ty * tw + tx] = 1;
+        }
+}
+
 /* each tile's hash: everything drawn over it, in order, with its clip and texture;
  * force marks tiles with a triangle sampling a texture part written since last frame */
 static void cui__sw_tile_hashes(cui_sw_renderer *r, const cui_draw_data *dd, uint64_t *tiles, uint8_t *force, int width, int height, int tw, int th) {
@@ -1130,13 +1279,29 @@ static void cui__sw_tile_hashes(cui_sw_renderer *r, const cui_draw_data *dd, uin
                 float v0 = CUI_MIN(ta->v, CUI_MIN(tb->v, tc->v)) * th_px, v1 = CUI_MAX(ta->v, CUI_MAX(tb->v, tc->v)) * th_px;
                 forced = u1 >= (float)cx0 - 1 && u0 <= (float)cx1 + 1 && v1 >= (float)cy0 - 1 && v0 <= (float)cy1 + 1;
             }
-            int tx0 = CUI_MAX(0, (int)floorf(x0 - 1) / CUI__SW_TILE), ty0 = CUI_MAX(0, (int)floorf(y0 - 1) / CUI__SW_TILE);
-            int tx1 = CUI_MIN(tw - 1, (int)ceilf(x1 + 1) / CUI__SW_TILE), ty1 = CUI_MIN(th - 1, (int)ceilf(y1 + 1) / CUI__SW_TILE);
-            for (int ty = ty0; ty <= ty1; ty++)
-                for (int tx = tx0; tx <= tx1; tx++) {
-                    tiles[ty * tw + tx] = cui__sw_mix(tiles[ty * tw + tx], h);
-                    if (forced) force[ty * tw + tx] = 1;
+            cui__sw_mark_tiles(tiles, force, tw, th, x0, y0, x1, y1, h, forced);
+        }
+        for (uint32_t k = 0; k < cmd->instance_count; k++) {
+            const cui_instance *in = &dd->instances[cmd->instance_offset + k];
+            float box[4];
+            cui__sw_instance_box(in, box);
+            float x0 = CUI_MAX(box[0], clx0), y0 = CUI_MAX(box[1], cly0);
+            float x1 = CUI_MIN(box[2], clx1), y1 = CUI_MIN(box[3], cly1);
+            if (x1 <= x0 || y1 <= y0) continue;
+            bool samples = in->mode == CUI_SHADE_TEXT || in->mode == CUI_SHADE_IMAGE;
+            bool forced = false;
+            if (tex_changed && samples) {
+                float ua = in->u0 / 65536.0f, ub = in->u1 / 65536.0f, va = in->v0 / 65536.0f, vb = in->v1 / 65536.0f;
+                if (in->mode == CUI_SHADE_IMAGE) {   /* an image's soft edge samples past its rectangle */
+                    cui_vertex q[4];
+                    cui_instance_vertices(in, q);
+                    ua = q[0].u; ub = q[2].u; va = q[0].v; vb = q[2].v;
                 }
+                float u0 = CUI_MIN(ua, ub) * tw_px, u1 = CUI_MAX(ua, ub) * tw_px;
+                float v0 = CUI_MIN(va, vb) * th_px, v1 = CUI_MAX(va, vb) * th_px;
+                forced = u1 >= (float)cx0 - 1 && u0 <= (float)cx1 + 1 && v1 >= (float)cy0 - 1 && v0 <= (float)cy1 + 1;
+            }
+            cui__sw_mark_tiles(tiles, force, tw, th, x0, y0, x1, y1, cui__sw_hash_bytes(in, sizeof *in, ch), forced);
         }
     }
 }

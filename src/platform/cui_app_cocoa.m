@@ -116,6 +116,7 @@ static cui_key cui__mac_key(NSEvent *e) {
 }
 
 - (void)mouseAt:(NSEvent *)e {
+    if (!self.app) return;
     NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
     cui_input_mouse_move(self.app->ui, (float)p.x, (float)p.y);
 }
@@ -123,13 +124,15 @@ static cui_key cui__mac_key(NSEvent *e) {
 
 /* files dragged from Finder */
 - (NSDragOperation)draggingUpdated:(id<NSDraggingInfo>)info {
+    if (!self.app) return NSDragOperationNone;
     NSPoint p = [self convertPoint:[info draggingLocation] fromView:nil];
     cui_input_file_hover(self.app->ui, true, (float)p.x, (float)p.y);
     return NSDragOperationCopy;
 }
 - (NSDragOperation)draggingEntered:(id<NSDraggingInfo>)info { return [self draggingUpdated:info]; }
-- (void)draggingExited:(id<NSDraggingInfo>)info { (void)info; cui_input_file_hover(self.app->ui, false, 0, 0); }
+- (void)draggingExited:(id<NSDraggingInfo>)info { (void)info; if (self.app) cui_input_file_hover(self.app->ui, false, 0, 0); }
 - (BOOL)performDragOperation:(id<NSDraggingInfo>)info {
+    if (!self.app) return NO;
     NSPoint p = [self convertPoint:[info draggingLocation] fromView:nil];
     NSArray<NSURL *> *urls = [[info draggingPasteboard] readObjectsForClasses:@[ [NSURL class] ]
                                                                       options:@{ NSPasteboardURLReadingFileURLsOnlyKey : @YES }];
@@ -146,15 +149,16 @@ static cui_key cui__mac_key(NSEvent *e) {
 - (void)rightMouseDragged:(NSEvent *)e { [self mouseAt:e]; }
 - (void)otherMouseDragged:(NSEvent *)e { [self mouseAt:e]; }
 - (void)mouseEntered:(NSEvent *)e { [self mouseAt:e]; }
-- (void)mouseExited:(NSEvent *)e { (void)e; if (!cui_mouse_down(self.app->ui, CUI_MOUSE_LEFT)) cui_input_mouse_leave(self.app->ui); }
-- (void)mouseDown:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, true); }
-- (void)mouseUp:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, false); }
-- (void)rightMouseDown:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_RIGHT, true); }
-- (void)rightMouseUp:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_RIGHT, false); }
-- (void)otherMouseDown:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_MIDDLE, true); }
-- (void)otherMouseUp:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_MIDDLE, false); }
+- (void)mouseExited:(NSEvent *)e { (void)e; if (self.app && !cui_mouse_down(self.app->ui, CUI_MOUSE_LEFT)) cui_input_mouse_leave(self.app->ui); }
+- (void)mouseDown:(NSEvent *)e { if (!self.app) return; [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, true); }
+- (void)mouseUp:(NSEvent *)e { if (!self.app) return; [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, false); }
+- (void)rightMouseDown:(NSEvent *)e { if (!self.app) return; [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_RIGHT, true); }
+- (void)rightMouseUp:(NSEvent *)e { if (!self.app) return; [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_RIGHT, false); }
+- (void)otherMouseDown:(NSEvent *)e { if (!self.app) return; [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_MIDDLE, true); }
+- (void)otherMouseUp:(NSEvent *)e { if (!self.app) return; [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_MIDDLE, false); }
 
 - (void)scrollWheel:(NSEvent *)e {
+    if (!self.app) return;
     float dx = (float)e.scrollingDeltaX, dy = (float)e.scrollingDeltaY;
     if (e.hasPreciseScrollingDeltas) { dx /= 44.0f; dy /= 44.0f; }
     cui_input_scroll(self.app->ui, dx, dy);
@@ -163,20 +167,24 @@ static cui_key cui__mac_key(NSEvent *e) {
 - (void)cursorUpdate:(NSEvent *)e { (void)e; }
 
 - (void)keyDown:(NSEvent *)e {
+    if (!self.app) return;
     cui_key k = cui__mac_key(e);
     int mods = cui__mac_mods(e.modifierFlags);
     if (k) cui_input_key(self.app->ui, k, true, mods);
     if (!(mods & (CUI_MOD_SUPER | CUI_MOD_CTRL))) [self interpretKeyEvents:@[ e ]];
 }
 - (void)keyUp:(NSEvent *)e {
+    if (!self.app) return;
     cui_key k = cui__mac_key(e);
     if (k) cui_input_key(self.app->ui, k, false, cui__mac_mods(e.modifierFlags));
 }
 - (void)flagsChanged:(NSEvent *)e {
+    if (!self.app) return;
     /* modifiers alone: forward state with no key */
     cui_input_key(self.app->ui, CUI_KEY_NONE, false, cui__mac_mods(e.modifierFlags));
 }
 - (BOOL)performKeyEquivalent:(NSEvent *)e {
+    if (!self.app) return [super performKeyEquivalent:e];
     /* let Cmd shortcuts reach the UI (copy, paste, select all...) except the app menu ones */
     if ((e.modifierFlags & NSEventModifierFlagCommand) && e.type == NSEventTypeKeyDown) {
         NSString *c = e.charactersIgnoringModifiers.lowercaseString;
@@ -190,6 +198,7 @@ static cui_key cui__mac_key(NSEvent *e) {
 /* NSTextInputClient */
 - (void)insertText:(id)string replacementRange:(NSRange)r {
     (void)r;
+    if (!self.app) return;
     NSString *s = [string isKindOfClass:[NSAttributedString class]] ? [(NSAttributedString *)string string] : (NSString *)string;
     const char *utf8 = s.UTF8String;
     if (utf8) cui_input_text(self.app->ui, utf8);
@@ -220,18 +229,19 @@ static void cui__mac_wake(void) {
 
 @implementation CUIPlat
 /** Let the app handle the close request while it still owns the window. */
-- (BOOL)windowShouldClose:(NSWindow *)w { (void)w; cui__app_request_close(self.app); return NO; }
+- (BOOL)windowShouldClose:(NSWindow *)w { (void)w; if (self.app) cui__app_request_close(self.app); return NO; }
 /* Quit from the menu, Cmd-Q, the Dock or AppleScript ends cui_app_run (or makes cui_app_frame
  * return false) the way closing the window does, so the code after it runs; an app that
  * intercepts close requests gets it as one. AppKit's default would call exit() from inside
  * the event loop. SDL2 and GLFW answer the same way. */
 - (NSApplicationTerminateReply)applicationShouldTerminate:(NSApplication *)sender {
     (void)sender;
-    cui__app_request_close(self.app);
+    if (self.app) cui__app_request_close(self.app);
     cui__mac_wake();
     return NSTerminateCancel;
 }
 - (void)noteNormal {
+    if (!self.window) return;
     if (self.holdNormal) {
         if (self.window.isZoomed) self.holdNormal = NO;
         return;
@@ -250,14 +260,15 @@ static void cui__mac_wake(void) {
 - (void)windowWillMiniaturize:(NSNotification *)n { (void)n; self.wasZoomed = self.window.isZoomed; }
 - (void)windowDidResize:(NSNotification *)n {
     (void)n;
+    if (!self.app) return;
     [self noteNormal];
     if (self.gl) [self.gl update];
     cui_request_redraw(self.app->ui);
     if (self.window.inLiveResize) cui__app_live_frame(self.app);
 }
-- (void)windowDidChangeBackingProperties:(NSNotification *)n { (void)n; if (self.gl) [self.gl update]; cui_request_redraw(self.app->ui); }
-- (void)windowDidBecomeKey:(NSNotification *)n { (void)n; cui_input_focus(self.app->ui, true); }
-- (void)windowDidResignKey:(NSNotification *)n { (void)n; cui_input_focus(self.app->ui, false); }
+- (void)windowDidChangeBackingProperties:(NSNotification *)n { (void)n; if (!self.app) return; if (self.gl) [self.gl update]; cui_request_redraw(self.app->ui); }
+- (void)windowDidBecomeKey:(NSNotification *)n { (void)n; if (self.app) cui_input_focus(self.app->ui, true); }
+- (void)windowDidResignKey:(NSNotification *)n { (void)n; if (self.app) cui_input_focus(self.app->ui, false); }
 @end
 
 static CUIPlat *cui__p(cui_app *app) { return (__bridge CUIPlat *)app->plat; }
@@ -399,6 +410,12 @@ void cui__plat_shutdown(cui_app *app) {
     if (!app->plat) return;
     CUIPlat *p = (__bridge_transfer CUIPlat *)app->plat;
     app->plat = NULL;
+    p.app = NULL;
+    if (p.view) {
+        p.view.app = NULL;
+        if (p.view.tracking) { [p.view removeTrackingArea:p.view.tracking]; p.view.tracking = nil; }
+        [p.view unregisterDraggedTypes];
+    }
     if (p.gl) { [NSOpenGLContext clearCurrentContext]; p.gl = nil; }
     p.window.delegate = nil;
     if (NSApp.delegate == p) NSApp.delegate = nil;

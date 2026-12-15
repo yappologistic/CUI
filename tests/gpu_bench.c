@@ -45,6 +45,10 @@
 #define NOMINMAX
 #include <windows.h>
 #include <psapi.h>
+#if defined(__x86_64__) || defined(_M_X64) || defined(__i386__) || defined(_M_IX86)
+#include <intrin.h>
+#define GB_CYCLES 1
+#endif
 #else
 #include <sys/resource.h>
 #include <time.h>
@@ -98,6 +102,21 @@ static void gb_sleep_until(double t) {
 
 /* CPU seconds of the whole process, all threads */
 static double gb_cpu(void) {
+#if defined(GB_CYCLES)   /* process time ticks every 15.6 ms and aliases with a 60 Hz loop: count cycles */
+    static ULONG64 tsc0, cycles0;
+    static LARGE_INTEGER qpc0, freq;
+    static int counted = -1;
+    ULONG64 cycles = 0, tsc = __rdtsc();
+    LARGE_INTEGER qpc;
+    QueryPerformanceCounter(&qpc);
+    if (counted < 0) {
+        counted = QueryProcessCycleTime(GetCurrentProcess(), &cycles0) && QueryPerformanceFrequency(&freq);
+        tsc0 = tsc; qpc0 = qpc;
+        if (counted) return 0;
+    }
+    if (counted && QueryProcessCycleTime(GetCurrentProcess(), &cycles) && tsc > tsc0)
+        return (double)(cycles - cycles0) * ((double)(qpc.QuadPart - qpc0.QuadPart) / (double)freq.QuadPart) / (double)(tsc - tsc0);
+#endif
 #if defined(_WIN32)
     FILETIME created, exited, kernel, user;
     GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user);

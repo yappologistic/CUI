@@ -11,8 +11,8 @@
  *     pixel buffer. It needs no GPU, which makes it useful for tests,
  *     screenshots, servers and as a fallback.
  *
- * Writing your own renderer (WebGPU, sokol, bgfx) takes one shader. See
- * docs/rendering.md.
+ * Writing your own renderer (WebGPU, sokol, bgfx) takes one fragment shader, fed from shape
+ * records and from triangles. See docs/rendering.md.
  */
 #ifndef CUI_RENDER_H
 #define CUI_RENDER_H

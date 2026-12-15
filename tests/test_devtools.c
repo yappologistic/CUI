@@ -25,6 +25,19 @@ static int g_failed, g_checks;
 
 static cui_sw_renderer *g_sw;
 
+static int drawn(const cui_draw_data *d) { return d->vertex_count + 4 * d->instance_count; }
+/* every vertex the last frame drew: its triangles' and the four each record stands for */
+static const cui_vertex *frame_vertices(const cui_draw_data *d, int *n) {
+    static cui_vertex *buf;
+    static int cap;
+    int need = drawn(d);
+    if (need > cap) { cap = need * 2 + 16; buf = realloc(buf, sizeof *buf * (size_t)cap); }
+    if (d->vertex_count) memcpy(buf, d->vertices, sizeof *buf * (size_t)d->vertex_count);
+    for (int i = 0; i < d->instance_count; i++) cui_instance_vertices(&d->instances[i], buf + d->vertex_count + i * 4);
+    *n = need;
+    return buf;
+}
+
 static cui_ctx *new_ctx(float w, float h) {
     cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(g_sw) });
     cui_set_viewport(ui, w, h, 1);
@@ -920,10 +933,11 @@ static void build_trm(cui_ctx *ui, void *u) {
     if (m->ask) m->asked = cui_trace_span_rect(ui, cui_last_id(ui), m->ask);   /* right after the call */
 }
 static int trm_vertices(cui_ctx *ui, cui_vec2 *out, int cap) {
-    const cui_draw_data *dd = cui_get_draw_data(ui);
-    int n = dd->vertex_count < cap ? dd->vertex_count : cap;
-    for (int i = 0; i < n; i++) out[i] = (cui_vec2){ dd->vertices[i].x, dd->vertices[i].y };
-    return dd->vertex_count;
+    int nv;
+    const cui_vertex *vs = frame_vertices(cui_get_draw_data(ui), &nv);
+    int n = nv < cap ? nv : cap;
+    for (int i = 0; i < n; i++) out[i] = (cui_vec2){ vs[i].x, vs[i].y };
+    return nv;
 }
 static void test_trace_links_move(void) {
     printf("trace viewer links: a trace that moves, a span outside the lanes\n");
@@ -970,7 +984,7 @@ static void test_trace_links_move(void) {
         m.tr.links = with ? links : NULL; m.tr.nl = with ? 2 : 0;
         cui_ctx *ui = new_ctx(900, 600);
         run(ui, build_trm, &m, 1);
-        first_frame_vertices[with] = cui_get_draw_data(ui)->vertex_count;
+        first_frame_vertices[with] = drawn(cui_get_draw_data(ui));
         cui_destroy(ui);
     }
     CHECK(first_frame_vertices[1] > first_frame_vertices[0] + 40);
@@ -993,10 +1007,10 @@ static void test_trace_links_move(void) {
     c.s = outside; c.n = 2; c.sel = -1;
     cui_ctx *ui = new_ctx(900, 500);
     run(ui, build_tr, &c, 3);
-    int without = cui_get_draw_data(ui)->vertex_count;
+    int without = drawn(cui_get_draw_data(ui));
     c.links = to_outside; c.nl = 1;
     run(ui, build_tr, &c, 2);
-    CHECK(cui_get_draw_data(ui)->vertex_count == without);
+    CHECK(drawn(cui_get_draw_data(ui)) == without);
     cui_destroy(ui);
     free(moved); free(steady);
 }
@@ -1021,10 +1035,10 @@ static void test_trace_links(void) {
     cui_ctx *ui = new_ctx(900, 500);
     run(ui, build_tr, &c, 3);
     /* the two valid links are drawn: the same frame without them has fewer vertices */
-    int with_links = cui_get_draw_data(ui)->vertex_count;
+    int with_links = drawn(cui_get_draw_data(ui));
     c.nl = 0;
     run(ui, build_tr, &c, 1);
-    int without = cui_get_draw_data(ui)->vertex_count;
+    int without = drawn(cui_get_draw_data(ui));
     c.nl = 3;
     run(ui, build_tr, &c, 1);
     CHECK(with_links > without + 40);
@@ -1046,10 +1060,10 @@ static void test_trace_links(void) {
     run(ui, build_tr, &c, 2);
     CHECK(c.view.start == 0.010 && c.view.end == 0.017);
     CHECK(cui_trace_span_rect(ui, id, &sp[2]).w == 0 && cui_trace_span_rect(ui, id, &sp[3]).w > 0);
-    int zoomed_with = cui_get_draw_data(ui)->vertex_count;
+    int zoomed_with = drawn(cui_get_draw_data(ui));
     c.nl = 0;
     run(ui, build_tr, &c, 1);
-    int zoomed_without = cui_get_draw_data(ui)->vertex_count;
+    int zoomed_without = drawn(cui_get_draw_data(ui));
     c.nl = 3;
     run(ui, build_tr, &c, 1);
     CHECK(zoomed_with > zoomed_without + 20);

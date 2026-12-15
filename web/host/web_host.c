@@ -30,7 +30,7 @@ typedef struct web_inst {
     int frame;
     float build_ms, paint_ms;
     int scroll_consumed;
-    int vertex_count, index_count;
+    int vertex_count, index_count, instance_count;
     float caret[4];        /* the focused text field's caret (x, y, w, h in points), for the page's IME anchor */
     bool caret_live;       /* a text field reported it in the latest frame */
 } web_inst;
@@ -72,7 +72,7 @@ EXPORT(content_theme) int content_theme(int i) { return web_content_theme(i); }
 
 /* ---- instances ---- */
 static void warm_up(web_inst *in) {
-    int n = web_content_warmup(in->content);
+    int n = CUI_MAX(web_content_warmup(in->content), 1);   /* an app too: the first paint needs a frame */
     cui_input_mouse_leave(in->ui);
     for (int f = 0; f < n; f++) {
         web_content_input(in->content, in->ui, -(f + 1));
@@ -172,7 +172,7 @@ EXPORT(inst_paint) int inst_paint(web_inst *in) {
     size_t need = (size_t)dd->width_px * (size_t)dd->height_px * 4;
     if (need > in->px_cap) { free(in->px); in->px = malloc(need); in->px_cap = need; }
     in->pw = dd->width_px; in->ph = dd->height_px;
-    in->vertex_count = dd->vertex_count; in->index_count = dd->index_count;
+    in->vertex_count = dd->vertex_count; in->index_count = dd->index_count; in->instance_count = dd->instance_count;
     cui_sw_render(in->sw, dd, in->px, in->pw, in->ph, in->pw * 4, CUI_SW_RGBA);
     in->paint_ms = (float)(js_perf_now() - t1);
     return 1;
@@ -183,7 +183,7 @@ EXPORT(inst_pixel_width) int inst_pixel_width(web_inst *in) { return in->pw; }
 EXPORT(inst_pixel_height) int inst_pixel_height(web_inst *in) { return in->ph; }
 EXPORT(inst_build_ms) float inst_build_ms(web_inst *in) { return in->build_ms; }
 EXPORT(inst_paint_ms) float inst_paint_ms(web_inst *in) { return in->paint_ms; }
-EXPORT(inst_triangles) int inst_triangles(web_inst *in) { return in->index_count / 3; }
+EXPORT(inst_triangles) int inst_triangles(web_inst *in) { return in->index_count / 3 + in->instance_count * 2; }
 EXPORT(inst_scroll_consumed) int inst_scroll_consumed(web_inst *in) { return in->scroll_consumed; }
 EXPORT(inst_needs_redraw) int inst_needs_redraw(web_inst *in) { return cui_needs_redraw(in->ui); }
 EXPORT(inst_next_wakeup) float inst_next_wakeup(web_inst *in) { return cui_next_wakeup(in->ui); }
@@ -212,11 +212,15 @@ EXPORT(web_sizeof_vertex) int web_sizeof_vertex(void) { return (int)sizeof(cui_v
 EXPORT(web_sizeof_cmd) int web_sizeof_cmd(void) { return (int)sizeof(cui_draw_cmd); }
 EXPORT(web_offsetof_cmd_texture) int web_offsetof_cmd_texture(void) { return (int)offsetof(cui_draw_cmd, texture); }
 EXPORT(web_offsetof_cmd_index) int web_offsetof_cmd_index(void) { return (int)offsetof(cui_draw_cmd, index_offset); }
+EXPORT(web_offsetof_cmd_instance) int web_offsetof_cmd_instance(void) { return (int)offsetof(cui_draw_cmd, instance_offset); }
+EXPORT(web_sizeof_instance) int web_sizeof_instance(void) { return (int)sizeof(cui_instance); }
 EXPORT(inst_draw_data) const cui_draw_data *inst_draw_data(web_inst *in) { return cui_get_draw_data(in->ui); }
 EXPORT(dd_vertices) const void *dd_vertices(const cui_draw_data *d) { return d->vertices; }
 EXPORT(dd_vertex_count) int dd_vertex_count(const cui_draw_data *d) { return d->vertex_count; }
 EXPORT(dd_indices) const void *dd_indices(const cui_draw_data *d) { return d->indices; }
 EXPORT(dd_index_count) int dd_index_count(const cui_draw_data *d) { return d->index_count; }
+EXPORT(dd_instances) const void *dd_instances(const cui_draw_data *d) { return d->instances; }
+EXPORT(dd_instance_count) int dd_instance_count(const cui_draw_data *d) { return d->instance_count; }
 EXPORT(dd_commands) const void *dd_commands(const cui_draw_data *d) { return d->commands; }
 EXPORT(dd_command_count) int dd_command_count(const cui_draw_data *d) { return d->command_count; }
 EXPORT(dd_width) int dd_width(const cui_draw_data *d) { return d->width_px; }

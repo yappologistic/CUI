@@ -22,7 +22,7 @@ int main(void) {
     cui_set_viewport(ui, 1240, 820, 2);
     gallery g;
     gallery_init(&g);
-    printf("%-14s %10s %10s %10s\n", "page", "frame ms", "vertices", "raster ms");
+    printf("%-14s %10s %10s %10s\n", "page", "frame ms", "shapes", "raster ms");
     unsigned char *px = malloc(2480 * 1640 * 4);
     for (int p = 0; p < gallery_page_total(); p++) {
         g.page = p;
@@ -38,7 +38,7 @@ int main(void) {
         double r0 = now();
         for (int i = 0; i < 5; i++) cui_sw_render(sw, dd, px, dd->width_px, dd->height_px, dd->width_px * 4, CUI_SW_BGRA);
         double raster = (now() - r0) / 5 * 1000;
-        printf("%-14s %10.3f %10d %10.2f\n", gallery_page_name(p), frame, dd->vertex_count, raster);
+        printf("%-14s %10.3f %10d %10.2f\n", gallery_page_name(p), frame, dd->instance_count + dd->vertex_count / 4, raster);
     }
     free(px);
     cui_destroy(ui);

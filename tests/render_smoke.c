@@ -49,7 +49,7 @@ int main(int argc, char **argv) {
     unsigned char *px = malloc((size_t)w * h * 4);
     cui_sw_render(sw, dd, px, w, h, w * 4, CUI_SW_RGBA);
     cui_write_png(out, px, w, h, w * 4);
-    printf("vertices=%d indices=%d cmds=%d -> %s\n", dd->vertex_count, dd->index_count, dd->command_count, out);
+    printf("records=%d vertices=%d indices=%d cmds=%d -> %s\n", dd->instance_count, dd->vertex_count, dd->index_count, dd->command_count, out);
     free(px);
     cui_destroy(ui);
     cui_sw_destroy(sw);

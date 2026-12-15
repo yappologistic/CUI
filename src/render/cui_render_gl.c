@@ -50,6 +50,10 @@ typedef unsigned int GLbitfield_;
 #define GL_ARRAY_BUFFER_ 0x8892
 #define GL_ELEMENT_ARRAY_BUFFER_ 0x8893
 #define GL_STREAM_DRAW_ 0x88E0
+#define GL_STATIC_DRAW_ 0x88E4
+#define GL_SHORT_ 0x1402
+#define GL_BYTE_ 0x1400
+#define GL_UNSIGNED_SHORT_ 0x1403
 #define GL_FRAGMENT_SHADER_ 0x8B30
 #define GL_VERTEX_SHADER_ 0x8B31
 #define GL_COMPILE_STATUS_ 0x8B81
@@ -75,6 +79,10 @@ typedef struct {
     void (CUI_GLAPI *PixelStorei)(GLenum_, GLint_);
     void (CUI_GLAPI *ActiveTexture)(GLenum_);
     void (CUI_GLAPI *DrawElements)(GLenum_, GLsizei_, GLenum_, const void *);
+    void (CUI_GLAPI *DrawElementsInstanced)(GLenum_, GLsizei_, GLenum_, const void *, GLsizei_);
+    void (CUI_GLAPI *VertexAttribDivisor)(GLuint_, GLuint_);
+    void (CUI_GLAPI *DrawElementsInstancedBaseInstance)(GLenum_, GLsizei_, GLenum_, const void *, GLsizei_, GLuint_);   /* OpenGL 4.2; else NULL */
+    void (CUI_GLAPI *VertexAttribIPointer)(GLuint_, GLint_, GLenum_, GLsizei_, const void *);
     const unsigned char *(CUI_GLAPI *GetString)(GLenum_);
     void (CUI_GLAPI *GenBuffers)(GLsizei_, GLuint_ *);
     void (CUI_GLAPI *DeleteBuffers)(GLsizei_, const GLuint_ *);
@@ -110,7 +118,10 @@ struct cui_gl_renderer {
     cui__gl_fns gl;
     GLuint_ program, vao, vbo, ebo;
     GLint_ u_viewport, u_tex;
+    GLuint_ inst_program, inst_vao, inst_vbo, inst_ebo;   /* records: one instance of a quad each */
+    GLint_ inst_u_scale, inst_u_tex;
     bool es;
+    bool base_instance;               /* a draw names its first record (OpenGL 4.2) */
     bool software;   /* the driver draws on the CPU (llvmpipe, SwiftShader, ...) */
     struct { GLuint_ id; cui_texture_format fmt; int w, h; } *tex;
     int tex_count, tex_cap;
@@ -137,6 +148,75 @@ static const char *cui__vs_src =
     "  v_uv = a_uv; v_local = a_local; v_half = a_half; v_radii = a_radii;\n"
     "  v_params = a_params; v_color = a_color; v_bcolor = a_bcolor;\n"
     "  gl_Position = vec4(a_pos.x / u_viewport.x * 2.0 - 1.0, 1.0 - a_pos.y / u_viewport.y * 2.0, 0.0, 1.0);\n"
+    "}\n";
+
+/* One corner of a quad from its cui_instance: cui_render_vulkan_instance.vert, for OpenGL. */
+static const char *cui__inst_vs_src =
+    "in ivec4 i_rect;\n"
+    "in ivec4 i_uv;\n"
+    "in uvec4 i_radii;\n"
+    "in uint i_param;\n"
+    "in uvec2 i_mode;\n"
+    "in vec4 i_top;\n"
+    "in vec4 i_bottom;\n"
+    "in ivec4 i_bcolor;\n"
+    "uniform vec2 u_scale;\n"
+    "out vec2 v_uv;\n"
+    "out vec2 v_local;\n"
+    "flat out vec2 v_half;\n"
+    "flat out vec4 v_radii;\n"
+    "flat out vec2 v_params;\n"
+    "out vec4 v_color;\n"
+    "flat out vec4 v_bcolor;\n"
+    "float s16(float v) { return v >= 32768.0 ? v - 65536.0 : v; }\n"
+    "vec4 len16(vec4 v) { return v * (1.0 / 64.0) + max(v - 32768.0, 0.0) * (15.0 / 64.0); }\n"
+    "vec2 joint(vec2 j, vec2 m, float c) { return j + m * c; }\n"   /* neighbours compute a shared corner alike */
+    "void main() {\n"
+    "  int at = gl_VertexID & 3;\n"
+    "  vec2 corner = vec2(float(at & 1), float(at >> 1));\n"
+    "  int mode = int(i_mode.x);\n"
+    "  vec4 raw_uv = vec4(i_uv);\n"
+    "  vec4 fine = mode == 1 || mode == 2 ? raw_uv * (1.0 / 16384.0) : vec4(i_bcolor) * (1.0 / 256.0);\n"
+    "  vec4 rect = vec4(i_rect);\n"
+    "  if (mode != 7) rect += fine;\n"
+    "  vec2 lo = rect.xy * 0.25, hi = rect.zw * 0.25;\n"
+    "  vec2 center = (lo + hi) * 0.5, half_size = (hi - lo) * 0.5;\n"
+    "  float param = len16(vec4(float(i_param))).x;\n"
+    "  float pad = mode == 2 ? param * 3.0 : ((mode == 1 || mode == 3) ? 1.0 : 0.0);\n"
+    "  vec2 pos = mix(lo - pad, hi + pad, corner);\n"
+    "  v_local = pos - center;\n"
+    "  int lean = int(i_mode.y);\n"
+    "  if (lean != 0) pos.x += float(lean > 127 ? lean - 256 : lean) / 128.0 * (hi.y - pos.y);\n"
+    "  vec4 radii = len16(vec4(i_radii));\n"
+    "  if (mode == 6) {\n"   /* a stroke from lo to hi: a box along it, a joint's end on its shared corners */
+    "    vec2 m0 = raw_uv.xy / 2048.0, m1 = raw_uv.zw / 2048.0;\n"
+    "    vec2 along = hi - lo;\n"
+    "    float len = length(along);\n"
+    "    along = len > 0.0 ? along / len : vec2(1.0, 0.0);\n"
+    "    vec2 perp = vec2(-along.y, along.x);\n"
+    "    center += along * (radii.z - radii.w) * 0.5;\n"
+    "    half_size = vec2((len + radii.z + radii.w) * 0.5, max(param * 0.5, 0.5));\n"
+    "    float c = (corner.y * 2.0 - 1.0) * (half_size.y + 0.5);\n"
+    "    pos = center + along * ((corner.x * 2.0 - 1.0) * (half_size.x + 0.5)) + perp * c;\n"
+    "    if (corner.x < 0.5 && m0 != vec2(0.0)) pos = joint(lo, m0, c);\n"
+    "    if (corner.x > 0.5 && m1 != vec2(0.0)) pos = joint(hi, m1, c);\n"
+    "    v_local = vec2(dot(pos - center, along), dot(pos - center, perp));\n"
+    "    radii = radii.xyyx;\n"
+    "    param = 0.0;\n"
+    "  } else if (mode == 7) {\n"   /* an arc: the quad is its bounds, the rest describes the ring */
+    "    v_local = pos - (raw_uv.xy + fine.xy) * 0.25;\n"
+    "    half_size = vec2(radii.x, max(param * 0.5, 0.5));\n"
+    "    radii = vec4(raw_uv.zw, s16(float(i_radii.y)), s16(float(i_radii.z))) / 32767.0;\n"
+    "    param = float(i_radii.w);\n"
+    "  }\n"
+    "  v_half = half_size;\n"
+    "  vec4 uv = vec4(i_uv & 65535) / 65536.0;\n"
+    "  v_uv = mix(uv.xy, uv.zw, pad > 0.0 ? (v_local + half_size) / (2.0 * half_size) : corner);\n"
+    "  v_radii = radii;\n"
+    "  v_params = vec2(param, float(mode));\n"
+    "  v_color = mix(i_top, i_bottom, corner.y);\n"
+    "  v_bcolor = vec4(i_bcolor & 255) / 255.0;\n"
+    "  gl_Position = vec4(pos * u_scale + vec2(-1.0, 1.0), 0.0, 1.0);\n"
     "}\n";
 
 static const char *cui__fs_src =
@@ -167,9 +247,28 @@ static const char *cui__fs_src =
     "  int m = ((a & 1) << 5) | ((y & 1) << 4) | ((a & 2) << 2) | ((y & 2) << 1) | ((a & 4) >> 1) | ((y & 4) >> 2);\n"
     "  return (float(m) + 0.5) / 64.0;\n"
     "}\n"
+    "float sd_arc(vec2 p, vec2 m, vec2 sc, float r, float ht, bool closed) {\n"
+    "  vec2 q = vec2(abs(p.x * m.y - p.y * m.x), dot(p, m));\n"
+    "  if (closed || sc.y * q.x <= sc.x * q.y) return abs(length(q) - r) - ht;\n"
+    "  vec2 b = vec2(dot(q, vec2(sc.y, -sc.x)) - 0.5, abs(dot(q, sc) - r) - ht);\n"
+    "  return min(max(b.x, b.y), 0.0) + length(max(b, 0.0));\n"
+    "}\n"
     "void main() {\n"
     "  int mode = int(v_params.y + 0.5);\n"
     "  vec4 c = v_color;\n"
+    "  if (mode == 6) {\n"                                     /* a line: sd_rrect's distance, a square root only where round */
+    "    float rr = min(v_local.x < 0.0 ? v_radii.x : v_radii.y, min(v_half.x, v_half.y));\n"
+    "    vec2 q = abs(v_local) - v_half + rr;\n"
+    "    float d = q.x > 0.0 && q.y > 0.0 ? length(q) - rr : max(q.x, q.y) - rr;\n"
+    "    float a = c.a * clamp(0.5 - d, 0.0, 1.0);\n"
+    "    frag = vec4(c.rgb * a, a);\n"
+    "    return;\n"
+    "  }\n"
+    "  if (mode == 7) {\n"
+    "    float a = c.a * clamp(0.5 - sd_arc(v_local, v_radii.xy, v_radii.zw, v_half.x, v_half.y, v_params.x > 0.5), 0.0, 1.0);\n"
+    "    frag = vec4(c.rgb * a, a);\n"
+    "    return;\n"
+    "  }\n"
     "  if (mode == 4) { frag = vec4(c.rgb * c.a, c.a); return; }\n"
     "  if (mode == 0) { float a = c.a * texture(u_tex, v_uv).r; frag = vec4(c.rgb * a, a); return; }\n"
     "  float d = sd_rrect(v_local, v_half, v_radii);\n"
@@ -215,6 +314,8 @@ static GLuint_ cui__gl_shader(cui_gl_renderer *r, GLenum_ type, const char *src)
 
 #define CUI__LOAD(name) do { *(void **)(&r->gl.name) = loader("gl" #name); if (!r->gl.name) { missing = "gl" #name; } } while (0)
 
+static void cui__gl_record_attributes(cui_gl_renderer *r, uintptr_t at);
+
 cui_gl_renderer *cui_gl_create(cui_gl_loader loader) {
     if (!loader) return NULL;
     cui_gl_renderer *r = calloc(1, sizeof *r);
@@ -224,7 +325,7 @@ cui_gl_renderer *cui_gl_create(cui_gl_loader loader) {
     CUI__LOAD(Viewport); CUI__LOAD(Scissor); CUI__LOAD(ClearColor); CUI__LOAD(Clear);
     CUI__LOAD(GenTextures); CUI__LOAD(DeleteTextures); CUI__LOAD(BindTexture); CUI__LOAD(TexParameteri);
     CUI__LOAD(TexImage2D); CUI__LOAD(TexSubImage2D); CUI__LOAD(PixelStorei); CUI__LOAD(ActiveTexture);
-    CUI__LOAD(DrawElements); CUI__LOAD(GetString); CUI__LOAD(GenBuffers); CUI__LOAD(DeleteBuffers);
+    CUI__LOAD(DrawElements); CUI__LOAD(DrawElementsInstanced); CUI__LOAD(VertexAttribDivisor); CUI__LOAD(GetString); CUI__LOAD(GenBuffers); CUI__LOAD(DeleteBuffers);
     CUI__LOAD(BindBuffer); CUI__LOAD(BufferData); CUI__LOAD(GenVertexArrays); CUI__LOAD(DeleteVertexArrays);
     CUI__LOAD(BindVertexArray); CUI__LOAD(EnableVertexAttribArray); CUI__LOAD(VertexAttribPointer);
     CUI__LOAD(CreateShader); CUI__LOAD(ShaderSource); CUI__LOAD(CompileShader); CUI__LOAD(GetShaderiv);
@@ -232,6 +333,7 @@ cui_gl_renderer *cui_gl_create(cui_gl_loader loader) {
     CUI__LOAD(LinkProgram); CUI__LOAD(GetProgramiv); CUI__LOAD(GetProgramInfoLog); CUI__LOAD(DeleteProgram);
     CUI__LOAD(UseProgram); CUI__LOAD(GetUniformLocation); CUI__LOAD(Uniform1i); CUI__LOAD(Uniform2f);
     CUI__LOAD(BindAttribLocation); CUI__LOAD(ReadPixels); CUI__LOAD(Finish);
+    CUI__LOAD(VertexAttribIPointer);
     if (missing) {
         fprintf(stderr, "cui: OpenGL function %s not available\n", missing);
         free(r);
@@ -251,6 +353,10 @@ cui_gl_renderer *cui_gl_create(cui_gl_loader loader) {
             free(r);
             return NULL;
         }
+        if (major > 4 || (major == 4 && minor >= 2)) {
+            *(void **)(&r->gl.DrawElementsInstancedBaseInstance) = loader("glDrawElementsInstancedBaseInstance");
+            r->base_instance = r->gl.DrawElementsInstancedBaseInstance != NULL;
+        }
     }
     GLuint_ vs = cui__gl_shader(r, GL_VERTEX_SHADER_, cui__vs_src);
     GLuint_ fs = cui__gl_shader(r, GL_FRAGMENT_SHADER_, cui__fs_src);
@@ -262,14 +368,26 @@ cui_gl_renderer *cui_gl_create(cui_gl_loader loader) {
     for (int i = 0; i < 8; i++) r->gl.BindAttribLocation(r->program, (GLuint_)i, attrs[i]);
     r->gl.LinkProgram(r->program);
     r->gl.DeleteShader(vs);
+    GLuint_ ivs = cui__gl_shader(r, GL_VERTEX_SHADER_, cui__inst_vs_src);
+    r->inst_program = r->gl.CreateProgram();
+    if (ivs) {
+        r->gl.AttachShader(r->inst_program, ivs);
+        r->gl.AttachShader(r->inst_program, fs);
+        static const char *fields[8] = { "i_rect", "i_uv", "i_radii", "i_param", "i_mode", "i_top", "i_bottom", "i_bcolor" };
+        for (int i = 0; i < 8; i++) r->gl.BindAttribLocation(r->inst_program, (GLuint_)i, fields[i]);
+        r->gl.LinkProgram(r->inst_program);
+        r->gl.DeleteShader(ivs);
+    }
     r->gl.DeleteShader(fs);
-    GLint_ ok = 0;
+    GLint_ ok = 0, linked = 0;
     r->gl.GetProgramiv(r->program, GL_LINK_STATUS_, &ok);
-    if (!ok) {
-        char log[1024];
-        r->gl.GetProgramInfoLog(r->program, sizeof log, NULL, log);
-        fprintf(stderr, "cui: program link failed: %s\n", log);
+    if (ivs) r->gl.GetProgramiv(r->inst_program, GL_LINK_STATUS_, &linked);
+    if (!ok || !linked) {   /* shapes are records: without that program nothing but polygons would draw */
+        char log[1024] = "";
+        r->gl.GetProgramInfoLog(ok ? r->inst_program : r->program, sizeof log, NULL, log);
+        fprintf(stderr, "cui: %s program link failed: %s\n", ok ? "record" : "vertex", log);
         r->gl.DeleteProgram(r->program);
+        r->gl.DeleteProgram(r->inst_program);
         free(r);
         return NULL;
     }
@@ -293,6 +411,19 @@ cui_gl_renderer *cui_gl_create(cui_gl_loader loader) {
     CUI__ATTR(6, 4, GL_UNSIGNED_BYTE_, 1, color);
     CUI__ATTR(7, 4, GL_UNSIGNED_BYTE_, 1, border_color);
 #undef CUI__ATTR
+    {
+        r->inst_u_scale = r->gl.GetUniformLocation(r->inst_program, "u_scale");
+        r->inst_u_tex = r->gl.GetUniformLocation(r->inst_program, "u_tex");
+        r->gl.GenVertexArrays(1, &r->inst_vao);
+        r->gl.BindVertexArray(r->inst_vao);
+        r->gl.GenBuffers(1, &r->inst_vbo);
+        r->gl.GenBuffers(1, &r->inst_ebo);
+        for (GLuint_ i = 0; i < 8; i++) { r->gl.EnableVertexAttribArray(i); r->gl.VertexAttribDivisor(i, 1); }
+        static const uint16_t quad[6] = { 0, 1, 2, 2, 1, 3 };
+        r->gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER_, r->inst_ebo);
+        r->gl.BufferData(GL_ELEMENT_ARRAY_BUFFER_, (GLsizeiptr_)sizeof quad, quad, GL_STATIC_DRAW_);
+        cui__gl_record_attributes(r, 0);
+    }
     r->gl.BindVertexArray(0);
     return r;
 }
@@ -305,6 +436,10 @@ void cui_gl_destroy(cui_gl_renderer *r) {
     r->gl.DeleteBuffers(1, &r->ebo);
     r->gl.DeleteVertexArrays(1, &r->vao);
     r->gl.DeleteProgram(r->program);
+    r->gl.DeleteBuffers(1, &r->inst_vbo);
+    r->gl.DeleteBuffers(1, &r->inst_ebo);
+    r->gl.DeleteVertexArrays(1, &r->inst_vao);
+    r->gl.DeleteProgram(r->inst_program);
     free(r);
 }
 
@@ -371,6 +506,31 @@ cui_renderer_iface cui_gl_iface(cui_gl_renderer *r) {
     return i;
 }
 
+/* The bound vertex array's record attributes, read from the records' buffer at a byte offset. */
+static void cui__gl_record_attributes(cui_gl_renderer *r, uintptr_t at) {
+    GLsizei_ stride = (GLsizei_)sizeof(cui_instance);
+#define CUI__FIELD(field) ((const void *)(at + offsetof(cui_instance, field)))
+    r->gl.BindBuffer(GL_ARRAY_BUFFER_, r->inst_vbo);
+    r->gl.VertexAttribIPointer(0, 4, GL_SHORT_, stride, CUI__FIELD(x0));
+    r->gl.VertexAttribIPointer(1, 4, GL_SHORT_, stride, CUI__FIELD(u0));
+    r->gl.VertexAttribIPointer(2, 4, GL_UNSIGNED_SHORT_, stride, CUI__FIELD(r_tl));
+    r->gl.VertexAttribIPointer(3, 1, GL_UNSIGNED_SHORT_, stride, CUI__FIELD(param));
+    r->gl.VertexAttribIPointer(4, 2, GL_UNSIGNED_BYTE_, stride, CUI__FIELD(mode));
+    r->gl.VertexAttribPointer(5, 4, GL_UNSIGNED_BYTE_, 1, stride, CUI__FIELD(color_top));
+    r->gl.VertexAttribPointer(6, 4, GL_UNSIGNED_BYTE_, 1, stride, CUI__FIELD(color_bottom));
+    r->gl.VertexAttribIPointer(7, 4, GL_BYTE_, stride, CUI__FIELD(border_color));
+#undef CUI__FIELD
+}
+
+static void cui__gl_draw_records(cui_gl_renderer *r, uint32_t first, uint32_t count) {
+    if (r->base_instance) {   /* the attributes stay as cui_gl_create set them */
+        r->gl.DrawElementsInstancedBaseInstance(GL_TRIANGLES_, 6, GL_UNSIGNED_SHORT_, (const void *)0, (GLsizei_)count, first);
+        return;
+    }
+    cui__gl_record_attributes(r, (uintptr_t)first * sizeof(cui_instance));   /* the offsets pick the first record */
+    r->gl.DrawElementsInstanced(GL_TRIANGLES_, 6, GL_UNSIGNED_SHORT_, (const void *)0, (GLsizei_)count);
+}
+
 void cui_gl_render(cui_gl_renderer *r, const cui_draw_data *dd, bool clear) {
     if (!r || !dd) return;
     int W = dd->width_px, H = dd->height_px;
@@ -382,26 +542,44 @@ void cui_gl_render(cui_gl_renderer *r, const cui_draw_data *dd, bool clear) {
                          dd->clear_color.b / 255.0f * ca, ca);
         r->gl.Clear(GL_COLOR_BUFFER_BIT_);
     }
-    if (dd->index_count == 0) return;
+    bool triangles = dd->index_count > 0, instances = dd->instance_count > 0;
+    if (!triangles && !instances) return;
     r->gl.Enable(GL_BLEND_);
     r->gl.BlendEquation(GL_FUNC_ADD_);
     r->gl.BlendFunc(GL_ONE_, GL_ONE_MINUS_SRC_ALPHA_);
     r->gl.Disable(GL_DEPTH_TEST_);
     r->gl.Disable(GL_CULL_FACE_);
     r->gl.Enable(GL_SCISSOR_TEST_);
-    r->gl.UseProgram(r->program);
-    r->gl.Uniform2f(r->u_viewport, (float)W, (float)H);
-    r->gl.Uniform1i(r->u_tex, 0);
     r->gl.ActiveTexture(GL_TEXTURE0_);
-    r->gl.BindVertexArray(r->vao);
-    r->gl.BindBuffer(GL_ARRAY_BUFFER_, r->vbo);
-    r->gl.BufferData(GL_ARRAY_BUFFER_, (GLsizeiptr_)(sizeof(cui_vertex) * (size_t)dd->vertex_count), dd->vertices, GL_STREAM_DRAW_);
-    r->gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER_, r->ebo);
-    r->gl.BufferData(GL_ELEMENT_ARRAY_BUFFER_, (GLsizeiptr_)(sizeof(uint32_t) * (size_t)dd->index_count), dd->indices, GL_STREAM_DRAW_);
+    if (triangles) {
+        r->gl.UseProgram(r->program);
+        r->gl.Uniform2f(r->u_viewport, (float)W, (float)H);
+        r->gl.Uniform1i(r->u_tex, 0);
+        r->gl.BindVertexArray(r->vao);
+        r->gl.BindBuffer(GL_ARRAY_BUFFER_, r->vbo);
+        r->gl.BufferData(GL_ARRAY_BUFFER_, (GLsizeiptr_)(sizeof(cui_vertex) * (size_t)dd->vertex_count), dd->vertices, GL_STREAM_DRAW_);
+        r->gl.BindBuffer(GL_ELEMENT_ARRAY_BUFFER_, r->ebo);
+        r->gl.BufferData(GL_ELEMENT_ARRAY_BUFFER_, (GLsizeiptr_)(sizeof(uint32_t) * (size_t)dd->index_count), dd->indices, GL_STREAM_DRAW_);
+    }
+    if (instances) {
+        r->gl.UseProgram(r->inst_program);
+        r->gl.Uniform2f(r->inst_u_scale, 2.0f / (float)W, -2.0f / (float)H);
+        r->gl.Uniform1i(r->inst_u_tex, 0);
+        r->gl.BindVertexArray(r->inst_vao);
+        r->gl.BindBuffer(GL_ARRAY_BUFFER_, r->inst_vbo);
+        r->gl.BufferData(GL_ARRAY_BUFFER_, (GLsizeiptr_)(sizeof(cui_instance) * (size_t)dd->instance_count), dd->instances, GL_STREAM_DRAW_);
+    }
+    bool instanced_bound = instances;
     GLuint_ bound = (GLuint_)-1;
     for (int i = 0; i < dd->command_count; i++) {
         const cui_draw_cmd *c = &dd->commands[i];
-        if (!c->index_count) continue;
+        bool by_instance = c->instance_count > 0;
+        if (!by_instance && !c->index_count) continue;
+        if (by_instance != instanced_bound) {
+            r->gl.UseProgram(by_instance ? r->inst_program : r->program);
+            r->gl.BindVertexArray(by_instance ? r->inst_vao : r->vao);
+            instanced_bound = by_instance;
+        }
         int x0 = (int)floorf(c->clip.x), y0 = (int)floorf(c->clip.y);
         int x1 = (int)ceilf(c->clip.x + c->clip.w), y1 = (int)ceilf(c->clip.y + c->clip.h);
         if (x1 <= x0 || y1 <= y0) continue;
@@ -410,7 +588,11 @@ void cui_gl_render(cui_gl_renderer *r, const cui_draw_data *dd, bool clear) {
         int slot = (int)t - 1;
         GLuint_ tid = (slot >= 0 && slot < r->tex_count) ? r->tex[slot].id : 0;
         if (tid != bound) { r->gl.BindTexture(GL_TEXTURE_2D_, tid); bound = tid; }
-        r->gl.DrawElements(GL_TRIANGLES_, (GLsizei_)c->index_count, GL_UNSIGNED_INT_, (const void *)(uintptr_t)(c->index_offset * sizeof(uint32_t)));
+        if (by_instance) {
+            cui__gl_draw_records(r, c->instance_offset, c->instance_count);
+        } else {
+            r->gl.DrawElements(GL_TRIANGLES_, (GLsizei_)c->index_count, GL_UNSIGNED_INT_, (const void *)(uintptr_t)(c->index_offset * sizeof(uint32_t)));
+        }
     }
     r->gl.Disable(GL_SCISSOR_TEST_);
     r->gl.BindVertexArray(0);

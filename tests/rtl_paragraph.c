@@ -88,8 +88,8 @@ int main(int argc,char **argv) {
             cui_column(b,.direction=CUI_DIRECTION_AUTO,.width=CUI_FILL) {cui_text(b,samples[5],.size=32,.nowrap=true,.align=CUI_TEXT_LEFT,.width=CUI_FILL);}
             cui_end_frame(b);
             const cui_draw_data *da=cui_get_draw_data(a),*db=cui_get_draw_data(b);
-            CHECK(da->vertex_count==db->vertex_count,"glyph count");
-            CHECK(memcmp(da->vertices,db->vertices,(size_t)da->vertex_count*sizeof(*da->vertices)),"forced RTL ignored");
+            CHECK(da->instance_count==db->instance_count,"glyph count");
+            CHECK(memcmp(da->instances,db->instances,(size_t)da->instance_count*sizeof(*da->instances)),"forced RTL ignored");
             cui_destroy(a);cui_destroy(b);printf("forced RTL regression passed\n");
             if(argc>3){cui_sw_destroy(sw);return 0;}
         }

@@ -44,7 +44,7 @@ int main(int argc, char **argv) {
         cui_begin_frame(ui, 1.0f / 60);
         cui_label(ui, labels[i]);
         cui_end_frame(ui);
-        vertices[i] = cui_get_draw_data(ui)->vertex_count;
+        vertices[i] = cui_get_draw_data(ui)->instance_count;
     }
     if (vertices[1] <= vertices[0]) {
         fprintf(stderr, "mixed label lost its Persian fallback glyphs\n");

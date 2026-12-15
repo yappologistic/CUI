@@ -47,9 +47,9 @@ int main(int argc, char **argv) {
     cui_end_frame(ui);
     float expected_box = CUI_MAX(76, ceilf(expected * 4) / 4);
     const cui_draw_data *draw = cui_get_draw_data(ui);
-    CHECK(draw->vertex_count > 0);
+    CHECK(draw->instance_count > 0);
     printf("mixed constrained: minimum=%.6f expected=%.6f box=%.6f expected_box=%.6f first_x=%.6f\n",
-           actual, expected, ui->nodes[2].rect.w, expected_box, draw->vertices[0].x);
+           actual, expected, ui->nodes[2].rect.w, expected_box, draw->instances[0].x0 * 0.25f);
     CHECK(fabsf(actual - expected) < .001f);
     CHECK(fabsf(ui->nodes[2].rect.w - expected_box) < .001f);
     const char *samples[] = {

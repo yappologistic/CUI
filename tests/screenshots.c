@@ -35,7 +35,7 @@ static int shoot(const char *path, int page, bool dark, int accent, float W, flo
     unsigned char *px = malloc((size_t)w * h * 4);
     cui_sw_render(sw, dd, px, w, h, w * 4, CUI_SW_RGBA);
     bool ok = cui_write_png(path, px, w, h, w * 4);
-    printf("%s %s (%d vertices)\n", ok ? "wrote" : "FAILED", path, dd->vertex_count);
+    printf("%s %s (%d records, %d vertices)\n", ok ? "wrote" : "FAILED", path, dd->instance_count, dd->vertex_count);
     free(px);
     cui_destroy(ui);
     cui_sw_destroy(sw);

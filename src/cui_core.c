@@ -64,12 +64,14 @@ static void cui__trim_buffers(cui_ctx *ui) {
     ui->peak_vtx = CUI_MAX(ui->peak_vtx, ui->dl.vtx_count);
     ui->peak_idx = CUI_MAX(ui->peak_idx, ui->dl.idx_count);
     ui->peak_cmd = CUI_MAX(ui->peak_cmd, ui->dl.cmd_count);
+    ui->peak_inst = CUI_MAX(ui->peak_inst, ui->dl.inst_count);
     ui->peak_nodes = CUI_MAX(ui->peak_nodes, ui->node_count);
     ui->peak_arena = CUI_MAX(ui->peak_arena, ui->arena_used);
     if (ui->frame - ui->peak_since < CUI__TRIM_FRAMES) return;
     ui->dl.vtx = cui__trim(ui, ui->dl.vtx, &ui->dl.vtx_cap, ui->peak_vtx, sizeof *ui->dl.vtx);
     ui->dl.idx = cui__trim(ui, ui->dl.idx, &ui->dl.idx_cap, ui->peak_idx, sizeof *ui->dl.idx);
     ui->dl.cmd = cui__trim(ui, ui->dl.cmd, &ui->dl.cmd_cap, ui->peak_cmd, sizeof *ui->dl.cmd);
+    ui->dl.inst = cui__trim(ui, ui->dl.inst, &ui->dl.inst_cap, ui->peak_inst, sizeof *ui->dl.inst);
     ui->nodes = cui__trim(ui, ui->nodes, &ui->node_cap, ui->peak_nodes, sizeof *ui->nodes);
     if (ui->arena_cap > 65536 && ui->peak_arena <= (ui->arena_cap - 1) / 4 && !ui->arena_overflow) {
         size_t cap = 1 << 16;
@@ -78,7 +80,7 @@ static void cui__trim_buffers(cui_ctx *ui) {
         ui->arena = cui__alloc(ui, cap);
         ui->arena_cap = cap;
     }
-    ui->peak_vtx = ui->peak_idx = ui->peak_cmd = ui->peak_nodes = 0;
+    ui->peak_vtx = ui->peak_idx = ui->peak_cmd = ui->peak_inst = ui->peak_nodes = 0;
     ui->peak_arena = 0;
     ui->peak_since = ui->frame;
 }
@@ -284,6 +286,7 @@ void cui_destroy(cui_ctx *ui) {
     cui__free(ui, ui->dl.vtx);
     cui__free(ui, ui->dl.idx);
     cui__free(ui, ui->dl.cmd);
+    cui__free(ui, ui->dl.inst);
     ui->arena_used = 0;
     cui__frame_arena_reset(ui);
     cui__free(ui, ui->arena);
@@ -1262,6 +1265,8 @@ void cui_end_frame(cui_ctx *ui) {
         ui->component_input.focus_owner = ui->focus == owner ? owner : 0;
         ui->component_input.focus_request = 0;
     }
+    dd->instances = ui->dl.inst;
+    dd->instance_count = ui->dl.inst_count;
     ui->in_frame = false;
 }
 

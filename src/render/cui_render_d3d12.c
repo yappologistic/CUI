@@ -1,9 +1,10 @@
 /* Direct3D 12 renderer (cui_gpu_*, built with CUI_D3D12): the draw data
- * the OpenGL renderer takes (cui_draw_data's vertices, indices and commands), drawn the same
- * way. One pipeline; its pixel shader is cui_render_gl.c's fragment shader in HLSL, branching
- * on the vertex's mode. Keep the two in step.
+ * the OpenGL renderer takes (cui_draw_data's vertices, indices, records and commands), drawn the
+ * same way. Two pipelines, one for vertices and one for cui_instance records (a four vertex strip
+ * per record); their pixel shader is cui_render_gl.c's fragment
+ * shader in HLSL, branching on the vertex's mode. Keep them in step.
  *
- * - A frame's vertices and indices are copied into an upload buffer (one per command
+ * - A frame's vertices, indices and records are copied into an upload buffer (one per command
  *   allocator, reused once that allocator's submission is done), then a draw per command with
  *   its clip rectangle as the scissor and its texture's descriptor.
  * - Drawn straight into a UNORM back buffer of a flip-model swapchain, premultiplied source
@@ -42,11 +43,67 @@ static const char cui__d3d12_hlsl[] =
 "  nointerpolation float2 half_ : TEXCOORD2; nointerpolation float4 radii : TEXCOORD3;\n"
 "  nointerpolation float2 params : TEXCOORD4; float4 color : COLOR0; nointerpolation float4 bcolor : COLOR1;\n"
 "};\n"
+"float s16(float v) { return v >= 32768.0 ? v - 65536.0 : v; }\n"
+"float len16(float v) { return v < 32768.0 ? v / 64.0 : 512.0 + (v - 32768.0) * 0.25; }\n"
+"float2 joint(float2 j, float2 m, float c) { return j + m * c; }\n"
 "VO vs_main(VI i) {\n"
 "  VO o;\n"
 "  o.uv = i.uv; o.local = i.local; o.half_ = i.half_; o.radii = i.radii;\n"
 "  o.params = i.params; o.color = i.color; o.bcolor = i.bcolor;\n"
 "  o.pos = float4(i.pos.x / u_viewport.x * 2.0 - 1.0, 1.0 - i.pos.y / u_viewport.y * 2.0, 0.0, 1.0);\n"
+"  return o;\n"
+"}\n"
+/* a cui_instance record: one corner of its quad, as cui_render_vulkan_instance.vert */
+"struct II {\n"
+"  int4 rect : RECT; int4 uv : TEXCOORD0; uint4 radii : RADII; uint param : PARAM; uint2 mode : MODE;\n"
+"  float4 top : COLOR0; float4 bottom : COLOR1; int4 bcolor : EDGE;\n"
+"};\n"
+"VO vs_instance(II i, uint vid : SV_VertexID) {\n"
+"  VO o;\n"
+"  float2 corner = float2(float(vid & 1), float(vid >> 1));\n"
+"  int mode = int(i.mode.x);\n"
+"  float4 raw_uv = float4(i.uv);\n"
+"  float4 fine = mode == 1 || mode == 2 ? raw_uv * (1.0 / 16384.0) : float4(i.bcolor) * (1.0 / 256.0);\n"
+"  float4 rect = float4(i.rect);\n"
+"  if (mode != 7) rect += fine;\n"
+"  float2 lo = rect.xy * 0.25, hi = rect.zw * 0.25;\n"
+"  float2 center = (lo + hi) * 0.5, half_size = (hi - lo) * 0.5;\n"
+"  float param = len16(float(i.param));\n"
+"  float pad = mode == 2 ? param * 3.0 : ((mode == 1 || mode == 3) ? 1.0 : 0.0);\n"
+"  float2 pos = lerp(lo - pad, hi + pad, corner);\n"
+"  o.local = pos - center;\n"
+"  int lean = int(i.mode.y);\n"
+"  pos.x += float(lean > 127 ? lean - 256 : lean) / 128.0 * (hi.y - pos.y);\n"
+"  float4 radii = float4(len16(float(i.radii.x)), len16(float(i.radii.y)), len16(float(i.radii.z)), len16(float(i.radii.w)));\n"
+"  if (mode == 6) {\n"
+"    float2 m0 = raw_uv.xy / 2048.0, m1 = raw_uv.zw / 2048.0;\n"
+"    float2 along = hi - lo;\n"
+"    float len = length(along);\n"
+"    along = len > 0.0 ? along / len : float2(1.0, 0.0);\n"
+"    float2 perp = float2(-along.y, along.x);\n"
+"    center += along * (radii.z - radii.w) * 0.5;\n"
+"    half_size = float2((len + radii.z + radii.w) * 0.5, max(param * 0.5, 0.5));\n"
+"    float c = (corner.y * 2.0 - 1.0) * (half_size.y + 0.5);\n"
+"    pos = center + along * ((corner.x * 2.0 - 1.0) * (half_size.x + 0.5)) + perp * c;\n"
+"    if (corner.x < 0.5 && any(m0 != 0.0)) pos = joint(lo, m0, c);\n"
+"    if (corner.x > 0.5 && any(m1 != 0.0)) pos = joint(hi, m1, c);\n"
+"    o.local = float2(dot(pos - center, along), dot(pos - center, perp));\n"
+"    radii = radii.xyyx;\n"
+"    param = 0.0;\n"
+"  } else if (mode == 7) {\n"
+"    o.local = pos - (raw_uv.xy + fine.xy) * 0.25;\n"
+"    half_size = float2(radii.x, max(param * 0.5, 0.5));\n"
+"    radii = float4(raw_uv.zw, s16(float(i.radii.y)), s16(float(i.radii.z))) / 32767.0;\n"
+"    param = float(i.radii.w);\n"
+"  }\n"
+"  o.half_ = half_size;\n"
+"  float4 uv = float4(i.uv & 65535) / 65536.0;\n"
+"  o.uv = uv.xy + (o.local + half_size) / (2.0 * half_size) * (uv.zw - uv.xy);\n"
+"  o.radii = radii;\n"
+"  o.params = float2(param, float(mode));\n"
+"  o.color = lerp(i.top, i.bottom, corner.y);\n"
+"  o.bcolor = float4(i.bcolor & 255) / 255.0;\n"
+"  o.pos = float4(pos.x / u_viewport.x * 2.0 - 1.0, 1.0 - pos.y / u_viewport.y * 2.0, 0.0, 1.0);\n"
 "  return o;\n"
 "}\n"
 "float sd_rrect(float2 p, float2 b, float4 r) {\n"
@@ -68,9 +125,26 @@ static const char cui__d3d12_hlsl[] =
 "  int m = ((a & 1) << 5) | ((y & 1) << 4) | ((a & 2) << 2) | ((y & 2) << 1) | ((a & 4) >> 1) | ((y & 4) >> 2);\n"
 "  return (float(m) + 0.5) / 64.0;\n"
 "}\n"
+"float sd_arc(float2 p, float2 m, float2 sc, float r, float ht, bool closed) {\n"
+"  float2 q = float2(abs(p.x * m.y - p.y * m.x), dot(p, m));\n"
+"  if (closed || sc.y * q.x <= sc.x * q.y) return abs(length(q) - r) - ht;\n"
+"  float2 b = float2(dot(q, float2(sc.y, -sc.x)) - 0.5, abs(dot(q, sc) - r) - ht);\n"
+"  return min(max(b.x, b.y), 0.0) + length(max(b, 0.0));\n"
+"}\n"
 "float4 ps_main(VO i) : SV_Target {\n"
 "  int mode = int(i.params.y + 0.5);\n"
 "  float4 c = i.color;\n"
+"  if (mode == 6) {\n"                                                    /* a line: sd_rrect's distance, a square root only where round */
+"    float rr = min(i.local.x < 0.0 ? i.radii.x : i.radii.y, min(i.half_.x, i.half_.y));\n"
+"    float2 q = abs(i.local) - i.half_ + rr;\n"
+"    float d = q.x > 0.0 && q.y > 0.0 ? length(q) - rr : max(q.x, q.y) - rr;\n"
+"    float a = c.a * saturate(0.5 - d);\n"
+"    return float4(c.rgb * a, a);\n"
+"  }\n"
+"  if (mode == 7) {\n"
+"    float a = c.a * saturate(0.5 - sd_arc(i.local, i.radii.xy, i.radii.zw, i.half_.x, i.half_.y, i.params.x > 0.5));\n"
+"    return float4(c.rgb * a, a);\n"
+"  }\n"
 "  if (mode == 4) return float4(c.rgb * c.a, c.a);\n"
 "  float4 t = u_tex.SampleLevel(u_smp, i.uv, 0);\n"   /* (textures have one level) */
 "  if (mode == 0) { float a = c.a * t.r; return float4(c.rgb * a, a); }\n"
@@ -126,6 +200,7 @@ struct cui_gpu_renderer {
     UINT srv_inc, rtv_inc;
     ID3D12RootSignature *root;
     ID3D12PipelineState *pso;
+    ID3D12PipelineState *pso_instance;   /* cui_instance records: a four vertex strip per record */
     cui__d3d12_tex *tex;                /* by cui_texture - 1; the descriptor at the same index */
     int tex_count, tex_cap;
     int none;                         /* a black texel, for a command whose texture is gone */
@@ -437,8 +512,20 @@ static bool cui__d3d12_pipeline(cui_gpu_renderer *r) {
         { "COLOR",    0, DXGI_FORMAT_R8G8B8A8_UNORM,     0, (UINT)offsetof(cui_vertex, color),        D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
         { "COLOR",    1, DXGI_FORMAT_R8G8B8A8_UNORM,     0, (UINT)offsetof(cui_vertex, border_color), D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0 },
     };
+    /* one element per group of cui_instance fields, read once per record, as the Vulkan renderer's */
+    D3D12_INPUT_ELEMENT_DESC instance_elements[] = {
+        { "RECT",     0, DXGI_FORMAT_R16G16B16A16_SINT,  0, (UINT)offsetof(cui_instance, x0),           D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+        { "TEXCOORD", 0, DXGI_FORMAT_R16G16B16A16_SINT,  0, (UINT)offsetof(cui_instance, u0),           D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+        { "RADII",    0, DXGI_FORMAT_R16G16B16A16_UINT,  0, (UINT)offsetof(cui_instance, r_tl),         D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+        { "PARAM",    0, DXGI_FORMAT_R16_UINT,           0, (UINT)offsetof(cui_instance, param),        D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+        { "MODE",     0, DXGI_FORMAT_R8G8_UINT,          0, (UINT)offsetof(cui_instance, mode),         D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+        { "COLOR",    0, DXGI_FORMAT_R8G8B8A8_UNORM,     0, (UINT)offsetof(cui_instance, color_top),    D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+        { "COLOR",    1, DXGI_FORMAT_R8G8B8A8_UNORM,     0, (UINT)offsetof(cui_instance, color_bottom), D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+        { "EDGE",     0, DXGI_FORMAT_R8G8B8A8_SINT,      0, (UINT)offsetof(cui_instance, border_color), D3D12_INPUT_CLASSIFICATION_PER_INSTANCE_DATA, 1 },
+    };
     ID3DBlob *vs = cui__d3d12_compile("vs_main", "vs_5_0"), *ps = cui__d3d12_compile("ps_main", "ps_5_0");
-    if (vs && ps) {
+    ID3DBlob *vsi = cui__d3d12_compile("vs_instance", "vs_5_0");
+    if (vs && vsi && ps) {
         D3D12_GRAPHICS_PIPELINE_STATE_DESC d;
         memset(&d, 0, sizeof d);
         d.pRootSignature = r->root;
@@ -467,10 +554,16 @@ static bool cui__d3d12_pipeline(cui_gpu_renderer *r) {
         rt->LogicOp = D3D12_LOGIC_OP_NOOP;
         rt->RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
         dev->lpVtbl->CreateGraphicsPipelineState(dev, &d, &IID_ID3D12PipelineState, (void **)&r->pso);
+        d.VS.pShaderBytecode = vsi->lpVtbl->GetBufferPointer(vsi);
+        d.VS.BytecodeLength = vsi->lpVtbl->GetBufferSize(vsi);
+        d.InputLayout.pInputElementDescs = instance_elements;
+        d.InputLayout.NumElements = (UINT)(sizeof instance_elements / sizeof instance_elements[0]);
+        dev->lpVtbl->CreateGraphicsPipelineState(dev, &d, &IID_ID3D12PipelineState, (void **)&r->pso_instance);
     }
     CUI__REL(vs);
+    CUI__REL(vsi);
     CUI__REL(ps);
-    return r->pso != NULL;
+    return r->pso != NULL && r->pso_instance != NULL;
 }
 
 /* whether an adapter's name (UTF-16) holds CUI_GPU's value, ignoring case */
@@ -586,6 +679,7 @@ void cui_gpu_destroy(cui_gpu_renderer *r) {
     for (int i = 0; i < r->tex_count; i++) CUI__REL(r->tex[i].res);
     free(r->tex);
     CUI__REL(r->pso);
+    CUI__REL(r->pso_instance);
     CUI__REL(r->root);
     for (int i = 0; i < CUI__T12_FRAMES; i++) { CUI__REL(r->alloc[i]); CUI__REL(r->upload[i].res); }
     CUI__REL(r->list);
@@ -656,35 +750,38 @@ static bool cui__d3d12_acquire(cui_gpu_renderer *r, cui__d3d12_frame *f, const c
     return true;
 }
 
-/* The frame's vertices and indices, then a draw per command (cui_gl_render's counterpart). */
-/* False when the frame's vertices found no room: only the cleared window is shown. */
+/* The frame's vertices, indices and records, then a draw per command (as cui_gl_render). */
+/* False when the frame's vertices or records found no room: what did is all that is shown. */
 static bool cui__d3d12_draw(cui_gpu_renderer *r, const cui__d3d12_frame *f, const cui_draw_data *dd) {
     ID3D12GraphicsCommandList *cmd = f->cmd;
     size_t vbytes = sizeof(cui_vertex) * (size_t)dd->vertex_count, ibytes = sizeof(uint32_t) * (size_t)dd->index_count;
-    D3D12_GPU_VIRTUAL_ADDRESS vva = 0, iva = 0;
+    size_t nbytes = sizeof(cui_instance) * (size_t)(dd->instance_count > 0 ? dd->instance_count : 0);
+    D3D12_GPU_VIRTUAL_ADDRESS vva = 0, iva = 0, nva = 0;
     uint8_t *v = dd->index_count ? cui__d3d12_upload(r, vbytes, 16, &vva, NULL, NULL) : NULL;
     uint8_t *ix = v ? cui__d3d12_upload(r, ibytes, 16, &iva, NULL, NULL) : NULL;
-    if (!dd->index_count) return true;
-    if (!v || !ix) return false;
-    memcpy(v, dd->vertices, vbytes);
-    memcpy(ix, dd->indices, ibytes);
+    uint8_t *n = nbytes ? cui__d3d12_upload(r, nbytes, 16, &nva, NULL, NULL) : NULL;
+    bool indexed = v && ix;
+    bool drawn = (!dd->index_count || indexed) && (!nbytes || n);
+    if (!indexed && !n) return drawn;
+    if (indexed) { memcpy(v, dd->vertices, vbytes); memcpy(ix, dd->indices, ibytes); }
+    if (n) memcpy(n, dd->instances, nbytes);
     int W = dd->width_px, H = dd->height_px;
     D3D12_VIEWPORT vp = { 0, 0, (float)W, (float)H, 0, 1 };
     D3D12_VERTEX_BUFFER_VIEW vbv = { vva, (UINT)vbytes, sizeof(cui_vertex) };
+    D3D12_VERTEX_BUFFER_VIEW nbv = { nva, (UINT)nbytes, sizeof(cui_instance) };
     D3D12_INDEX_BUFFER_VIEW ibv = { iva, (UINT)ibytes, DXGI_FORMAT_R32_UINT };
     float viewport[4] = { (float)W, (float)H, 0, 0 };
     cmd->lpVtbl->RSSetViewports(cmd, 1, &vp);
     cmd->lpVtbl->SetDescriptorHeaps(cmd, 1, &r->srv_heap);
     cmd->lpVtbl->SetGraphicsRootSignature(cmd, r->root);
-    cmd->lpVtbl->SetPipelineState(cmd, r->pso);
-    cmd->lpVtbl->IASetPrimitiveTopology(cmd, D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cmd->lpVtbl->IASetVertexBuffers(cmd, 0, 1, &vbv);
-    cmd->lpVtbl->IASetIndexBuffer(cmd, &ibv);
+    if (indexed) cmd->lpVtbl->IASetIndexBuffer(cmd, &ibv);
     cmd->lpVtbl->SetGraphicsRoot32BitConstants(cmd, 0, 4, viewport, 0);
     int bound = -1;
+    int kind = -1;   /* 0: the vertex pipeline is set, 1: the record pipeline */
     for (int i = 0; i < dd->command_count; i++) {
         const cui_draw_cmd *c = &dd->commands[i];
-        if (!c->index_count) continue;
+        int want = c->instance_count ? 1 : 0;
+        if (want ? !n : (!indexed || !c->index_count)) continue;
         int x0 = (int)floorf(c->clip.x), y0 = (int)floorf(c->clip.y);
         int x1 = (int)ceilf(c->clip.x + c->clip.w), y1 = (int)ceilf(c->clip.y + c->clip.h);
         if (x0 < 0) x0 = 0;
@@ -692,6 +789,13 @@ static bool cui__d3d12_draw(cui_gpu_renderer *r, const cui__d3d12_frame *f, cons
         if (x1 > r->w) x1 = r->w;
         if (y1 > r->h) y1 = r->h;
         if (x1 <= x0 || y1 <= y0) continue;
+        if (want != kind) {
+            /* both pipelines share the root signature, so the bound texture and the viewport carry over */
+            cmd->lpVtbl->SetPipelineState(cmd, want ? r->pso_instance : r->pso);
+            cmd->lpVtbl->IASetPrimitiveTopology(cmd, want ? D3D_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            cmd->lpVtbl->IASetVertexBuffers(cmd, 0, 1, want ? &nbv : &vbv);
+            kind = want;
+        }
         D3D12_RECT sc = { x0, y0, x1, y1 };
         cmd->lpVtbl->RSSetScissorRects(cmd, 1, &sc);
         cui_texture t = c->texture ? c->texture : dd->font_atlas;
@@ -702,9 +806,10 @@ static bool cui__d3d12_draw(cui_gpu_renderer *r, const cui__d3d12_frame *f, cons
             cmd->lpVtbl->SetGraphicsRootDescriptorTable(cmd, 1, at);
             bound = slot;
         }
-        cmd->lpVtbl->DrawIndexedInstanced(cmd, c->index_count, 1, c->index_offset, 0, 0);
+        if (want) cmd->lpVtbl->DrawInstanced(cmd, 4, c->instance_count, 0, c->instance_offset);   /* the start instance picks the first record */
+        else cmd->lpVtbl->DrawIndexedInstanced(cmd, c->index_count, 1, c->index_offset, 0, 0);
     }
-    return true;
+    return drawn;
 }
 
 /* The frame copied out, if asked, and the back buffer made ready to present. */

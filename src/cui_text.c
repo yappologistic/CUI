@@ -240,9 +240,16 @@ void cui_font_add_fallback(cui_ctx *ui, cui_font font, cui_font fallback) {
     fd->fallbacks[fd->fallback_count++] = fb;
 }
 
+static void cui__atlas_sized(cui_ctx *ui) {
+    int w = ui->atlas_w, h = ui->atlas_h;
+    bool exact = w > 0 && h > 0 && w <= 65536 && h <= 65536 && !(w & (w - 1)) && !(h & (h - 1));
+    ui->atlas_su = exact ? 65536 / w : 0; ui->atlas_sv = exact ? 65536 / h : 0;
+}
+
 void cui__fonts_init(cui_ctx *ui, bool defaults) {
     for (int i = 0; i < 4096; i++) ui->glyph_buckets[i] = -1;
     ui->atlas_w = ui->atlas_h = CUI_ATLAS_MIN;
+    cui__atlas_sized(ui);
     ui->atlas = cui__alloc(ui, (size_t)ui->atlas_w * (size_t)ui->atlas_h);
     memset(ui->atlas, 0, (size_t)ui->atlas_w * (size_t)ui->atlas_h);
     ui->pack_x = 1; ui->pack_y = 1; ui->pack_row_h = 0;
@@ -796,6 +803,7 @@ static void cui__atlas_grow(cui_ctx *ui) {
     ui->atlas = na;
     /* glyph uvs are computed from atlas size at draw time, so cached glyphs stay valid */
     ui->atlas_w = nw; ui->atlas_h = nh;
+    cui__atlas_sized(ui);
     ui->atlas_dirty = true;
     ui->dirty_x0 = 0; ui->dirty_y0 = 0; ui->dirty_x1 = nw; ui->dirty_y1 = nh;
 }
@@ -816,6 +824,13 @@ static bool cui__atlas_pack(cui_ctx *ui, int w, int h, int *ox, int *oy) {
     ui->pack_x += w + 1;
     if (h > ui->pack_row_h) ui->pack_row_h = h;
     return true;
+}
+
+/* Draws a glyph whose pen is at (fl, gy) in pixels, fl whole: by integers when gy is whole too. */
+static inline void cui__glyph_put(cui_ctx *ui, float fl, float gy, const cui_glyph *g, cui_color c) {
+    int iy = gy > -8191.0f && gy < 8191.0f ? (int)gy : 0;
+    if ((float)iy == gy && fl > -8191.0f && fl < 8191.0f) cui__draw_glyph_at(ui, (int)fl + g->x0, iy + g->y0, g, c);
+    else cui__draw_glyph(ui, fl + g->x0, gy + g->y0, g, c);
 }
 
 static cui_glyph *cui__glyph_get(cui_ctx *ui, cui_font font, int gi, float px_size, int subpx) {
@@ -919,6 +934,7 @@ static void cui__atlas_compact(cui_ctx *ui) {
     cui__free(ui, ui->atlas);
     ui->glyphs = ng; ui->glyph_count = n; ui->glyph_cap = CUI_MAX(n, 1);
     ui->atlas = na; ui->atlas_w = ui->atlas_h = nw;
+    cui__atlas_sized(ui);
     ui->pack_x = px; ui->pack_y = py; ui->pack_row_h = row;
     for (int i = 0; i < 4096; i++) ui->glyph_buckets[i] = -1;
     for (int i = 0; i < n; i++) {
@@ -1127,10 +1143,7 @@ static float cui__shape_run(cui_ctx *ui, cui_font font, float size, const char *
             }
             cui_glyph *g = cui__glyph_get(ui, sg->font, sg->id, size * scale, subpx);
             if (g && g->w && gc.a) {
-                float iw = 1.0f / ui->atlas_w, ih = 1.0f / ui->atlas_h;
-                float qx = fl + g->x0, qy = gy + g->y0;
-                cui__draw_glyph_quad(ui, qx, qy, qx + g->w, qy + g->h,
-                    g->ax * iw, g->ay * ih, (g->ax + g->w) * iw, (g->ay + g->h) * ih, gc);
+                cui__glyph_put(ui, fl, gy, g, gc);
             }
         }
     }
@@ -1242,7 +1255,6 @@ static void cui__draw_run(cui_ctx *ui, cui_font font, float size, float x, float
     float baseline = y + base->ascent * size;
     if (base->is_icon) baseline = y + size;
     float by_px = roundf(baseline * s);
-    float inv_w = 1.0f / (float)ui->atlas_w, inv_h = 1.0f / (float)ui->atlas_h;
     cui__glyph_iter it;
     cui__iter_init(&it, ui, font, size, text, len, tabular);
     while (cui__iter_next(&it)) {
@@ -1272,9 +1284,7 @@ static void cui__draw_run(cui_ctx *ui, cui_font font, float size, float x, float
         }
         cui_glyph *g = cui__glyph_get(ui, it.gfont, it.gi, gs_px, subpx);
         if (!g || !g->w) continue;
-        float qx0 = fl + g->x0, qy0 = gy + g->y0;
-        cui__draw_glyph_quad(ui, qx0, qy0, qx0 + g->w, qy0 + g->h,
-                             g->ax * inv_w, g->ay * inv_h, (g->ax + g->w) * inv_w, (g->ay + g->h) * inv_h, gc);
+        cui__glyph_put(ui, fl, gy, g, gc);
     }
 }
 
