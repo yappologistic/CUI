@@ -3,6 +3,7 @@
  * OpenGL and XPutImage for the software renderer. Links only against libX11. */
 #include "cui_platform.h"
 
+#include <X11/XKBlib.h>
 #include <X11/Xlib.h>
 #include <X11/Xutil.h>
 #include <X11/Xatom.h>
@@ -828,6 +829,11 @@ static void cui__x11_event(cui_app *app, XEvent *ev) {
     case KeyRelease: {
         bool down = ev->type == KeyPress;
         KeySym ks = XLookupKeysym(&ev->xkey, 0);
+        if (IsKeypadKey(ks)) {
+            unsigned int modifiers;
+            KeySym effective;
+            if (XkbLookupKeySym(x->dpy, ev->xkey.keycode, ev->xkey.state, &modifiers, &effective)) ks = effective;
+        }
         int mods = cui__x11_mods(ev->xkey.state);
         cui_key k = cui__x11_key(ks);
         if (k) cui_input_key(ui, k, down, mods);
