@@ -5029,19 +5029,24 @@ static void test_dialog_drag(void) {
     /* grab the header's empty right side, left of the close button, and drag far outside the panel */
     drag_by(ui, build_dialog_move, &d, head.x + 40, head.y + head.h / 2, 120, 80);
     CHECK(d.open);                       /* letting go on the scrim is not a click on it */
+    CHECK_NEAR(rect_of(ui, d.button).x, b0.x + 120, 0.01);   /* the dialog is laid out where it is drawn */
+    CHECK_NEAR(rect_of(ui, d.button).y, b0.y + 80, 0.01);
     cui_vec2 c = center(rect_of(ui, d.button));
-    click_at(ui, build_dialog_move, &d, c.x + 120, c.y + 80);
+    click_at(ui, build_dialog_move, &d, c.x, c.y);
     CHECK(d.inside == 1);                /* the button is under the pointer at its new place */
-    CHECK_NEAR(rect_of(ui, d.button).x, b0.x, 0.01);   /* layout stays centred; the move is a paint offset */
     /* it cannot leave the window */
     drag_by(ui, build_dialog_move, &d, head.x + 40 + 120, head.y + head.h / 2 + 80, 5000, 5000);
     cui_rect pr = rect_of(ui, dialog_move_id(ui) ^ 0x9A4Eu);
+    CHECK_NEAR(pr.x + pr.w, 800, 0.01);
+    CHECK_NEAR(pr.y + pr.h, 600, 0.01);
     c = center(rect_of(ui, d.button));
-    click_at(ui, build_dialog_move, &d, c.x + (800 - pr.w) / 2, c.y + (600 - pr.h) / 2);
+    click_at(ui, build_dialog_move, &d, c.x, c.y);
     CHECK(d.inside == 2);
     /* closed and opened again it is centred */
     d.open = false; run(ui, build_dialog_move, &d, 4);
     d.open = true; run(ui, build_dialog_move, &d, 4);
+    CHECK_NEAR(rect_of(ui, d.button).x, b0.x, 0.01);
+    CHECK_NEAR(rect_of(ui, d.button).y, b0.y, 0.01);
     c = center(rect_of(ui, d.button));
     click_at(ui, build_dialog_move, &d, c.x, c.y);
     CHECK(d.inside == 3);
@@ -5066,20 +5071,23 @@ static void test_dialog_resize(void) {
     cui_rect p1 = rect_of(ui, pid);
     CHECK(d.open);
     CHECK_NEAR(p1.w, 500, 0.5);
+    CHECK_NEAR(p1.x, p0.x, 0.5);
     /* bottom edge, 50 taller; the content keeps its place at the top */
     float by0 = rect_of(ui, d.button).y;
     drag_by(ui, build_dialog_move, &d, p1.x + p1.w / 2 + 30, p1.y + p1.h - 2, 0, 50);
     cui_rect p2 = rect_of(ui, pid);
     CHECK_NEAR(p2.h, p1.h + 50, 0.5);
     CHECK_NEAR(rect_of(ui, d.button).y - p2.y, by0 - p1.y, 0.5);
+    CHECK_NEAR(p2.y, p1.y, 0.5);         /* and the top edge stays where it was */
     /* the left edge (still where it began: a centred panel moves half of what it grows) shrinks it past the minimum; it stops there */
     drag_by(ui, build_dialog_move, &d, p0.x + 2, p2.y + p2.h / 2 + 30, 2000, 0);
-    CHECK_NEAR(rect_of(ui, pid).w, 240, 0.5);
+    cui_rect p3 = rect_of(ui, pid);
+    CHECK_NEAR(p3.w, 240, 0.5);
+    CHECK_NEAR(p3.x + p3.w, p0.x + 500, 0.5);   /* the right edge stayed */
     CHECK(d.open);
     /* a button on the panel still works at the new size */
     cui_vec2 c = center(rect_of(ui, d.button));
-    float shift = (p0.x + 500) - 240 / 2 - 400;   /* the right edge stayed, so the panel sits left of centre by this */
-    click_at(ui, build_dialog_move, &d, c.x + shift, c.y + 25);
+    click_at(ui, build_dialog_move, &d, c.x, c.y);
     CHECK(d.inside == 1);
     /* without the option the edge is just the panel */
     cui_destroy(ui);
@@ -5118,6 +5126,100 @@ static void test_dialog_resize_footer_and_window(void) {
     cui_set_viewport(ui, 500, 600, 1);
     run(ui, build_dialog_foot, &d, 3);
     CHECK(rect_of(ui, pid).w <= 500 - 32 + 0.5f);              /* the stored width follows the window */
+    cui_destroy(ui);
+}
+
+typedef struct {
+    bool open, resizable, popover;
+    float level;
+    char name[16];
+    int chosen;
+    cui_id track, field, more, item;
+    cui_canvas_result pad;
+} dlg_in_ctx;
+
+static void build_dialog_contents(cui_ctx *ui, void *u) {
+    dlg_in_ctx *d = u;
+    cui_dialog(ui, "Contents", &d->open, .draggable = true, .resizable = d->resizable) {
+        cui_slider(ui, "Level", &d->level, 0, 100);
+        d->track = cui_last_id(ui);
+        d->pad = cui_canvas(ui, "pad", CUI_FILL, CUI_PX(60), NULL, NULL, 0);
+        cui_input(ui, "name", d->name, sizeof d->name);
+        d->field = cui_last_id(ui);
+        if (cui_button(ui, "More")) cui_popover_open(ui, "more");
+        d->more = cui_last_id(ui);
+        d->popover = false;
+        cui_popover(ui, "more") {
+            d->popover = true;
+            if (cui_button(ui, "Item")) d->chosen++;
+            d->item = cui_last_id(ui);
+        }
+    }
+}
+
+/** What is in a moved dialog is where its rectangle says: a slider, a canvas,
+ * a field's caret and a popover all read the pointer against it. */
+static void test_dialog_moved_contents(void) {
+    printf("dialog: what is in a moved dialog answers for the place it is drawn at\n");
+    const float mx = 120, my = 80;
+    for (int rtl = 0; rtl < 2; rtl++) {
+        cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(g_sw), .direction = rtl ? CUI_DIRECTION_RTL : CUI_DIRECTION_LTR });
+        cui_set_viewport(ui, 800, 600, 1);
+        cui_set_reduced_motion(ui, true);
+        dlg_in_ctx d = { .open = true, .level = 20, .name = "abc" };
+        run(ui, build_dialog_contents, &d, 3);
+        cui_id did = cui_make_id(ui, "Contents") ^ 0xD1A106u;
+        cui_rect head = rect_of(ui, did ^ 0xD2A6u);
+        cui_rect t0 = rect_of(ui, d.track), p0 = d.pad.rect, f0 = rect_of(ui, d.field), m0 = rect_of(ui, d.more);
+        CHECK(head.w > 0 && t0.w > 0 && p0.w > 0 && f0.w > 0 && m0.w > 0);
+        /* the move follows the pointer in either direction of the interface */
+        drag_by(ui, build_dialog_contents, &d, head.x + head.w / 2, head.y + head.h / 2, mx, my);
+        cui_rect t1 = rect_of(ui, d.track);
+        CHECK_NEAR(t1.x, t0.x + mx, 0.01);
+        CHECK_NEAR(t1.y, t0.y + my, 0.01);
+        CHECK_NEAR(d.pad.rect.x, p0.x + mx, 0.01);
+        CHECK_NEAR(d.pad.rect.y, p0.y + my, 0.01);
+        /* from here on every place is the first one plus the move, not what the rectangles say */
+        cui_input_mouse_move(ui, p0.x + mx + 10, p0.y + my + 12);
+        run(ui, build_dialog_contents, &d, 2);
+        CHECK(d.pad.hovered);
+        CHECK_NEAR(d.pad.mouse.x, 10, 0.01);
+        CHECK_NEAR(d.pad.mouse.y, 12, 0.01);
+        /* a press on the middle of the track is the middle of the range */
+        click_at(ui, build_dialog_contents, &d, t0.x + mx + t0.w / 2, t0.y + my + t0.h / 2);
+        CHECK_NEAR(d.level, 50, 0.5);
+        /* a click at the left end of the field puts the caret before its text */
+        if (!rtl) {
+            click_at(ui, build_dialog_contents, &d, f0.x + mx + 2, f0.y + my + f0.h / 2);
+            type(ui, build_dialog_contents, &d, "X");
+            CHECK(strcmp(d.name, "Xabc") == 0);
+        }
+        /* a popover opens beside its button, and its own button takes a click */
+        click_at(ui, build_dialog_contents, &d, m0.x + mx + m0.w / 2, m0.y + my + m0.h / 2);
+        run(ui, build_dialog_contents, &d, 2);
+        CHECK(d.popover);
+        cui_rect it = rect_of(ui, d.item);
+        cui_vec2 ic = center(it), mc = { m0.x + mx + m0.w / 2, m0.y + my + m0.h / 2 };
+        CHECK(it.w > 0 && fabsf(ic.x - mc.x) < 80 && fabsf(ic.y - mc.y) < 80);
+        click_at(ui, build_dialog_contents, &d, ic.x, ic.y);
+        CHECK(d.chosen == 1);
+        cui_destroy(ui);
+    }
+    /* a moved dialog is resized by its edge where that is drawn, and its content follows */
+    cui_ctx *ui = new_ctx();
+    dlg_in_ctx d = { .open = true, .resizable = true, .level = 20 };
+    run(ui, build_dialog_contents, &d, 3);
+    cui_id did = cui_make_id(ui, "Contents") ^ 0xD1A106u, pid = did ^ 0x9A4Eu;
+    cui_rect head = rect_of(ui, did ^ 0xD2A6u), p0 = rect_of(ui, pid), t0 = rect_of(ui, d.track);
+    drag_by(ui, build_dialog_contents, &d, head.x + 40, head.y + head.h / 2, mx, my);
+    drag_by(ui, build_dialog_contents, &d, p0.x + mx + p0.w - 2, p0.y + my + p0.h / 2, 60, 0);
+    cui_rect p1 = rect_of(ui, pid), t1 = rect_of(ui, d.track);
+    CHECK_NEAR(p1.w, p0.w + 60, 0.5);
+    CHECK_NEAR(p1.x, p0.x + mx, 0.5);    /* the left edge stayed where the move left it */
+    CHECK_NEAR(t1.x, t0.x + mx, 0.5);
+    CHECK_NEAR(t1.w, t0.w + 60, 0.5);
+    click_at(ui, build_dialog_contents, &d, t0.x + mx + (t0.w + 60) / 2, t0.y + my + t0.h / 2);
+    CHECK_NEAR(d.level, 50, 0.5);
     cui_destroy(ui);
 }
 
@@ -14392,6 +14494,7 @@ int main(void) {
     test_dialog_drag();
     test_dialog_resize();
     test_dialog_resize_footer_and_window();
+    test_dialog_moved_contents();
     test_menu();
     test_focus_id();
     test_focus_trap();

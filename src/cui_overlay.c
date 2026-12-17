@@ -659,8 +659,7 @@ static void cui__dialog_grip(cui_ctx *ui, cui__modal_state *st, cui_id id, cui_i
     bool settled = st->t.x > 0.99f && pr.w > 0;
     int zone = 0;
     if ((grip & CUI__GRIP_RESIZE) && settled && (ui->active == 0 || ui->active == edge)) {
-        cui_rect r = { pr.x + st->dx, pr.y + st->dy, pr.w, pr.h };
-        zone = cui__dialog_edges(r, ui->mx, ui->my);
+        zone = cui__dialog_edges(pr, ui->mx, ui->my);
         /* a control on the border (the close button) wins */
         if (zone && ui->hot && ui->hot != scrim && ui->hot != head) zone = 0;
     }
@@ -801,8 +800,10 @@ static bool cui__modal_begin(cui_ctx *ui, cui_id id, const char *title, bool *op
         if (st->h > 0) { pn->h = CUI_PX(st->h); pn->flags |= CUI_NF_CLIP; }
         pn->opacity = t;
         pn->scale = CUI__ENTER_SCALE + (1.0f - CUI__ENTER_SCALE) * t;
-        pn->tx = st->dx;
-        pn->ty = (1 - t) * 10 + st->dy;
+        /* a moved dialog is laid out where it is drawn, so what is in it reads
+           the pointer against its own rectangle */
+        pn->move_x = st->dx; pn->move_y = st->dy;
+        pn->ty = (1 - t) * 10;
     } else {
         bool horiz = side == CUI_SIDE_LEFT || side == CUI_SIDE_RIGHT;
         if (horiz) { pn->w = CUI_PX(CUI_MIN(width, ui->vw - 16)); pn->h = CUI_PX(ui->vh - 16); }

@@ -814,6 +814,7 @@ static void cui__place(cui_ctx *ui, int i) {
             if (r > max_r) max_r = r;
             if (b > max_b) max_b = b;
             if (n->rtl) ch->rect.x = n->rect.x + n->rect.w - (ch->rect.x - n->rect.x) - ch->rect.w;
+            ch->rect.x += ch->move_x; ch->rect.y += ch->move_y;
         }
     }
     n->content_w = max_r + n->pad[1] + n->pad[3];
