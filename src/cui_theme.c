@@ -53,7 +53,6 @@ cui_color cui_oklch(float l, float c, float h, float alpha) {
 }
 
 cui_color cui_mix(cui_color a, cui_color b, float t) {
-    t = cui__clampf(t, 0, 1);
     if (t <= 0) return a;
     if (t >= 1) return b;
     float aa = a.a / 255.0f, ba = b.a / 255.0f;
