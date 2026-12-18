@@ -48,6 +48,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Multi-select accepts spaces in the search field without toggling the highlighted item.
 - X11: the keypad follows Num Lock. With it on, keypad 4 types `4` in a text field and is not also the Left key, which moved the caret before the `4`; with it off, keypad 4 is Left and types nothing. A keypad key's release ends the key its press began, also when Shift or Num Lock changed while it was held ([#213](https://github.com/yappologistic/CUI/pull/213)).
 - Donut chart: a segment fading out after the pointer left is no longer drawn when the app's list no longer has it. When the list got shorter, or its values all went to zero, while a segment was hovered, the center showed the value and label of a segment past the end of the list, read from other memory, which could crash.
 - Pattern meter: when the app's list of parts gets shorter while a part is chosen with the arrow keys, the choice moves to the last part left, or to none when the list is empty, also while a popover is open above the meter. With an empty list, or with a shorter one under an open popover, the meter kept the old choice and read a part past the end of the list, which crashes when there is no list ([#211](https://github.com/yappologistic/CUI/issues/211), [#212](https://github.com/yappologistic/CUI/pull/212)).

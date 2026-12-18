@@ -2649,6 +2649,85 @@ static void build_pickers_root(cui_ctx *ui, void *u) {
     cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .align = CUI_ALIGN_START) { build_pickers(ui, u); }
 }
 
+typedef struct {
+    bool selected[2], changed;
+    cui_id anchor;
+    char other[16];
+    bool shortcut;
+} search_keys;
+
+/** Only the second label survives a space in the query. */
+static void build_search_keys(cui_ctx *ui, void *user) {
+    search_keys *s = user;
+    static const char *items[] = { "Alpha", "Beta Test" };
+    s->changed = cui_multi_select(ui, "multi", items, 2, s->selected, .searchable = true);
+    s->shortcut = cui_shortcut(ui, CUI_MOD_CTRL, CUI_KEY_SPACE);
+    cui_input(ui, "other", s->other, sizeof s->other, .placeholder = "Other");
+    s->anchor = cui_make_id(ui, "multi");
+}
+
+/** Space edits the query. Enter toggles the first remaining match. */
+static void test_multi_search_space(bool navigate) {
+    cui_ctx *ui = new_ctx();
+    search_keys s = { 0 };
+    run(ui, build_search_keys, &s, 2);
+    cui_focus_id(ui, s.anchor);
+    run(ui, build_search_keys, &s, 2);
+    CHECK(cui_focused_id(ui) == s.anchor);
+    key(ui, build_search_keys, &s, CUI_KEY_ENTER, 0);
+    run(ui, build_search_keys, &s, 2);
+    if (navigate) {
+        key(ui, build_search_keys, &s, CUI_KEY_UP, 0);
+        key(ui, build_search_keys, &s, CUI_KEY_SPACE, CUI_MOD_CTRL);
+        CHECK(s.shortcut && !s.changed && !s.selected[0] && !s.selected[1]);
+        /* Both rows contain 'a'. A valid explicit highlight must survive filtering. */
+        cui_input_text(ui, "a");
+        run(ui, build_search_keys, &s, 1);
+        key(ui, build_search_keys, &s, CUI_KEY_ENTER, 0);
+        CHECK(s.changed && !s.selected[0] && s.selected[1]);
+        key(ui, build_search_keys, &s, CUI_KEY_ENTER, 0);
+        CHECK(s.changed && !s.selected[1]);
+    }
+    cui_input_text(ui, " ");
+    key(ui, build_search_keys, &s, CUI_KEY_SPACE, 0);
+    CHECK(!s.changed && !s.selected[0] && !s.selected[1]);
+    key(ui, build_search_keys, &s, CUI_KEY_ENTER, 0);
+    CHECK(s.changed && !s.selected[0] && s.selected[1]);
+    cui_destroy(ui);
+}
+
+/** A field built later owns the pending text, so the search must still match Alpha. */
+static void test_multi_pending_focus(void) {
+    cui_ctx *ui = new_ctx();
+    search_keys s = { 0 };
+    run(ui, build_search_keys, &s, 2);
+    cui_vec2 at = center(rect_of(ui, s.anchor));
+    click_at(ui, build_search_keys, &s, at.x, at.y);
+    cui_id other = cui_make_id(ui, "other");
+    cui_focus_id(ui, other);
+    cui_input_text(ui, "zzz");
+    run(ui, build_search_keys, &s, 1);
+    CHECK(cui_focused_id(ui) == other && strcmp(s.other, "zzz") == 0);
+    cui_focus_id(ui, 0);
+    key(ui, build_search_keys, &s, CUI_KEY_DOWN, 0);
+    key(ui, build_search_keys, &s, CUI_KEY_ENTER, 0);
+    CHECK(s.changed && s.selected[0]);
+    cui_destroy(ui);
+}
+
+/** Clearing focus before the search appears must cancel the deferred focus transfer. */
+static void test_multi_search_focus(void) {
+    cui_ctx *ui = new_ctx();
+    search_keys s = { 0 };
+    run(ui, build_search_keys, &s, 2);
+    cui_vec2 at = center(rect_of(ui, s.anchor));
+    click_at(ui, build_search_keys, &s, at.x, at.y);
+    cui_focus_id(ui, 0);
+    run(ui, build_search_keys, &s, 1);
+    CHECK(cui_focused_id(ui) == 0);
+    cui_destroy(ui);
+}
+
 typedef struct { bool disabled; int drops; cui_id id; } drop_target_case;
 
 /** Use the same drop target with and without a disabled scope. */
@@ -14293,6 +14372,10 @@ int main(void) {
     test_calendar_years();
     test_date_picker_reopens_on_days();
     test_pickers();
+    test_multi_search_space(false);
+    test_multi_search_space(true);
+    test_multi_pending_focus();
+    test_multi_search_focus();
     test_disabled_file_drop();
 #ifdef CUI_TEST_WINDOWS_IMAGE_PATH
     test_windows_image_path();

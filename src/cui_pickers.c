@@ -78,7 +78,7 @@ static bool cui__check_item(cui_ctx *ui, const char *label, const char *icon, bo
     ui->nodes[t].line_height = 1.3f;
     ui->nodes[t].w = CUI_FILL;
     cui__close(ui);
-    bool toggle = r.clicked || (hl && (cui_key_pressed(ui, CUI_KEY_ENTER) || cui_key_pressed(ui, CUI_KEY_SPACE)));
+    bool toggle = r.clicked || (hl && (cui_key_pressed(ui, CUI_KEY_ENTER) || cui_shortcut(ui, 0, CUI_KEY_SPACE)));
     return toggle;
 }
 
@@ -167,17 +167,24 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
     if (col >= 0) cui__close(ui);
     ui->last_id = id;
     if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true)) {
+        bool filtered = false;
         if (o->searchable) {
             cui_input_opts io;
             memset(&io, 0, sizeof io);
             io.placeholder = "Search";
             io.size = CUI_SIZE_SM;
             cui_id sid = cui_make_id(ui, "#q");
-            if (p && p->opened_frame == ui->frame - 1) ui->focus = sid;
+            /* A later control may already own the next text input. */
+            if (p && p->opened_frame == ui->frame - 1 && !cui_is_disabled(ui) &&
+                ui->focus == id && !ui->focus_next_request) ui->focus = sid;
             int box = cui__node_new(ui, 0);
             ui->nodes[box].pad[0] = 2; ui->nodes[box].pad[2] = 4;
             cui__open(ui, box);
-            cui__text_field(ui, sid, st->query, sizeof st->query, &io, false, 0, CUI_ICON_SEARCH);
+            int edit = cui__text_field(ui, sid, st->query, sizeof st->query, &io, false, 0, CUI_ICON_SEARCH);
+            filtered = (edit & CUI_CHANGED) != 0;
+            /* Leave modified Space available to application shortcuts. */
+            if (ui->focus == sid && !cui_is_disabled(ui) && cui_shortcut(ui, 0, CUI_KEY_SPACE))
+                ui->kpressed[CUI_KEY_SPACE] = 0;
             cui__close(ui);
         }
         /* header: how many are chosen, and a way to clear them */
@@ -214,6 +221,11 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
             cui_pop_id(ui);
             index++;
             visible++;
+        }
+        /* Keep a valid keyboard choice, otherwise let Enter select the first match. */
+        if (filtered && (nav->highlight < 0 || nav->highlight >= visible)) {
+            nav->highlight = visible ? 0 : -1;
+            nav->keyboard = true;
         }
         if (visible == 0) {
             int e = cui__node_new(ui, 0);
