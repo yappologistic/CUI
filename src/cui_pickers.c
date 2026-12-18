@@ -210,7 +210,12 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
         for (int k = 0; k < count; k++) {
             if (o->searchable && !cui__contains_nocase(items[k], st->query)) continue;
             cui_push_id_int(ui, k);
-            if (cui__check_item(ui, items[k], o->icons ? o->icons[k] : NULL, selected[k], index, nav)) { selected[k] = !selected[k]; changed = true; }
+            /* Draw fading rows even when the disabled stack has no room for the exit scope. */
+            bool toggle = cui__check_item(ui, items[k], o->icons ? o->icons[k] : NULL, selected[k], index, nav);
+            if (toggle && p && p->open && !cui_is_disabled(ui)) {
+                selected[k] = !selected[k];
+                changed = true;
+            }
             cui_pop_id(ui);
             index++;
             visible++;

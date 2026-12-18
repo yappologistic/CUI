@@ -2617,6 +2617,96 @@ static void test_date_math(void) {
 }
 
 typedef struct {
+    bool disabled, selected[2], changed;
+    int model, flags;
+    char draft[32];
+    cui_id anchor;
+    int depth;
+} picker_keys;
+
+static void build_multi_keys(cui_ctx *ui, void *user) {
+    picker_keys *s = user;
+    static const char *items[] = { "Alpha", "Beta Test" };
+    for (int i = 0; i < s->depth; ++i) cui_push_disabled(ui, false);
+    cui_push_disabled(ui, s->disabled);
+    s->changed = cui_multi_select(ui, "multi", items, 2, s->selected, .searchable = false);
+    cui_pop_disabled(ui);
+    for (int i = 0; i < s->depth; ++i) cui_pop_disabled(ui);
+    s->anchor = cui_make_id(ui, "multi");
+}
+
+/** Exercise the nested picker and the change flag the composer returns to its caller. */
+static void build_model_keys(cui_ctx *ui, void *user) {
+    picker_keys *s = user;
+    static const cui_model models[] = { { .name = "First" }, { .name = "Second" } };
+    for (int i = 0; i < s->depth; ++i) cui_push_disabled(ui, false);
+    cui_push_disabled(ui, s->disabled);
+    s->flags = cui_chat_composer(ui, "chat", s->draft, sizeof s->draft,
+                                 .models = models, .model_count = 2, .model = &s->model);
+    cui_pop_disabled(ui);
+    for (int i = 0; i < s->depth; ++i) cui_pop_disabled(ui);
+    cui_push_id(ui, "chat");
+    s->anchor = cui_make_id(ui, "model");
+    cui_pop_id(ui);
+}
+
+/** Settle the opening animation so a closing frame still builds the rows. */
+static void open_picker_keys(cui_ctx *ui, build_fn build, picker_keys *s, cui_key opener) {
+    cui_set_reduced_motion(ui, false);
+    run(ui, build, s, 2);
+    cui_focus_id(ui, s->anchor);
+    run(ui, build, s, 2);
+    CHECK(cui_focused_id(ui) == s->anchor);
+    key(ui, build, s, opener, 0);
+    run(ui, build, s, 30);
+    key(ui, build, s, CUI_KEY_DOWN, 0);
+}
+
+/** Space still toggles without a search field. Escape leaves fading rows inert. */
+static void test_multi_closing_keys(cui_key activation, int depth) {
+    cui_ctx *ui = new_ctx();
+    picker_keys s = { .depth = depth };
+    open_picker_keys(ui, build_multi_keys, &s, CUI_KEY_SPACE);
+    key(ui, build_multi_keys, &s, CUI_KEY_SPACE, 0);
+    CHECK(s.changed && s.selected[0]);
+    key(ui, build_multi_keys, &s, CUI_KEY_ESCAPE, 0);
+    cui_focus_id(ui, 0);
+    key(ui, build_multi_keys, &s, activation, 0);
+    CHECK(!s.changed && s.selected[0]);
+    cui_destroy(ui);
+}
+
+/** A disabled list keeps its selection even when the highlighted row is still visible. */
+static void test_multi_disabled_keys(void) {
+    cui_ctx *ui = new_ctx();
+    picker_keys s = { 0 };
+    open_picker_keys(ui, build_multi_keys, &s, CUI_KEY_ENTER);
+    s.disabled = true;
+    key(ui, build_multi_keys, &s, CUI_KEY_ENTER, 0);
+    CHECK(!s.changed && !s.selected[0]);
+    cui_destroy(ui);
+}
+
+/** Compare a live model menu with the same highlight during dismissal or disablement. */
+static void test_model_keys(bool dismiss, bool disable, int depth) {
+    cui_ctx *ui = new_ctx();
+    picker_keys s = { .model = 1, .depth = depth };
+    open_picker_keys(ui, build_model_keys, &s, CUI_KEY_SPACE);
+    if (dismiss) {
+        key(ui, build_model_keys, &s, CUI_KEY_ESCAPE, 0);
+        cui_focus_id(ui, 0);
+    }
+    s.disabled = disable;
+    key(ui, build_model_keys, &s, CUI_KEY_ENTER, 0);
+    if (dismiss || disable) {
+        CHECK(s.model == 1 && !(s.flags & CUI_COMPOSER_MODEL));
+    } else {
+        CHECK(s.model == 0 && (s.flags & CUI_COMPOSER_MODEL));
+    }
+    cui_destroy(ui);
+}
+
+typedef struct {
     bool sel[4]; cui_date_range range; int wheel; float ruler; int dh, dm; int dropped; int drop_click;
     cui_id ms_id, cal_id, wheel_id, ruler_id, dial_id, drop_id, sig_id;
 } pick_ctx;
@@ -14286,6 +14376,15 @@ int main(void) {
     test_range_slider_context_menu();
     test_swipe();
     test_scroll_swipe();
+    test_multi_disabled_keys();
+    /* The fixture adds one scope. At 32 the exit animation cannot push another. */
+    for (int depth = 0; depth <= 31; depth += 31) {
+        test_multi_closing_keys(CUI_KEY_ENTER, depth);
+        test_multi_closing_keys(CUI_KEY_SPACE, depth);
+        test_model_keys(false, false, depth);
+        test_model_keys(true, false, depth);
+    }
+    test_model_keys(false, true, 0);
     test_scroll_pickers();
     test_date_math();
     test_strings();

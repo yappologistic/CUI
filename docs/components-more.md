@@ -258,7 +258,7 @@ cui_multi_select(ui, "langs", langs, 6, chosen, .label = "Languages", .searchabl
 
 The field shows chips (with remove buttons) for up to `max_chips` items and "+N" for the rest. The list keeps itself open while you tick items and has a select all / clear action. Up, Down and Space or Enter work in the list.
 
-Returns true on a frame the selection changes, whether from the list, a chip's remove button or the select all action. `chosen` is your array with one `bool` for each item; the picker reads and writes it and keeps only the search text. The search keeps the items that contain the typed text, ignoring the case of ASCII letters. The field is 300 points wide by default and shrinks in a narrower container.
+Returns true on a frame the selection changes, whether from the list, a chip's remove button or the select all action. The list ignores Enter and Space while disabled or closing. `chosen` is your array with one `bool` for each item; the picker reads and writes it and keeps only the search text. The search keeps the items that contain the typed text, ignoring the case of ASCII letters. The field is 300 points wide by default and shrinks in a narrower container.
 
 Keyboard: Enter, Space or Down on the focused field opens the list. In the list, Up and Down move the highlight, Enter or Space ticks the highlighted item, and Esc closes the list.
 
@@ -2207,6 +2207,8 @@ if (ev & CUI_COMPOSER_REMOVE) remove_file(removed);
 ```
 
 The text area grows with its content up to `max_lines`, then scrolls. Enter sends and Shift+Enter starts a new line. Send stays disabled while the draft is empty, and while `busy` it becomes a stop button. The model picker can also be used alone: `cui_model_picker(ui, "model", models, n, &model)`. With `mic` the composer also records voice messages: see [Voice recorder](#voice-recorder).
+
+Enter selects the highlighted model only while the menu is open and enabled. Escape dismisses the menu without changing the model.
 
 ### Suggestions, response actions and the context meter
 

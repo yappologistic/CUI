@@ -2671,6 +2671,7 @@ typedef struct cui_model_picker_opts {
     bool ghost;                /* no border or fill on the button until hovered, for use inside another control */
     cui_placement placement;
 } cui_model_picker_opts;
+/* Enter selects the highlighted model only while the menu is open and enabled. */
 CUI_API bool cui_model_picker_ex(cui_ctx *ui, const char *id, const cui_model *models, int count, int *selected, const cui_model_picker_opts *opts);
 
 /* Chat composer: a growing text area with attachments, a model picker and a
@@ -3077,6 +3078,7 @@ typedef struct cui_multi_select_opts {
     int max_chips;             /* chips before "+N", default 3 */
     cui_size width;
 } cui_multi_select_opts;
+/* A disabled or closing list ignores Enter and Space. */
 CUI_API bool cui_multi_select_ex(cui_ctx *ui, const char *id, const char *const *items, int count, bool *selected, const cui_multi_select_opts *opts);
 
 /* Date ranges. A zero start means nothing is chosen. */
