@@ -1113,6 +1113,8 @@ double cui__fl_ruler_step(cui_ctx *ui, float pw, double t0, double t1, double or
 float cui__fl_tick_x(float px0, double k, double t0, double origin, double q, double step);
 const char *cui__fl_clock_tick(cui_ctx *ui, double t, double step, bool utc);
 bool cui__fl_clock_origin(double origin, double epoch, bool utc, double *out);
+const char *cui__date_md(cui_ctx *ui, int month0, int day);
+const char *cui__date_mdy(cui_ctx *ui, int month0, int day, int year);
 float cui__text_width(cui_ctx *ui, cui_font font, float size, const char *text, int len, bool tabular);
 static void test_time_ruler(void) {
     printf("time ruler: steps and units past a minute (hours-long and days-long traces)\n");
@@ -1241,7 +1243,27 @@ static void test_time_ruler(void) {
         cui_strings custom = { .month_short = { [10] = "Nov." }, .weekday_short = { [5] = "Sa" } };
         cui_set_strings(ui, &custom);
         CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, false), "Sa, Nov. 15");
+        /* day_first flips month/day order in shared formatters and clock labels, with English and custom names */
+        CHECK_STR(cui__date_md(ui, 10, 15), "Nov. 15");
+        CHECK_STR(cui__date_mdy(ui, 10, 15, 2025), "Nov. 15, 2025");
+        cui_strings df_en = { .day_first = true };
+        cui_set_strings(ui, &df_en);
+        CHECK_STR(cui__date_md(ui, 10, 15), "15 Nov");
+        CHECK_STR(cui__date_mdy(ui, 10, 15, 2025), "15 Nov 2025");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, false), "Sat, 15 Nov");
+        CHECK_STR(cui__fl_clock_tick(ui, sat - 10 * 86400, 86400, false), "Wed, 5 Nov");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 30 * 86400, false), "15 Nov 2025");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, true), "Sat, 15 Nov");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 30 * 86400, true), "15 Nov 2025");
+        custom.day_first = true;
+        cui_set_strings(ui, &custom);
+        CHECK_STR(cui__date_md(ui, 10, 15), "15 Nov.");
+        CHECK_STR(cui__date_mdy(ui, 10, 15, 2025), "15 Nov. 2025");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 3600, false), "Sa, 15 Nov.");
+        CHECK_STR(cui__fl_clock_tick(ui, sat, 30 * 86400, false), "15 Nov. 2025");
         cui_set_strings(ui, NULL);
+        CHECK_STR(cui__date_md(ui, 10, 15), "Nov 15");
+        CHECK_STR(cui__date_mdy(ui, 10, 15, 2025), "Nov 15, 2025");
         cui_end_frame(ui);
         double mid = -1;
         CHECK(cui__fl_clock_origin(14 * 3600 + 7, sat, false, &mid) && mid == 0);   /* midnight before the origin, in view time */
@@ -1851,6 +1873,13 @@ static void test_request(void) {
     cui_destroy(ui);
 }
 
+static uint64_t devtools_draw_hash(cui_ctx *ui) {
+    const cui_draw_data *d = cui_get_draw_data(ui);
+    uint64_t h = 1469598103934665603ull;
+    const unsigned char *b = (const unsigned char *)d->vertices;
+    for (size_t i = 0; i < sizeof(cui_vertex) * (size_t)d->vertex_count; i++) h = (h ^ b[i]) * 1099511628211ull;
+    return h;
+}
 static float up_days[90];
 typedef struct { cui_uptime_result r; } up_ctx;
 static void build_up(cui_ctx *ui, void *u) {
@@ -1869,6 +1898,21 @@ static void test_uptime(void) {
     int want = 89;
     float x, y;
     CHECK(find(ui, build_up, &c, r, &c.r.day, want, &x, &y) && c.r.service == 0);   /* the latest day is reachable */
+    /* passive tooltip honors cui_strings.day_first while hovering the same day bar */
+    {
+        static const cui_strings df_off = { .day_first = false }, df_on = { .day_first = true };
+        for (int f = 0; f < 16; f++) { cui_begin_frame(ui, 0.1f); build_up(ui, &c); cui_end_frame(ui); }
+        uint64_t h_null = devtools_draw_hash(ui);
+        cui_set_strings(ui, &df_off);
+        for (int f = 0; f < 3; f++) { cui_begin_frame(ui, 0.1f); build_up(ui, &c); cui_end_frame(ui); }
+        uint64_t h_off = devtools_draw_hash(ui);
+        cui_set_strings(ui, &df_on);
+        for (int f = 0; f < 3; f++) { cui_begin_frame(ui, 0.1f); build_up(ui, &c); cui_end_frame(ui); }
+        uint64_t h_on = devtools_draw_hash(ui);
+        cui_set_strings(ui, NULL);
+        CHECK(h_off == h_null);
+        CHECK(h_on != h_null);
+    }
     cui_set_viewport(ui, 300, 400, 1);
     run(ui, build_up, &c, 3);
     r = cui_get_rect(ui, cui_make_id(ui, "status"));
@@ -2229,6 +2273,47 @@ static void test_random2(void) {
     CHECK(frames == 12 * 700);
 }
 
+static void test_day_first_devtools(void) {
+    printf("day_first: trace clock ruler, schedule picker, and time histogram honor cui_strings.day_first\n");
+    cui_ctx *ui = new_ctx(900, 500);
+    static const cui_strings df_on = { .day_first = true };
+    static const cui_strings df_off = { .day_first = false };
+    double sat = 1763164800;   /* Sat 15 Nov 2025 00:00 UTC */
+    static cui_trace_track ct[1] = { { "Lane" } };
+    static cui_trace_span cs[1] = { { "Work", 0, 5 * 86400.0, 0, 0 } };
+    cui_trace_view cv = { 0, 5 * 86400.0, 0 };
+    int csel = -1;
+    char expr[64] = "30 9 * * 1";
+    static const float hist_counts[48] = { 1, 2, 3, 4, 2, 1, 3, 5, 2, 1, 4, 3, 1, 2, 3, 4, 2, 1, 3, 5, 2, 1, 4, 3,
+                                           1, 2, 3, 4, 2, 1, 3, 5, 2, 1, 4, 3, 1, 2, 3, 4, 2, 1, 3, 5, 2, 1, 4, 3 };
+    const cui_histogram_series hs = { "Req", hist_counts, CUI_TONE_INFO };
+    double hs0 = 0, hs1 = 0;
+    for (int kind = 0; kind < 3; kind++) {
+        uint64_t h_null = 0, h_off = 0, h_on = 0;
+        for (int pass = 0; pass < 3; pass++) {
+            cui_set_strings(ui, pass == 0 ? NULL : pass == 1 ? &df_off : &df_on);
+            for (int f = 0; f < 2; f++) {
+                cui_begin_frame(ui, 1.0f / 60.0f);
+                if (kind == 0)
+                    cui_trace_view(ui, "df-tr", ct, 1, cs, 1, &cv, &csel, .height = 180, .clock_epoch = sat, .utc = true);
+                else if (kind == 1)
+                    cui_schedule_picker(ui, "df-sc", expr, sizeof expr, .now = (int64_t)sat, .utc = true, .next_count = 3);
+                else
+                    cui_time_histogram(ui, "df-th", sat, 3600.0, 48, &hs, 1, &hs0, &hs1, .utc = true, .height = 160);
+                cui_end_frame(ui);
+            }
+            uint64_t h = devtools_draw_hash(ui);
+            if (pass == 0) h_null = h;
+            else if (pass == 1) h_off = h;
+            else h_on = h;
+        }
+        CHECK(h_off == h_null);
+        CHECK(h_on != h_null);
+    }
+    cui_set_strings(ui, NULL);
+    cui_destroy(ui);
+}
+
 int main(void) {
     g_sw = cui_sw_create();
     test_cron();
@@ -2249,6 +2334,7 @@ int main(void) {
     test_trace_links();
     test_trace_links_move();
     test_time_ruler();
+    test_day_first_devtools();
     test_trace_wheel_scroll_zoom();
     test_random();
     test_regex();

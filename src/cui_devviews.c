@@ -125,7 +125,7 @@ cui_uptime_result cui_uptime_ex(cui_ctx *ui, const char *id_str, const cui_uptim
             const char *day;
             if (o->last_day.year > 0) {
                 cui_date dd = cui_date_from_days(cui_date_to_days(o->last_day) - back);
-                day = cui__frame_printf(ui, "%s %d, %d", cui__month_short(ui, dd.month - 1), dd.day, dd.year);
+                day = cui__date_mdy(ui, dd.month - 1, dd.day, dd.year);
             } else day = back == 0 ? "Latest day" : cui__frame_printf(ui, back == 1 ? "1 day earlier" : "%d days earlier", back);
             const char *tip = v < 0 ? cui__frame_printf(ui, "%s\nNo data", day) : cui__frame_printf(ui, "%s\n%.2f%% up", day, v * 100.0);
             cui_id tid = bid ^ (uint32_t)(p->hover * 2654435761u);
@@ -180,7 +180,7 @@ static const char *cui__th_label(cui_ctx *ui, const cui__th_paint *p, double t) 
     int sec = (int)(lt - days * 86400);
     if (p->label_dates && sec == 0) {
         cui_date d = cui_date_from_days((int)days);
-        return cui__frame_printf(ui, "%s %d", cui__month_short(ui, d.month - 1), d.day);
+        return cui__date_md(ui, d.month - 1, d.day);
     }
     if (p->label_secs) return cui__frame_printf(ui, "%02d:%02d:%02d", sec / 3600, sec / 60 % 60, sec % 60);
     return cui__frame_printf(ui, "%02d:%02d", sec / 3600, sec / 60 % 60);

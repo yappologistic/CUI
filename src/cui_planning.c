@@ -988,7 +988,7 @@ static int cui__gantt_ex_body(cui_ctx *ui, const char *id_str, cui_gantt_task *t
         float fx = cui__fs(ui, ui->theme.text_xs);
         if (t->milestone) {
             cui_date md = cui_date_from_days(base + t->start);
-            bp->label = cui__frame_printf(ui, "%s%s%s %d", t->name ? t->name : "", t->name && *t->name ? " \xc2\xb7 " : "", cui__month_short(ui, md.month - 1), md.day);
+            bp->label = cui__frame_printf(ui, "%s%s%s", t->name ? t->name : "", t->name && *t->name ? " \xc2\xb7 " : "", cui__date_md(ui, md.month - 1, md.day));
         } else if (state != CUI_GANTT_PLANNED) {
             /* the percentage at the end, when the name leaves room for it */
             const char *pct = cui__frame_printf(ui, "%.0f%%", (double)(cui__clampf(bp->progress, 0, 1) * 100));

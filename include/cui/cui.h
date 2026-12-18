@@ -451,8 +451,9 @@ CUI_API cui_color cui_color_of(cui_ctx *ui, cui_color c);   /* resolves tokens *
  *     cui_set_strings(ui, &es);
  *
  * Used by the date picker, date range picker, month and week calendars, gantt,
- * calendar heatmap and file browser. A component's own option (such as the
- * month calendar's month_names) wins over the table. */
+ * calendar heatmap, file browser, schedule picker, time histogram, uptime bars,
+ * and trace/flame clock rulers. A component's own option (such as the month
+ * calendar's month_names) wins over the table. */
 typedef struct cui_strings {
     const char *month[12];          /* "January" ... */
     const char *month_short[12];    /* "Jan" ... */
@@ -460,6 +461,7 @@ typedef struct cui_strings {
     const char *weekday_short[7];   /* "Mon" ... */
     const char *weekday_min[7];     /* "Mo" ... */
     const char *today;              /* "Today" */
+    bool day_first;                 /* true: day before month ("15 Nov", "15 Nov 2025"); false (default): month first ("Nov 15", "Nov 15, 2025") */
 } cui_strings;
 CUI_API void cui_set_strings(cui_ctx *ui, const cui_strings *strings);
 CUI_API const cui_strings *cui_get_strings(cui_ctx *ui);   /* what was set, or NULL */

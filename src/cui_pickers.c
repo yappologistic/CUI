@@ -436,13 +436,16 @@ typedef struct { float hover; int preset; } cui__drp_state;
 
 static void cui__fmt_range(cui_ctx *ui, char *out, size_t cap, cui_date_range r) {
     if (!r.start.year) { out[0] = 0; return; }
-    const char *m0 = cui__month_short(ui, r.start.month - 1);
-    if (!r.end.year) { snprintf(out, cap, "%s %d, %d", m0, r.start.day, r.start.year); return; }
-    const char *m1 = cui__month_short(ui, r.end.month - 1);
-    if (r.start.year == r.end.year)
-        snprintf(out, cap, "%s %d \xe2\x80\x93 %s %d, %d", m0, r.start.day, m1, r.end.day, r.end.year);
-    else
-        snprintf(out, cap, "%s %d, %d \xe2\x80\x93 %s %d, %d", m0, r.start.day, r.start.year, m1, r.end.day, r.end.year);
+    if (!r.end.year) { snprintf(out, cap, "%s", cui__date_mdy(ui, r.start.month - 1, r.start.day, r.start.year)); return; }
+    if (r.start.year == r.end.year) {
+        const char *a = cui__date_md(ui, r.start.month - 1, r.start.day);
+        const char *b = cui__date_mdy(ui, r.end.month - 1, r.end.day, r.end.year);
+        snprintf(out, cap, "%s \xe2\x80\x93 %s", a, b);
+    } else {
+        const char *a = cui__date_mdy(ui, r.start.month - 1, r.start.day, r.start.year);
+        const char *b = cui__date_mdy(ui, r.end.month - 1, r.end.day, r.end.year);
+        snprintf(out, cap, "%s \xe2\x80\x93 %s", a, b);
+    }
 }
 
 /* The preset ranges, as menu items in the current container. */

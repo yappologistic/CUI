@@ -10,6 +10,7 @@ static const cui_strings cui__english = {
     { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" },
     { "Mo", "Tu", "We", "Th", "Fr", "Sa", "Su" },
     "Today",
+    false,
 };
 
 void cui_set_strings(cui_ctx *ui, const cui_strings *strings) { ui->strings = strings; }
@@ -27,6 +28,15 @@ const char *cui__weekday_name(cui_ctx *ui, int d) { CUI__STR(weekday, 7, d); }
 const char *cui__weekday_short(cui_ctx *ui, int d) { CUI__STR(weekday_short, 7, d); }
 const char *cui__weekday_min(cui_ctx *ui, int d) { CUI__STR(weekday_min, 7, d); }
 const char *cui__today_text(cui_ctx *ui) { return ui->strings && ui->strings->today ? ui->strings->today : cui__english.today; }
+bool cui__day_first(cui_ctx *ui) { return ui->strings && ui->strings->day_first; }
+const char *cui__date_md(cui_ctx *ui, int month0, int day) {
+    const char *mo = cui__month_short(ui, month0);
+    return cui__day_first(ui) ? cui__frame_printf(ui, "%d %s", day, mo) : cui__frame_printf(ui, "%s %d", mo, day);
+}
+const char *cui__date_mdy(cui_ctx *ui, int month0, int day, int year) {
+    const char *mo = cui__month_short(ui, month0);
+    return cui__day_first(ui) ? cui__frame_printf(ui, "%d %s %d", day, mo, year) : cui__frame_printf(ui, "%s %d, %d", mo, day, year);
+}
 
 /* a byte count: "512 bytes", "4.2 KB", "18 MB" (powers of 1000) */
 const char *cui__size_text(cui_ctx *ui, double v) {

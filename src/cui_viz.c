@@ -440,7 +440,7 @@ int cui_calendar_heatmap_ex(cui_ctx *ui, const char *id_str, cui_date start, con
         cui_date dd = cui_date_from_days(base + p->hover);
         int wd = ((base + p->hover + 3) % 7 + 7) % 7;
         p->tip.alpha = st->hover_t; p->tip.x = ui->mx; p->tip.y = ui->my; p->tip.bounds = pr;
-        p->tip.title = cui__frame_printf(ui, "%s, %s %d, %d", cui__weekday_short(ui, wd), cui__month_short(ui, dd.month - 1), dd.day, dd.year);
+        p->tip.title = cui__frame_printf(ui, "%s, %s", cui__weekday_short(ui, wd), cui__date_mdy(ui, dd.month - 1, dd.day, dd.year));
         cui__tip_row(&p->tip, o->unit ? o->unit : "Value", cui__fmt_value(ui, o->format, values[p->hover]),
                      cui__heat_step(ui, p->base, cui__cal_level(values[p->hover], maxv)));
     }

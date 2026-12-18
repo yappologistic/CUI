@@ -281,7 +281,7 @@ static const cui_strings es = {
 cui_set_strings(ui, &es);
 ```
 
-The date picker, date range picker, calendar, month and week calendars, gantt, calendar heatmap and file browser read the table. A component option that names its own words (the month calendar's `month_names`, the tour's button labels) wins over it. The order of day, month and year in a date stays the English one for now, and the date range picker's preset names ("Last 7 days") are not in the table yet. The English names live in one small file that only these components link, so an app without them pays nothing.
+The date picker, date range picker, calendar, month and week calendars, gantt, calendar heatmap, file browser, schedule picker, time histogram, uptime bars, and trace/flame clock rulers read the table. A component option that names its own words (the month calendar's `month_names`, the tour's button labels) wins over it. Set `.day_first = true` to write dates day before month (`"15 Nov"`, `"15 Nov 2025"`, `"Sat, 15 Nov"`) across all date-showing components instead of the default month-first order (`"Nov 15"`, `"Nov 15, 2025"`, `"Sat, Nov 15"`). The date range picker's preset names ("Last 7 days") are not in the table yet. The English names live in one small file that only these components link, so an app without them pays nothing.
 
 ### Chinese, Japanese and Korean text
 

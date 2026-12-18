@@ -1562,8 +1562,8 @@ static const char *cui__sc_when(cui_ctx *ui, int64_t t, int offset) {
     int64_t sec = lt - days * 86400;
     cui_date dt = cui_date_from_days((int)days);
     int wd = (int)(((days % 7) + 7 + 4) % 7);
-    return cui__frame_printf(ui, "%s, %s %d \xc2\xb7 %02d:%02d", cui__weekday_short(ui, cui__cron_wd(wd)), cui__month_short(ui, dt.month - 1), dt.day,
-                             (int)(sec / 3600), (int)((sec / 60) % 60));
+    return cui__frame_printf(ui, "%s, %s \xc2\xb7 %02d:%02d", cui__weekday_short(ui, cui__cron_wd(wd)),
+                             cui__date_md(ui, dt.month - 1, dt.day), (int)(sec / 3600), (int)((sec / 60) % 60));
 }
 
 static bool cui__sc_number(cui_ctx *ui, const char *id, int *v, int lo, int hi, const char *suffix) {

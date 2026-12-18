@@ -199,8 +199,8 @@ static bool cui__fl_localtime(double secs, bool utc, struct tm *out) {
 
 /* A clock tick: time `t` (Unix seconds) in local time or UTC, as precise as the step needs: "14:05:30.250"
  * (microseconds below a millisecond step), "14:05:30", "14:05", a day's start and whole days as
- * "Sat, Nov 15", steps of 20 days or more as "Nov 15, 2025". Dates are written as the time
- * histogram and the schedule picker write them, with names from cui_set_strings.
+ * "Sat, Nov 15" (or "Sat, 15 Nov" with cui_strings.day_first), steps of 20 days or more as
+ * "Nov 15, 2025" (or "15 Nov 2025"). Dates use the shared formatters and names from cui_set_strings.
  * Returns "" when `t` cannot be broken down into a local calendar time. */
 const char *cui__fl_clock_tick(cui_ctx *ui, double t, double step, bool utc) {
     /* round to the step's precision first, so 1.9996 s on a millisecond step reads 00:00:02.000 */
@@ -212,10 +212,9 @@ const char *cui__fl_clock_tick(cui_ctx *ui, double t, double step, bool utc) {
     if (step < 1)
         return cui__frame_printf(ui, "%02d:%02d:%02d.%0*lld", tm.tm_hour, tm.tm_min, tm.tm_sec, unit == 1000 ? 3 : 6, (long long)frac);
     if (step < 60) return cui__frame_printf(ui, "%02d:%02d:%02d", tm.tm_hour, tm.tm_min, tm.tm_sec);
-    const char *mo = cui__month_short(ui, tm.tm_mon);
-    if (step >= 20 * 86400) return cui__frame_printf(ui, "%s %d, %d", mo, tm.tm_mday, tm.tm_year + 1900);
+    if (step >= 20 * 86400) return cui__date_mdy(ui, tm.tm_mon, tm.tm_mday, tm.tm_year + 1900);
     if (step >= 86400 || (tm.tm_hour == 0 && tm.tm_min == 0 && tm.tm_sec == 0))
-        return cui__frame_printf(ui, "%s, %s %d", cui__weekday_short(ui, (tm.tm_wday + 6) % 7), mo, tm.tm_mday);
+        return cui__frame_printf(ui, "%s, %s", cui__weekday_short(ui, (tm.tm_wday + 6) % 7), cui__date_md(ui, tm.tm_mon, tm.tm_mday));
     return cui__frame_printf(ui, "%02d:%02d", tm.tm_hour, tm.tm_min);
 }
 

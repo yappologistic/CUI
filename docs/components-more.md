@@ -1375,7 +1375,7 @@ cui_trace_result r = cui_trace_view(ui, "trace", tracks, 3, spans, span_count, &
 if (r.hovered_link >= 0) cui_tooltip(ui, "waits on the upload");
 ```
 
-For a recording of real activity (agent sessions, a server's day), set `.clock_epoch` to the Unix time of span time 0: the ruler then reads the local clock on whole clock steps ("14:00", "14:05:30", a day's start as "Sat, Nov 15", long steps as "Nov 15, 2025") where it would count durations from the first span. The ticks count from the midnight before the first span, so they stay on the same hours and days while the view pans. Add `.utc = true` to read UTC instead of local time. Zero, the default, keeps the durations; so does a time the platform cannot turn into a date.
+For a recording of real activity (agent sessions, a server's day), set `.clock_epoch` to the Unix time of span time 0: the ruler then reads the local clock on whole clock steps ("14:00", "14:05:30", a day's start as "Sat, Nov 15", long steps as "Nov 15, 2025"; or "Sat, 15 Nov" and "15 Nov 2025" when `cui_strings.day_first` is set) where it would count durations from the first span. The ticks count from the midnight before the first span, so they stay on the same hours and days while the view pans. Add `.utc = true` to read UTC instead of local time. Zero, the default, keeps the durations; so does a time the platform cannot turn into a date.
 
 <picture><source media="(prefers-color-scheme: dark)" srcset="images/components/trace-clock-dark.png"><img src="images/components/trace-clock.png" alt="Trace viewer whose ruler reads the clock from 09:00 to 17:00"></picture>
 

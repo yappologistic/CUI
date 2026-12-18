@@ -12597,6 +12597,82 @@ static void test_strings(void) {
     cui_set_strings(ui, NULL);         /* back to English, exactly */
     run(ui, build_dates, &d, 3);
     CHECK(draw_hash(ui) == english);
+    /* day_first flips month/day order on date picker, date range picker, and gantt milestones */
+    static const cui_strings df_on = { .day_first = true };
+    static const cui_strings df_off = { .day_first = false };
+    cui_set_strings(ui, &df_off);
+    run(ui, build_dates, &d, 3);
+    CHECK(draw_hash(ui) == english);
+    cui_set_strings(ui, &df_on);
+    run(ui, build_dates, &d, 3);
+    CHECK(draw_hash(ui) != english);
+    cui_set_strings(ui, NULL);
+    /* date range picker (single, same-year, cross-year) and gantt milestone */
+    cui_date_range ranges[3] = {
+        { { 2026, 11, 15 }, { 0, 0, 0 } },
+        { { 2026, 11, 15 }, { 2026, 11, 20 } },
+        { { 2026, 11, 15 }, { 2027, 1, 5 } },
+    };
+    for (int ri = 0; ri < 3; ri++) {
+        uint64_t h0 = 0, h1 = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            cui_set_strings(ui, pass ? &df_on : NULL);
+            cui_date_range r = ranges[ri];
+            for (int f = 0; f < 2; f++) {
+                cui_begin_frame(ui, 1.0f / 60.0f);
+                cui_date_range_picker(ui, "drp-df", &r);
+                cui_end_frame(ui);
+            }
+            if (pass) h1 = draw_hash(ui); else h0 = draw_hash(ui);
+        }
+        CHECK(h1 != h0);
+    }
+    {
+        cui_gantt_task gt = { .name = "Launch", .start = 3, .end = 4, .depends_on = -1, .milestone = true };
+        cui_date origin = { 2026, 11, 12 };
+        uint64_t h0 = 0, h1 = 0;
+        for (int pass = 0; pass < 2; pass++) {
+            cui_set_strings(ui, pass ? &df_on : NULL);
+            for (int f = 0; f < 2; f++) {
+                cui_begin_frame(ui, 1.0f / 60.0f);
+                cui_gantt(ui, "gantt-df", &gt, 1, origin, 14, .height = 120);
+                cui_end_frame(ui);
+            }
+            if (pass) h1 = draw_hash(ui); else h0 = draw_hash(ui);
+        }
+        CHECK(h1 != h0);
+    }
+    {
+        /* calendar heatmap hover tooltip honors cui_strings.day_first */
+        cui_set_strings(ui, NULL);
+        static float cal_vals[60];
+        for (int k = 0; k < 60; k++) cal_vals[k] = (float)(k % 5 + 1);
+        cui_date start = { 2026, 3, 2 };
+        cui_rect hr = { 0 };
+        for (int f = 0; f < 2; f++) {
+            cui_begin_frame(ui, 1.0f / 60.0f);
+            cui_calendar_heatmap(ui, "cal-df", start, cal_vals, 60);
+            hr = cui_last_rect(ui);
+            cui_end_frame(ui);
+        }
+        CHECK(hr.w > 60 && hr.h > 40);
+        cui_input_mouse_move(ui, hr.x + 52, hr.y + 34);
+        for (int f = 0; f < 24; f++) {
+            cui_begin_frame(ui, 0.1f);
+            cui_calendar_heatmap(ui, "cal-df", start, cal_vals, 60);
+            cui_end_frame(ui);
+        }
+        uint64_t h_null = draw_hash(ui);
+        cui_set_strings(ui, &df_off);
+        for (int f = 0; f < 2; f++) { cui_begin_frame(ui, 0.1f); cui_calendar_heatmap(ui, "cal-df", start, cal_vals, 60); cui_end_frame(ui); }
+        uint64_t h_off = draw_hash(ui);
+        cui_set_strings(ui, &df_on);
+        for (int f = 0; f < 2; f++) { cui_begin_frame(ui, 0.1f); cui_calendar_heatmap(ui, "cal-df", start, cal_vals, 60); cui_end_frame(ui); }
+        uint64_t h_on = draw_hash(ui);
+        CHECK(h_off == h_null);
+        CHECK(h_on != h_null);
+    }
+    cui_set_strings(ui, NULL);
     cui_destroy(ui);
 }
 
@@ -12775,6 +12851,17 @@ static void test_month(void) {
     CHECK(c.r.event < 0);
     run(ui, build_mc, &c, 2);
     CHECK(cui_get_draw_data(ui) != NULL);
+    /* "+N more" popup header honors cui_strings.day_first */
+    {
+        static const cui_strings df_off = { .day_first = false }, df_on = { .day_first = true };
+        run(ui, build_mc, &c, 60);
+        uint64_t h_null = draw_hash(ui);
+        cui_set_strings(ui, &df_off); run(ui, build_mc, &c, 2); uint64_t h_off = draw_hash(ui);
+        cui_set_strings(ui, &df_on);  run(ui, build_mc, &c, 2); uint64_t h_on = draw_hash(ui);
+        cui_set_strings(ui, NULL);    run(ui, build_mc, &c, 2);
+        CHECK(h_off == h_null);
+        CHECK(h_on != h_null);
+    }
     /* an empty spot selects the day; a double-click activates it */
     run(ui, build_mc, &c, 30);
     cui_input_key(ui, CUI_KEY_ESCAPE, true, 0); cui_input_key(ui, CUI_KEY_ESCAPE, false, 0); run(ui, build_mc, &c, 2);
@@ -13039,6 +13126,14 @@ static int fb_list(void *user, const char *path, cui_file_entry *out, int cap, c
         if (!strcmp(fb_disk[k].dir, path)) out[n++] = (cui_file_entry){ fb_disk[k].name, fb_disk[k].folder, fb_disk[k].size, 1000 + (int64_t)k };
     return n || !strcmp(path, "/w") ? n : -1;
 }
+static int fb_same_year_list(void *user, const char *path, cui_file_entry *out, int cap, char *names, size_t names_cap, bool hidden) {
+    (void)user; (void)path; (void)names; (void)names_cap; (void)hidden;
+    if (cap < 1) return 0;
+    cui_date today = cui_date_today();
+    cui_date d = { today.year, today.month == 1 ? 6 : 1, 15 };   /* a different month in the current year */
+    out[0] = (cui_file_entry){ "this_year.txt", false, 42, (int64_t)cui_date_to_days(d) * 86400 + 43200 };
+    return 1;
+}
 static int fb_big_list(void *user, const char *path, cui_file_entry *out, int cap, char *names, size_t names_cap, bool hidden) {
     (void)path; (void)names; (void)names_cap; (void)hidden;
     char (*nm)[12] = user;
@@ -13114,6 +13209,29 @@ static void test_files(void) {
     CHECK(!c.done && c.open);
     c.open = false;
     run(ui, build_fb, &c, 20);
+    /* file modification dates honor cui_strings.day_first (prior-year and same-year timestamps) */
+    {
+        static const cui_strings df_off = { .day_first = false }, df_on = { .day_first = true };
+        uint64_t h_null = draw_hash(ui);
+        cui_set_strings(ui, &df_off); run(ui, build_fb, &c, 2); uint64_t h_off = draw_hash(ui);
+        cui_set_strings(ui, &df_on);  run(ui, build_fb, &c, 2); uint64_t h_on = draw_hash(ui);
+        cui_set_strings(ui, NULL);    run(ui, build_fb, &c, 2);
+        CHECK(h_off == h_null);
+        CHECK(h_on != h_null);
+        cui_ctx *u3 = new_ctx();
+        char p3[32] = "/sy";
+        for (int f = 0; f < 3; f++) { cui_begin_frame(u3, 1.0f / 60); cui_file_browser(u3, "sy", p3, sizeof p3, .list = fb_same_year_list, .no_places = true, .height = CUI_PX(240)); cui_end_frame(u3); }
+        uint64_t sy_null = draw_hash(u3);
+        cui_set_strings(u3, &df_off);
+        for (int f = 0; f < 2; f++) { cui_begin_frame(u3, 1.0f / 60); cui_file_browser(u3, "sy", p3, sizeof p3, .list = fb_same_year_list, .no_places = true, .height = CUI_PX(240)); cui_end_frame(u3); }
+        uint64_t sy_off = draw_hash(u3);
+        cui_set_strings(u3, &df_on);
+        for (int f = 0; f < 2; f++) { cui_begin_frame(u3, 1.0f / 60); cui_file_browser(u3, "sy", p3, sizeof p3, .list = fb_same_year_list, .no_places = true, .height = CUI_PX(240)); cui_end_frame(u3); }
+        uint64_t sy_on = draw_hash(u3);
+        CHECK(sy_off == sy_null);
+        CHECK(sy_on != sy_null);
+        cui_destroy(u3);
+    }
     /* a folder of 20,000 files: read and sorted once, then only the rows in view */
     {
         cui_ctx *u2 = new_ctx();

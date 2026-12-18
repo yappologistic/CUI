@@ -516,7 +516,10 @@ cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id_str, cui_date
             cui__close(ui);
             if (cui__popup_begin(ui, pid, aid, CUI_PLACE_BOTTOM_START, 240, 10, 4, false)) {
                 cui_date md = cui_date_from_days(st->more_day);
-                int t = cui__text_node(ui, cui__frame_printf(ui, "%s %d", mn[md.month - 1], md.day), -1, CUI_FONT_MEDIUM,
+                const char *title = cui__day_first(ui)
+                    ? cui__frame_printf(ui, "%d %s", md.day, mn[md.month - 1])
+                    : cui__frame_printf(ui, "%s %d", mn[md.month - 1], md.day);
+                int t = cui__text_node(ui, title, -1, CUI_FONT_MEDIUM,
                                        cui__fs(ui, ui->theme.text_sm), CUI_C(ui, FOREGROUND), false);
                 ui->nodes[t].line_height = 1.6f;
                 for (int i = 0; i < count; i++) {
