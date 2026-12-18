@@ -311,7 +311,10 @@ static uint32_t cui__gv_key(const cui_graph_node *nodes, int n, const cui_graph_
         h = cui__hash_str(nodes[i].label ? nodes[i].label : "", h);
         h = cui__hash_str(nodes[i].detail ? nodes[i].detail : "", h);
     }
-    if (edges && e > 0) h = cui__hash(edges, sizeof *edges * (size_t)e, h);
+    for (int i = 0; edges && i < e; i++) {
+        int pair[2] = { edges[i].from, edges[i].to };
+        h = cui__hash(pair, sizeof pair, h);
+    }
     return h;
 }
 
@@ -460,6 +463,11 @@ typedef struct {
     const char **label, **detail;
     cui_tone *tone;
     uint8_t *lit;                     /* per node: 1 hovered or selected, 2 a neighbour */
+    float *eweight;
+    const char **elabel;
+    cui_graph_edge_style *estyle;
+    cui_tone *etone;
+    bool has_labels;
     float px, py, zoom;
     int hover, sel;
     bool empty;
@@ -488,6 +496,90 @@ static int cui__gv_curve(cui_vec2 s, cui_vec2 e, bool td, float z, cui_vec2 *pts
     return 13;
 }
 
+/* draw a curve or straight waypoint stretch solid, dashed, or dotted along arc length */
+static void cui__gv_stroke_seg(cui_ctx *ui, const cui_vec2 *pts, int n, float th, cui_color c,
+                               cui_graph_edge_style style, cui_rect clip, float *phase) {
+    if (n < 2) return;
+    if (style == CUI_GRAPH_EDGE_SOLID) {
+        cui_draw_polyline(ui, pts, n, th, c, false);
+        return;
+    }
+    if (n > 16) n = 16;
+    bool dots = style == CUI_GRAPH_EDGE_DOTTED;
+    float on = dots ? 0.0f : th * 3.0f + 3.0f;
+    float period = on + (dots ? th * 2.2f + 2.5f : th * 2.0f + 2.5f);
+    if (!(period > 0.1f)) return;
+    float at[16];
+    float total = 0.0f;
+    for (int i = 0; i < n; i++) {
+        at[i] = total;
+        if (i + 1 < n) total += hypotf(pts[i + 1].x - pts[i].x, pts[i + 1].y - pts[i].y);
+    }
+    if (!(total > 0.0f) || !isfinite(total)) return;
+    float reach = dots ? th * 0.7f + 0.3f : th;
+    cui_rect seen = { clip.x - reach, clip.y - reach, clip.w + 2 * reach, clip.h + 2 * reach };
+    float off = phase ? *phase : 0.0f;
+    float start_pos = off > 0.0f ? period - off : 0.0f;
+    if (phase) *phase = fmodf(off + total, period);
+    cui_vec2 run[18];
+    if (!dots && off > 0.0f && off < on) {
+        float end = CUI_MIN(on - off, total);
+        int m = 0, j = 0;
+        run[m++] = pts[0];
+        while (j + 2 < n && at[j + 1] < end) { run[m++] = pts[j + 1]; j++; }
+        float sj = at[j + 1] - at[j], w = sj > 0 ? (end - at[j]) / sj : 1.0f;
+        run[m++] = (cui_vec2){ pts[j].x + (pts[j + 1].x - pts[j].x) * w, pts[j].y + (pts[j + 1].y - pts[j].y) * w };
+        float x0 = run[0].x, y0 = run[0].y, x1 = x0, y1 = y0;
+        for (int i = 1; i < m; i++) {
+            x0 = CUI_MIN(x0, run[i].x); y0 = CUI_MIN(y0, run[i].y);
+            x1 = CUI_MAX(x1, run[i].x); y1 = CUI_MAX(y1, run[i].y);
+        }
+        if (x1 >= seen.x && x0 <= seen.x + seen.w && y1 >= seen.y && y0 <= seen.y + seen.h)
+            cui_draw_polyline(ui, run, m, th, c, false);
+    }
+    if (start_pos >= total) return;
+    double raw_steps = floor(((double)total - (double)start_pos) / (double)period) + 1.0;
+    int64_t total_steps = raw_steps > 1e9 ? (int64_t)1000000000 : (int64_t)raw_steps;
+    int k = 0, drawn = 0;
+    for (int64_t si = 0; si < total_steps && drawn < 2048; si++) {
+        float t = start_pos + (float)((double)si * (double)period);
+        if (t >= total) break;
+        while (k + 2 < n && at[k + 1] <= t) k++;
+        cui_vec2 a = pts[k], b = pts[k + 1];
+        bool vis = CUI_MIN(a.x, b.x) <= seen.x + seen.w && CUI_MAX(a.x, b.x) >= seen.x &&
+                   CUI_MIN(a.y, b.y) <= seen.y + seen.h && CUI_MAX(a.y, b.y) >= seen.y;
+        if (!vis) {
+            double skip = floor(((double)at[k + 1] - (double)on - (double)t) / (double)period);
+            if (skip >= 2.0) {
+                int64_t adv = skip > 1e9 ? (int64_t)1000000000 : (int64_t)skip;
+                si += adv - 1;
+                continue;
+            }
+        }
+        float sl = at[k + 1] - at[k], u = sl > 0 ? (t - at[k]) / sl : 0.0f;
+        cui_vec2 q = { a.x + (b.x - a.x) * u, a.y + (b.y - a.y) * u };
+        if (dots) {
+            if (cui__rect_contains(seen, q.x, q.y)) { cui_draw_circle(ui, q, th * 0.7f + 0.3f, c); drawn++; }
+            continue;
+        }
+        float end = CUI_MIN(t + on, total);
+        int m = 0, j = k;
+        run[m++] = q;
+        while (j + 2 < n && at[j + 1] < end) { run[m++] = pts[j + 1]; j++; }
+        float sj = at[j + 1] - at[j], w = sj > 0 ? (end - at[j]) / sj : 1.0f;
+        run[m++] = (cui_vec2){ pts[j].x + (pts[j + 1].x - pts[j].x) * w, pts[j].y + (pts[j + 1].y - pts[j].y) * w };
+        float x0 = run[0].x, y0 = run[0].y, x1 = x0, y1 = y0;
+        for (int i = 1; i < m; i++) {
+            x0 = CUI_MIN(x0, run[i].x); y0 = CUI_MIN(y0, run[i].y);
+            x1 = CUI_MAX(x1, run[i].x); y1 = CUI_MAX(y1, run[i].y);
+        }
+        if (x1 >= seen.x && x0 <= seen.x + seen.w && y1 >= seen.y && y0 <= seen.y + seen.h) {
+            cui_draw_polyline(ui, run, m, th, c, false);
+            drawn++;
+        }
+    }
+}
+
 static void cui__paint_graph_view(cui_ctx *ui, cui_node *n, void *data) {
     cui__gv_paint *p = data;
     const cui__gv_state *s = p->s;
@@ -497,33 +589,79 @@ static void cui__paint_graph_view(cui_ctx *ui, cui_node *n, void *data) {
     cui_push_clip(ui, cui__rect_inset(r, 1));
     bool any_lit = p->hover >= 0 || p->sel >= 0;
     cui_color edge = CUI_C(ui, BORDER_STRONG), lit_edge = cui__emphasis(ui);
+    float fs = cui__fs(ui, ui->theme.text_sm) * z, fx = cui__fs(ui, ui->theme.text_xs) * z;
+    cui_vec2 *mids = p->has_labels && s->ne > 0 ? cui__frame_alloc(ui, sizeof(cui_vec2) * (size_t)s->ne) : NULL;
     /* edges: S curves from box to box through the waypoints, straight across each waypoint, then an arrowhead */
     for (int pass = 0; pass < 2; pass++)       /* lit edges last, so they sit on top */
     for (int k = 0; k < s->ne; k++) {
         int a = s->from[k], b = s->to[k];
         bool lit = any_lit && ((p->lit[a] == 1 && p->lit[b]) || (p->lit[b] == 1 && p->lit[a]));
         if (lit != (pass == 1)) continue;
-        cui_color c = lit ? lit_edge : any_lit ? cui_alpha(edge, 0.45f) : edge;
-        float th = lit ? 2.0f : 1.25f;
+        cui_color base_c = p->etone[k] ? cui__tone_color(ui, p->etone[k]) : edge;
+        cui_color c = lit ? (p->etone[k] ? base_c : lit_edge) : any_lit ? cui_alpha(base_c, 0.45f) : base_c;
+        float wmul = p->eweight[k];
+        float th = (lit ? 2.0f : 1.25f) * wmul;
+        float ah = wmul > 1.0f ? CUI_MAX(6.0f * CUI_MIN(1.0f, z + 0.2f), th * 1.8f + 3.0f) : 6.0f * CUI_MIN(1.0f, z + 0.2f);
+        float tip_trim = wmul > 1.0f ? ah * 0.6f : 0.0f;
+        cui_graph_edge_style est = p->estyle[k];
+        float phase = 0.0f;
         int prev = a;
+        int rlen = s->rlen[k], mid_w = rlen / 2;
         cui_vec2 pts[13];
-        for (int w = 0; w <= s->rlen[k]; w++) {
-            int next = w < s->rlen[k] ? s->route[s->rstart[k] + w] : b;
+        for (int w = 0; w <= rlen; w++) {
+            int next = w < rlen ? s->route[s->rstart[k] + w] : b;
             cui_vec2 s0 = cui__gv_port(p, r, prev, true), e0 = cui__gv_port(p, r, next, false);
-            int np = cui__gv_curve(s0, e0, td, z, pts);
-            cui_draw_polyline(ui, pts, np, th, c, false);
-            if (next != b) cui_draw_line(ui, e0, cui__gv_port(p, r, next, true), th, c);
+            cui_vec2 e_stroke = e0;
+            if (next == b && tip_trim > 0.0f) {
+                float span = td ? (e0.y - s0.y) : (e0.x - s0.x);
+                float trim = span > 0.0f ? CUI_MIN(tip_trim, span * 0.5f) : 0.0f;
+                if (td) e_stroke.y -= trim;
+                else e_stroke.x -= trim;
+            }
+            int np = cui__gv_curve(s0, e_stroke, td, z, pts);
+            cui__gv_stroke_seg(ui, pts, np, th, c, est, r, &phase);
+            if (mids && (rlen & 1) == 0 && w == mid_w)
+                mids[k] = (cui_vec2){ (s0.x + e0.x) * 0.5f, (s0.y + e0.y) * 0.5f };
+            if (next != b) {
+                cui_vec2 wp_seg[2] = { e0, cui__gv_port(p, r, next, true) };
+                if (est == CUI_GRAPH_EDGE_SOLID) cui_draw_line(ui, wp_seg[0], wp_seg[1], th, c);
+                else cui__gv_stroke_seg(ui, wp_seg, 2, th, c, est, r, &phase);
+                if (mids && (rlen & 1) != 0 && w == mid_w)
+                    mids[k] = (cui_vec2){ (wp_seg[0].x + wp_seg[1].x) * 0.5f, (wp_seg[0].y + wp_seg[1].y) * 0.5f };
+            }
             prev = next;
         }
         cui_vec2 e = cui__gv_port(p, r, b, false);
-        float ah = 6 * CUI_MIN(1.0f, z + 0.2f);
         cui_vec2 tri[3];
         if (td) { tri[0] = e; tri[1] = (cui_vec2){ e.x - ah * 0.6f, e.y - ah }; tri[2] = (cui_vec2){ e.x + ah * 0.6f, e.y - ah }; }
         else { tri[0] = e; tri[1] = (cui_vec2){ e.x - ah, e.y - ah * 0.6f }; tri[2] = (cui_vec2){ e.x - ah, e.y + ah * 0.6f }; }
         cui_draw_polygon(ui, tri, 3, c);
     }
+    /* edge midpoint labels, drawn over all edge strokes and under the nodes */
+    if (mids && fx >= 4) {
+        float flh = cui__font_line_height(ui, CUI_FONT_MEDIUM, fx);
+        float ph = flh + 4 * z, pad = 5 * z;
+        for (int pass = 0; pass < 2; pass++)
+        for (int k = 0; k < s->ne; k++) {
+            if (!p->elabel[k]) continue;
+            int a = s->from[k], b = s->to[k];
+            bool lit = any_lit && ((p->lit[a] == 1 && p->lit[b]) || (p->lit[b] == 1 && p->lit[a]));
+            if (lit != (pass == 1)) continue;
+            float tw = cui__text_width(ui, CUI_FONT_MEDIUM, fx, p->elabel[k], -1, false);
+            float lw = CUI_MIN(140.0f * z, tw);
+            float pw = lw + 2 * pad;
+            cui_rect pill = { mids[k].x - pw * 0.5f, mids[k].y - ph * 0.5f, pw, ph };
+            if (pill.x > r.x + r.w || pill.y > r.y + r.h || pill.x + pill.w < r.x || pill.y + pill.h < r.y) continue;
+            cui_color base_c = p->etone[k] ? cui__tone_color(ui, p->etone[k]) : edge;
+            cui_color ec = lit ? (p->etone[k] ? base_c : lit_edge) : any_lit ? cui_alpha(base_c, 0.45f) : base_c;
+            cui_color bg = (!lit && any_lit) ? cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, BACKGROUND), 0.4f) : CUI_C(ui, SURFACE);
+            cui_color tc = lit ? (p->etone[k] ? cui__legible(base_c, bg, 4.5f) : CUI_C(ui, FOREGROUND))
+                               : any_lit ? CUI_C(ui, TEXT_MUTED) : CUI_C(ui, TEXT_SECONDARY);
+            cui_draw_rect_border(ui, pill, CUI_CORNERS(ph * 0.5f), bg, cui_alpha(ec, lit ? 0.85f : 0.45f), 1.0f);
+            cui__draw_text_ellipsis(ui, CUI_FONT_MEDIUM, fx, pill.x + pad, pill.y + (ph - flh) * 0.5f, lw + 1.0f, tc, p->elabel[k], -1, false);
+        }
+    }
     /* nodes */
-    float fs = cui__fs(ui, ui->theme.text_sm) * z, fx = cui__fs(ui, ui->theme.text_xs) * z;
     float lh = cui__font_line_height(ui, CUI_FONT_MEDIUM, fs);
     for (int v = 0; v < s->n; v++) {
         const cui__gv_box *b = &s->box[v];
@@ -707,6 +845,30 @@ cui_graph_result cui_graph_view_ex(cui_ctx *ui, const char *id_str, const cui_gr
         p->label[v] = cui__frame_strdup(ui, nodes[v].label ? nodes[v].label : "", -1);
         p->detail[v] = nodes[v].detail ? cui__frame_strdup(ui, nodes[v].detail, -1) : NULL;
         p->tone[v] = nodes[v].tone;
+    }
+    size_t ne_alloc = (size_t)CUI_MAX(1, s->ne);
+    p->eweight = cui__frame_alloc(ui, sizeof(float) * ne_alloc);
+    p->elabel = cui__frame_alloc(ui, sizeof(char *) * ne_alloc);
+    p->estyle = cui__frame_alloc(ui, sizeof(cui_graph_edge_style) * ne_alloc);
+    p->etone = cui__frame_alloc(ui, sizeof(cui_tone) * ne_alloc);
+    int ek = 0;
+    for (int i = 0; edges && i < edge_count && ek < s->ne; i++) {
+        int a = edges[i].from, b = edges[i].to;
+        if (a < 0 || a >= s->n || b < 0 || b >= s->n || a == b) continue;
+        p->eweight[ek] = isfinite(edges[i].weight) && edges[i].weight > 0 ? CUI_CLAMP(edges[i].weight, 0.5f, 4.0f) : 1.0f;
+        if (edges[i].label && edges[i].label[0]) {
+            p->elabel[ek] = cui__frame_strdup(ui, edges[i].label, -1);
+            p->has_labels = true;
+        } else {
+            p->elabel[ek] = NULL;
+        }
+        cui_graph_edge_style es = edges[i].style;
+        p->estyle[ek] = es == CUI_GRAPH_EDGE_DASHED || es == CUI_GRAPH_EDGE_DOTTED ? es : CUI_GRAPH_EDGE_SOLID;
+        p->etone[ek] = edges[i].tone;
+        ek++;
+    }
+    for (; ek < s->ne; ek++) {
+        p->eweight[ek] = 1.0f; p->elabel[ek] = NULL; p->estyle[ek] = CUI_GRAPH_EDGE_SOLID; p->etone[ek] = CUI_TONE_NEUTRAL;
     }
     int focus_node = hover >= 0 ? hover : *sel;
     if (focus_node >= 0 && focus_node < s->n) {

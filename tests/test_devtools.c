@@ -670,6 +670,170 @@ static void test_graph(void) {
     cui_destroy(ui);
 }
 
+static void test_graph_edge_options(void) {
+    printf("dependency graph: edge weight, style, tone, midpoint label, invalid-edge alignment, stable key\n");
+    static const cui_graph_node nodes[] = { { "app" }, { "mid" }, { "leaf" } };
+    cui_graph_edge def_edges[] = { { 0, 1 }, { 1, 2 }, { 0, 2 } };
+    gv_ctx c;
+    memset(&c, 0, sizeof c);
+    c.nodes = nodes; c.n = 3; c.edges = def_edges; c.e = 3; c.sel = -1; c.activated = -1;
+    cui_ctx *ui = new_ctx(700, 400);
+    run(ui, build_gv, &c, 4);
+    enum { W = 700, H = 400, STRIDE = W * 4 };
+    unsigned char *px_def = malloc((size_t)H * STRIDE);
+    unsigned char *px_a = malloc((size_t)H * STRIDE);
+    unsigned char *px_b = malloc((size_t)H * STRIDE);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_def, W, H, STRIDE, CUI_SW_RGBA);
+
+    /* Invalid / non-positive / non-finite weights and empty label match zero-default pixels */
+    cui_graph_edge bad_w[] = {
+        { 0, 1, -5.0f, "", (cui_graph_edge_style)99, CUI_TONE_NEUTRAL },
+        { 1, 2, (float)NAN, NULL, CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL },
+        { 0, 2, (float)INFINITY, "", CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL },
+    };
+    c.edges = bad_w; c.e = 3;
+    run(ui, build_gv, &c, 2);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_a, W, H, STRIDE, CUI_SW_RGBA);
+    CHECK(memcmp(px_def, px_a, (size_t)H * STRIDE) == 0);
+
+    /* Weight 3.0 differs from default and from 0.5; lower 0.05 clamps to 0.5, upper 100 clamps to 4.0 */
+    cui_graph_edge thin_e[] = { { 0, 1, 0.5f, NULL, CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL }, { 1, 2 }, { 0, 2 } };
+    cui_graph_edge tiny_e[] = { { 0, 1, 0.05f, NULL, CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL }, { 1, 2 }, { 0, 2 } };
+    cui_graph_edge thick_e[] = { { 0, 1, 3.0f, NULL, CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL }, { 1, 2 }, { 0, 2 } };
+    cui_graph_edge clamp_a[] = { { 0, 1, 4.0f, NULL, CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL }, { 1, 2 }, { 0, 2 } };
+    cui_graph_edge clamp_b[] = { { 0, 1, 100.0f, NULL, CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL }, { 1, 2 }, { 0, 2 } };
+    c.edges = thin_e; run(ui, build_gv, &c, 2);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_a, W, H, STRIDE, CUI_SW_RGBA);
+    c.edges = tiny_e; run(ui, build_gv, &c, 2);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_b, W, H, STRIDE, CUI_SW_RGBA);
+    CHECK(memcmp(px_a, px_b, (size_t)H * STRIDE) == 0);
+    c.edges = thick_e; run(ui, build_gv, &c, 2);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_b, W, H, STRIDE, CUI_SW_RGBA);
+    CHECK(memcmp(px_def, px_a, (size_t)H * STRIDE) != 0);
+    CHECK(memcmp(px_def, px_b, (size_t)H * STRIDE) != 0);
+    CHECK(memcmp(px_a, px_b, (size_t)H * STRIDE) != 0);
+    c.edges = clamp_a; run(ui, build_gv, &c, 2);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_a, W, H, STRIDE, CUI_SW_RGBA);
+    c.edges = clamp_b; run(ui, build_gv, &c, 2);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_b, W, H, STRIDE, CUI_SW_RGBA);
+    CHECK(memcmp(px_a, px_b, (size_t)H * STRIDE) == 0);
+
+    /* Styles: dashed and dotted differ from solid and from each other */
+    cui_graph_edge dash_e[] = { { 0, 1, 0, NULL, CUI_GRAPH_EDGE_DASHED, CUI_TONE_NEUTRAL }, { 1, 2 }, { 0, 2 } };
+    cui_graph_edge dot_e[] = { { 0, 1, 0, NULL, CUI_GRAPH_EDGE_DOTTED, CUI_TONE_NEUTRAL }, { 1, 2 }, { 0, 2 } };
+    c.edges = dash_e; run(ui, build_gv, &c, 2);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_a, W, H, STRIDE, CUI_SW_RGBA);
+    c.edges = dot_e; run(ui, build_gv, &c, 2);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_b, W, H, STRIDE, CUI_SW_RGBA);
+    CHECK(memcmp(px_def, px_a, (size_t)H * STRIDE) != 0);
+    CHECK(memcmp(px_def, px_b, (size_t)H * STRIDE) != 0);
+    CHECK(memcmp(px_a, px_b, (size_t)H * STRIDE) != 0);
+
+    /* Long off-screen-prefixed back-edge (~9000+ px at 2.5x zoom) entering viewport still draws visible dots/dashes */
+    {
+        static cui_graph_node chain_n[24];
+        static cui_graph_edge chain_e[24];
+        for (int i = 0; i < 24; i++) chain_n[i] = (cui_graph_node){ "node", NULL, CUI_TONE_NEUTRAL };
+        for (int i = 0; i < 23; i++) chain_e[i] = (cui_graph_edge){ i, i + 1, 1.0f, NULL, CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL };
+        chain_e[23] = (cui_graph_edge){ 23, 0, 0.5f, NULL, CUI_GRAPH_EDGE_DOTTED, CUI_TONE_DANGER };
+        cui_ctx *ui_long = new_ctx(700, 400);
+        gv_ctx cl;
+        memset(&cl, 0, sizeof cl);
+        cl.nodes = chain_n; cl.n = 24; cl.edges = chain_e; cl.e = 24; cl.sel = -1; cl.activated = -1;
+        run(ui_long, build_gv, &cl, 4);
+        cui_rect lr = cui_get_rect(ui_long, cui_make_id(ui_long, "deps"));
+        /* Zoom to max (2.5x) anchored on the left (near node 0, end of the 23->0 back-edge) */
+        move(ui_long, build_gv, &cl, lr.x + 20.0f, lr.y + lr.h * 0.5f);
+        for (int z = 0; z < 25; z++) { cui_input_scroll(ui_long, 0, 1); run(ui_long, build_gv, &cl, 1); }
+        cui_sw_render(g_sw, cui_get_draw_data(ui_long), px_a, W, H, STRIDE, CUI_SW_RGBA);
+        chain_e[23].style = CUI_GRAPH_EDGE_DASHED;
+        run(ui_long, build_gv, &cl, 2);
+        cui_sw_render(g_sw, cui_get_draw_data(ui_long), px_b, W, H, STRIDE, CUI_SW_RGBA);
+        CHECK(memcmp(px_a, px_b, (size_t)H * STRIDE) != 0);
+        chain_e[23].style = CUI_GRAPH_EDGE_SOLID;
+        run(ui_long, build_gv, &cl, 2);
+        cui_sw_render(g_sw, cui_get_draw_data(ui_long), px_b, W, H, STRIDE, CUI_SW_RGBA);
+        CHECK(memcmp(px_a, px_b, (size_t)H * STRIDE) != 0);
+        /* Count non-neutral red pixels from the visible dotted back-edge (at least 10 pixels on screen) */
+        int red_px = 0;
+        for (int i = 0; i < W * H; i++)
+            if (px_a[i * 4] > 180 && px_a[i * 4 + 1] < 100 && px_a[i * 4 + 2] < 100) red_px++;
+        CHECK(red_px >= 10);
+        cui_destroy(ui_long);
+    }
+
+    /* Tone isolated from label/selection: neutral vs danger differs in unlit, lit (sel=0), and dimmed (sel=2) states */
+    cui_graph_edge tone_neutral[] = { { 0, 1, 0, "err", CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL }, { 1, 2 }, { 0, 2 } };
+    cui_graph_edge tone_danger[]  = { { 0, 1, 0, "err", CUI_GRAPH_EDGE_SOLID, CUI_TONE_DANGER  }, { 1, 2 }, { 0, 2 } };
+    const int sels[3] = { -1, 0, 2 };
+    for (int si = 0; si < 3; si++) {
+        c.sel = sels[si];
+        c.edges = tone_neutral; run(ui, build_gv, &c, 2);
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px_a, W, H, STRIDE, CUI_SW_RGBA);
+        c.edges = tone_danger; run(ui, build_gv, &c, 2);
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px_b, W, H, STRIDE, CUI_SW_RGBA);
+        CHECK(memcmp(px_a, px_b, (size_t)H * STRIDE) != 0);
+    }
+    c.sel = -1; run(ui, build_gv, &c, 1);
+
+    /* Isolated midpoint labels on direct (0->1) and multi-layer waypoint (0->2) solid edges in LTR and top_down */
+    cui_graph_edge lbl_direct[] = { { 0, 1, 0, "calls", CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL }, { 1, 2 }, { 0, 2 } };
+    cui_graph_edge lbl_skip[]   = { { 0, 1 }, { 1, 2 }, { 0, 2, 0, "skip", CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL } };
+    for (int td_i = 0; td_i < 2; td_i++) {
+        c.td = td_i != 0;
+        c.edges = def_edges; run(ui, build_gv, &c, 3);
+        int v_base = cui_get_draw_data(ui)->vertex_count;
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px_a, W, H, STRIDE, CUI_SW_RGBA);
+        c.edges = lbl_direct; run(ui, build_gv, &c, 2);
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px_b, W, H, STRIDE, CUI_SW_RGBA);
+        CHECK(cui_get_draw_data(ui)->vertex_count >= v_base + 20 && memcmp(px_a, px_b, (size_t)H * STRIDE) != 0);
+        c.edges = lbl_skip; run(ui, build_gv, &c, 2);
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px_b, W, H, STRIDE, CUI_SW_RGBA);
+        CHECK(cui_get_draw_data(ui)->vertex_count >= v_base + 20 && memcmp(px_a, px_b, (size_t)H * STRIDE) != 0);
+    }
+    c.td = false;
+
+    /* Index alignment: invalid and self-loop edges before valid edges do not misalign visual options */
+    cui_graph_edge clean_e[] = { { 0, 1, 2.0f, "ok", CUI_GRAPH_EDGE_DASHED, CUI_TONE_SUCCESS } };
+    cui_graph_edge prefixed_e[] = {
+        { -1, 0, 4.0f, "bad1", CUI_GRAPH_EDGE_DOTTED, CUI_TONE_DANGER },
+        { 1, 1, 4.0f, "loop", CUI_GRAPH_EDGE_DOTTED, CUI_TONE_DANGER },
+        { 99, 2, 4.0f, "bad2", CUI_GRAPH_EDGE_DOTTED, CUI_TONE_DANGER },
+        { 0, 1, 2.0f, "ok", CUI_GRAPH_EDGE_DASHED, CUI_TONE_SUCCESS },
+    };
+    cui_ctx *ui_a = new_ctx(700, 400), *ui_b = new_ctx(700, 400);
+    gv_ctx ca, cb;
+    memset(&ca, 0, sizeof ca); memset(&cb, 0, sizeof cb);
+    ca.nodes = nodes; ca.n = 3; ca.edges = clean_e; ca.e = 1; ca.sel = -1; ca.activated = -1;
+    cb.nodes = nodes; cb.n = 3; cb.edges = prefixed_e; cb.e = 4; cb.sel = -1; cb.activated = -1;
+    run(ui_a, build_gv, &ca, 4);
+    run(ui_b, build_gv, &cb, 4);
+    cui_sw_render(g_sw, cui_get_draw_data(ui_a), px_a, W, H, STRIDE, CUI_SW_RGBA);
+    cui_sw_render(g_sw, cui_get_draw_data(ui_b), px_b, W, H, STRIDE, CUI_SW_RGBA);
+    CHECK(memcmp(px_a, px_b, (size_t)H * STRIDE) == 0);
+    cui_destroy(ui_a); cui_destroy(ui_b);
+
+    /* Visual-only edge changes preserve zoom/pan (key ignores visual fields and pointer addresses) */
+    c.edges = def_edges; c.e = 3;
+    run(ui, build_gv, &c, 4);
+    cui_rect r = cui_get_rect(ui, cui_make_id(ui, "deps"));
+    move(ui, build_gv, &c, r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+    cui_input_scroll(ui, 0, 4);   /* zoom in */
+    run(ui, build_gv, &c, 2);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_a, W, H, STRIDE, CUI_SW_RGBA);
+    char lbl_buf[16] = "v1";
+    cui_graph_edge dyn_e[] = { { 0, 1, 0, lbl_buf, CUI_GRAPH_EDGE_SOLID, CUI_TONE_NEUTRAL }, { 1, 2 }, { 0, 2 } };
+    c.edges = dyn_e;
+    run(ui, build_gv, &c, 2);
+    c.edges = def_edges;   /* back to default visuals: zoomed camera must still match px_a, not refit */
+    run(ui, build_gv, &c, 2);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px_b, W, H, STRIDE, CUI_SW_RGBA);
+    CHECK(memcmp(px_a, px_b, (size_t)H * STRIDE) == 0);
+
+    free(px_def); free(px_a); free(px_b);
+    cui_destroy(ui);
+}
+
 /* ------------------------------------------------------------------------ */
 /* network waterfall                                                        */
 
@@ -2242,6 +2406,7 @@ int main(void) {
     test_commits();
     test_graph();
     test_graph_plain();
+    test_graph_edge_options();
     test_hosted_graph_anchor();
     test_waterfall();
     test_span_palette();

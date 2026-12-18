@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_graph_edge` adds optional `.weight` (stroke width multiplier clamped to `0.5..4.0`), `.label` (midpoint pill label), `.style` (`CUI_GRAPH_EDGE_SOLID`, `CUI_GRAPH_EDGE_DASHED`, `CUI_GRAPH_EDGE_DOTTED`), and `.tone` to the dependency graph without relayouting on visual-only edge updates. See [Dependency graph](docs/components-more.md#dependency-graph).
 - A worker can call `cui_app_wake(app)` after publishing a result. The loop can sleep between results without polling. See [Other threads](docs/apps.md#other-threads) ([#197](https://github.com/yappologistic/CUI/issues/197)).
 - `cui_image_load_memory(ui, data, size, &w, &h)` makes a texture from the bytes of a PNG or JPEG file in memory, as `cui_image_load` does from a path, so an app that downloaded an image doesn't have to write it to disk first. It reads the formats `cui_image_load` reads and returns 0 when the bytes aren't one of them. See [Image](docs/components.md#image) ([#196](https://github.com/yappologistic/CUI/pull/196)).
 - `cui_app_set_live_frame(app, frame, user)` gives the loop form the smooth live resizing of the callback form: while the user drags the window's edge on Windows and macOS, CUI calls `frame` to draw each new size instead of stretching the last frame. See [Two ways to run](docs/apps.md#two-ways-to-run).

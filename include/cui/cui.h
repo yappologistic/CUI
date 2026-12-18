@@ -4692,9 +4692,18 @@ typedef struct cui_graph_node {
     const char *detail;        /* smaller second line under the label, e.g. the node's kind; `NULL` for none */
     cui_tone tone;
 } cui_graph_node;
+typedef enum cui_graph_edge_style {
+    CUI_GRAPH_EDGE_SOLID = 0,
+    CUI_GRAPH_EDGE_DASHED,
+    CUI_GRAPH_EDGE_DOTTED
+} cui_graph_edge_style;
 typedef struct cui_graph_edge {
-    int from;                  /* index of the node the arrow starts at */
-    int to;                    /* index of the node the arrow points to */
+    int from;                   /* index of the node the arrow starts at */
+    int to;                     /* index of the node the arrow points to */
+    float weight;               /* stroke width multiplier; 0: 1.0, positive clamped to 0.5..4.0 */
+    const char *label;          /* optional short label drawn in a pill at the edge's midpoint; `NULL` for none */
+    cui_graph_edge_style style; /* CUI_GRAPH_EDGE_SOLID (0), CUI_GRAPH_EDGE_DASHED, or CUI_GRAPH_EDGE_DOTTED */
+    cui_tone tone;              /* optional edge color; CUI_TONE_NEUTRAL (0): theme border / emphasis color */
 } cui_graph_edge;
 typedef struct cui_graph_opts {
     int _;
