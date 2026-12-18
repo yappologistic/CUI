@@ -3114,6 +3114,61 @@ static void test_palette_query(void) {
     cui_destroy(ui);
 }
 
+typedef struct { cui_id anchor; bool visible; } hover_hold;
+
+/** Isolate the card's wakeup from other timers. */
+static void build_hover_hold(cui_ctx *ui, void *user) {
+    hover_hold *s = user;
+    cui_link(ui, "Details");
+    s->anchor = cui_last_id(ui);
+    s->visible = false;
+    cui_hover_card(ui, "details-card") { s->visible = true; cui_text(ui, "More"); }
+}
+
+/** Release may be the first frame with a positive time step. */
+static void test_hover_zero_start(void) {
+    cui_ctx *ui = new_ctx();
+    hover_hold s = { 0 };
+    for (int i = 0; i < 3; ++i) {
+        if (i == 2) {
+            cui_vec2 at = center(rect_of(ui, s.anchor));
+            cui_input_mouse_move(ui, at.x, at.y);
+            cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        }
+        cui_begin_frame(ui, 0);
+        build_hover_hold(ui, &s);
+        cui_end_frame(ui);
+    }
+    CHECK(!s.visible && cui_next_wakeup(ui) < 0);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    cui_begin_frame(ui, 0.6f);
+    build_hover_hold(ui, &s);
+    cui_end_frame(ui);
+    CHECK(s.visible);
+    cui_destroy(ui);
+}
+
+/** Holding the button past the delay must let an idle host sleep until release. */
+static void test_hover_hold(void) {
+    cui_ctx *ui = new_ctx();
+    hover_hold s = { 0 };
+    run(ui, build_hover_hold, &s, 2);
+    cui_vec2 at = center(rect_of(ui, s.anchor));
+    cui_input_mouse_move(ui, at.x, at.y);
+    run(ui, build_hover_hold, &s, 2);
+    CHECK(!s.visible && cui_next_wakeup(ui) > 0);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_hover_hold, &s, 40);
+    CHECK(!s.visible);
+    CHECK(cui_next_wakeup(ui) < 0);
+    run(ui, build_hover_hold, &s, 1);
+    CHECK(cui_next_wakeup(ui) < 0);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_hover_hold, &s, 2);
+    CHECK(s.visible);
+    cui_destroy(ui);
+}
+
 static void test_disclosure(void) {
     printf("disclosure: hover card, confirm popover, expandables, toc, banner, checklist\n");
     cui_ctx *ui = new_ctx();
@@ -14302,6 +14357,8 @@ int main(void) {
     test_picker_focus_ring();
     test_color_picker_model_update();
     test_picker_focus_keeps_content();
+    test_hover_zero_start();
+    test_hover_hold();
     test_disclosure();
     test_expandable_focus();
     test_palette_close();

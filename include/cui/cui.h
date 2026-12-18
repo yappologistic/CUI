@@ -2942,7 +2942,8 @@ CUI_API int cui_gantt_ex(cui_ctx *ui, const char *id, cui_gantt_task *tasks, int
 /* ------------------------------------------------------------------------ */
 
 /* Hover card: rich content that appears when the pointer rests on the
- * previous component, and stays while the pointer is over either. */
+ * previous component, and stays while the pointer is over either.
+ * Holding the left mouse button defers opening until release. */
 typedef struct cui_hover_card_opts {
     int _;
     cui_placement placement;

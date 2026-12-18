@@ -7,7 +7,7 @@
 /* Hover card                                                               */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { double enter_t, leave_t; cui_id anchor; bool dismissed; } cui__hc_state;
+typedef struct { double since; bool hovering, dismissed; } cui__hc_state;
 
 /** Keep a dismissed card closed until the pointer leaves its anchor. */
 bool cui_hover_card_begin(cui_ctx *ui, const char *id_str, const cui_hover_card_opts *o) {
@@ -23,20 +23,20 @@ bool cui_hover_card_begin(cui_ctx *ui, const char *id_str, const cui_hover_card_
     bool on_anchor = anchor && ui->hot == anchor;
     bool on_card = p->open && (ui->hot_layer == pid);
     if (!on_anchor) st->dismissed = false;
-    if (on_anchor || on_card) {
-        if (st->enter_t == 0) st->enter_t = ui->time;
-        st->leave_t = 0;
-    } else {
-        st->enter_t = 0;
-        if (st->leave_t == 0) st->leave_t = ui->time;
+    /* Time zero is a valid start, even if the next frame arrives only on release. */
+    bool hovering = on_anchor || on_card;
+    if (hovering != st->hovering) {
+        st->hovering = hovering;
+        st->since = ui->time;
     }
-    if (!p->open && on_anchor && !st->dismissed) {
-        double waited = ui->time - st->enter_t;
-        if (waited >= delay && !ui->mdown[0]) { cui__popup_set(ui, pid, true); p->at_mouse = false; }
+    /* Release provides the next input frame while the button is down. */
+    if (!p->open && on_anchor && !st->dismissed && !ui->mdown[0]) {
+        double waited = ui->time - st->since;
+        if (waited >= delay) { cui__popup_set(ui, pid, true); p->at_mouse = false; }
         else cui__wakeup_after(ui, (float)(delay - waited) + 0.01f);
     }
     if (p->open && !on_anchor && !on_card) {
-        double gone = ui->time - st->leave_t;
+        double gone = ui->time - st->since;
         if (gone > 0.2) p->open = false;   /* a short grace period lets the pointer cross the gap */
         else cui__wakeup_after(ui, (float)(0.2 - gone) + 0.01f);
     }

@@ -447,7 +447,7 @@ cui_hover_card(ui, "grace", .width = 300) {
 
 Attaches to the previous component. It opens after the pointer rests there for `delay` seconds (0.45) and stays open while the pointer is over the anchor or the card, with a short grace period to cross the gap. Options: `placement`, `width`, `delay`.
 
-The block runs only while the card is on screen, and you keep no state. `id` must differ for every card in the same scope. The previous component is the last one that reacts to the pointer, such as a link, a button or a hoverable card. Plain text, a badge and a bare avatar do not, so a card placed after one of them attaches to whatever interactive component came before. A click on the anchor closes the card.
+The block runs only while the card is on screen, and you keep no state. `id` must differ for every card in the same scope. The previous component is the last one that reacts to the pointer, such as a link, a button or a hoverable card. Plain text, a badge and a bare avatar do not, so a card placed after one of them attaches to whatever interactive component came before. A click on the anchor closes the card. If you hold the left mouse button before the card opens, the delay still counts. Once the delay has elapsed, releasing the button over the anchor opens the card.
 
 Keyboard: the card opens on hover and takes no focus, so do not put anything in it that cannot be reached another way.
 
