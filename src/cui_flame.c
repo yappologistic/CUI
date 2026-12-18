@@ -405,6 +405,7 @@ typedef struct {
 
 static int cui__fl_hit(const cui__fl_ctx *c, const cui_flame_view *v, float mx, float my) {
     if (c->n == 0 || c->plot_w <= 0) return -1;
+    if (my < c->body_y - CUI__FL_PADY || my > c->body_y + c->body_h + CUI__FL_PADY) return -1;
     float yy = my - c->body_y + v->scroll;
     if (yy < 0 || mx < c->plot_x - 1 || mx > c->plot_x + c->plot_w + 1) return -1;
     int d = (int)floorf(yy / c->row_h);
@@ -422,6 +423,16 @@ static int cui__fl_hit(const cui__fl_ctx *c, const cui_flame_view *v, float mx, 
     if (k >= lo && t - c->s[k].end <= bd) { bd = t - c->s[k].end; best = k; }
     if (k + 1 < hi && c->s[k + 1].start - t <= bd) best = k + 1;
     return best;
+}
+
+/* time under pointer `mx` across `[plot_x, plot_x + plot_w]`, clamped to `[t0, t1]` */
+static bool cui__fl_hover_time(float mx, float plot_x, float plot_w, double t0, double t1, double *out) {
+    if (!(plot_w > 0) || !(t1 > t0) || !isfinite(t0) || !isfinite(t1)) return false;
+    double u = CUI_CLAMP((double)(mx - plot_x) / plot_w, 0.0, 1.0);
+    double t = t0 + u * (t1 - t0);
+    if (!isfinite(t)) return false;
+    *out = t;
+    return true;
 }
 
 static void cui__fl_clamp(const cui__fl_ctx *c, cui_flame_view *v, double min_range) {
@@ -837,9 +848,7 @@ cui_flame_result cui_flame_graph_ex(cui_ctx *ui, const char *id_str, const cui_f
     cui_flame_opts d;
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
-    cui_flame_result res;
-    res.selection_changed = res.view_changed = false;
-    res.hovered = res.zoomed = -1;
+    cui_flame_result res = { false, false, -1, -1, false, 0 };
     cui__flf f;
     memset(&f, 0, sizeof f);
     f.ui = ui; f.o = o; f.res = &res;
@@ -885,7 +894,10 @@ cui_flame_result cui_flame_graph_ex(cui_ctx *ui, const char *id_str, const cui_f
 
     /* hover */
     f.hov = -1;
-    if (f.has_data && f.has_rect && f.bi.hovered && st->mode != FL_PAN && cui__rect_contains(f.R, f.mx, f.my)) f.hov = cui__fl_hit(&f.c, v, f.mx, f.my);
+    if (f.has_data && f.has_rect && f.bi.hovered && st->mode != FL_PAN && cui__rect_contains(f.R, f.mx, f.my)) {
+        f.hov = cui__fl_hit(&f.c, v, f.mx, f.my);
+        res.has_hover_time = cui__fl_hover_time(f.mx, f.c.plot_x, f.c.plot_w, v->start, v->end, &res.hover_time);
+    }
     res.hovered = f.hov;
     res.selection_changed = *sel != sel_before;
     res.view_changed = v->start != b0 || v->end != b1 || v->scroll != bs;
@@ -1368,6 +1380,7 @@ static int cui__tr_track_of(const cui__tr_ctx *c, int row, int *depth) {
 /* the span under a point in the plot, or -1; *track gets the track under the point */
 static int cui__tr_hit(const cui__tr_ctx *c, const cui_trace_view *v, float mx, float my, int *track) {
     *track = -1;
+    if (my < c->body_y - CUI__FL_PADY || my > c->body_y + c->body_h + CUI__FL_PADY) return -1;
     float yy = my - c->body_y + v->scroll;
     if (yy < 0) return -1;
     int row = (int)floorf(yy / c->row_h), d;
@@ -2010,7 +2023,7 @@ cui_trace_result cui_trace_view_ex(cui_ctx *ui, const char *id_str, cui_trace_tr
     cui_trace_opts d;
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
-    cui_trace_result res = { false, false, -1, -1 };
+    cui_trace_result res = { false, false, -1, -1, -1, false, 0 };
     cui__trf f;
     memset(&f, 0, sizeof f);
     f.ui = ui; f.o = o; f.res = &res;
@@ -2054,10 +2067,14 @@ cui_trace_result cui_trace_view_ex(cui_ctx *ui, const char *id_str, cui_trace_tr
     }
     if (*sel >= c->n) *sel = -1;
     f.hov = -1; f.hov_track = -1;
-    if (f.has_rect && f.bi.hovered && st->mode != TR_PAN && cui__rect_contains(f.R, f.mx, f.my))
+    if (f.has_rect && f.bi.hovered && st->mode != TR_PAN && cui__rect_contains(f.R, f.mx, f.my)) {
         f.hov = cui__tr_hit(c, v, f.mx, f.my, &f.hov_track);
+        if (c->n > 0 && f.mx >= f.R.x + c->gutter)
+            res.has_hover_time = cui__fl_hover_time(f.mx, c->plot_x, c->plot_w, v->start, v->end, &res.hover_time);
+    }
     if (f.hov >= 0 && c->tracks[c->s[f.hov].track].collapsed && c->s[f.hov].depth > 0) f.hov = -1;
     res.hovered = f.hov;
+    res.hovered_track = f.hov_track;
     res.selection_changed = *sel != sel_before;
     res.view_changed = v->start != b0 || v->end != b1 || v->scroll != bs ||
                        v->mark_start != mark0 || v->mark_end != mark1;

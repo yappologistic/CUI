@@ -2229,6 +2229,142 @@ static void test_random2(void) {
     CHECK(frames == 12 * 700);
 }
 
+typedef struct {
+    cui_trace_track tracks[8];
+    int nt;
+    cui_trace_span *s; int n;
+    cui_trace_view view;
+    cui_trace_result r;
+    int sel;
+} tr_hov_ctx;
+static void build_tr_hov(cui_ctx *ui, void *u) {
+    tr_hov_ctx *c = u;
+    c->r = cui_trace_view(ui, "trace-hov", c->tracks, c->nt, c->s, c->n, &c->view, &c->sel, .width = CUI_PX(800), .height = 120);
+}
+typedef struct {
+    cui_flame_span *s; int n;
+    cui_flame_view view;
+    cui_flame_result r;
+    int sel;
+    double min_range;
+} fl_hov_ctx;
+static void build_fl_hov(cui_ctx *ui, void *u) {
+    fl_hov_ctx *c = u;
+    c->r = cui_flame_graph(ui, "flame-hov", c->s, c->n, &c->view, &c->sel, .width = CUI_PX(800), .height = 120, .min_range = c->min_range);
+}
+static void test_trace_flame_hover_info(void) {
+    printf("trace and flame: hovered_track, has_hover_time, hover_time (gutter, empty, span, ruler, pan, extreme)\n");
+    static cui_trace_span tsp[] = {
+        { "Main", 0.0, 4.0, 0, 0 }, { "Worker", 0.0, 2.0, 1, 0 }, { "Tail", 9.0, 10.0, 0, 0 },
+    };
+    cui_trace_sort(tsp, 3);
+    tr_hov_ctx tc;
+    memset(&tc, 0, sizeof tc);
+    tc.nt = 8;
+    for (int i = 0; i < tc.nt; i++) tc.tracks[i].name = i == 0 ? "Lane 0" : (i == 1 ? "Lane 1" : "Extra");
+    tc.s = tsp; tc.n = 3; tc.sel = -1;
+    cui_ctx *ui = new_ctx(900, 400);
+    run(ui, build_tr_hov, &tc, 3);
+    cui_id tid = cui_make_id(ui, "trace-hov");
+    cui_rect tr = cui_get_rect(ui, tid);
+    cui_rect s0 = cui_trace_span_rect(ui, tid, &tsp[0]);
+    cui_rect s1 = cui_trace_span_rect(ui, tid, &tsp[2]);
+    /* Outside panel */
+    move(ui, build_tr_hov, &tc, tr.x + tr.w + 20, tr.y + tr.h + 20);
+    CHECK(tc.r.hovered == -1 && tc.r.hovered_track == -1 && !tc.r.has_hover_time && tc.r.hover_time == 0);
+    /* Over gutter on lane 0 and lane 1 */
+    move(ui, build_tr_hov, &tc, tr.x + 40, s0.y + s0.h * 0.5f);
+    CHECK(tc.r.hovered == -1 && tc.r.hovered_track == 0 && !tc.r.has_hover_time && tc.r.hover_time == 0);
+    move(ui, build_tr_hov, &tc, tr.x + 40, s1.y + s1.h * 0.5f);
+    CHECK(tc.r.hovered == -1 && tc.r.hovered_track == 1 && !tc.r.has_hover_time && tc.r.hover_time == 0);
+    /* Over empty plot space in lane 1 at t = 5.0 (midway across 0..10) */
+    float plot_x = tr.x + 150.0f + 8.0f;
+    float plot_w = tr.w - 150.0f - 1.0f - 16.0f;
+    move(ui, build_tr_hov, &tc, plot_x + plot_w * 0.5f, s1.y + s1.h * 0.5f);
+    CHECK(tc.r.hovered == -1 && tc.r.hovered_track == 1 && tc.r.has_hover_time && fabs(tc.r.hover_time - 5.0) < 0.05);
+    /* Over span 0 in lane 0 at t = 2.0 */
+    move(ui, build_tr_hov, &tc, plot_x + plot_w * 0.2f, s0.y + s0.h * 0.5f);
+    CHECK(tc.r.hovered == 0 && tc.r.hovered_track == 0 && tc.r.has_hover_time && fabs(tc.r.hover_time - 2.0) < 0.05);
+    /* Scrolled down, pointer over ruler: time is reported, but no scrolled-off track/span is hit */
+    tc.view.scroll = 40.0f;
+    run(ui, build_tr_hov, &tc, 1);
+    move(ui, build_tr_hov, &tc, plot_x + plot_w * 0.5f, tr.y + 10.0f);
+    CHECK(tc.r.hovered == -1 && tc.r.hovered_track == -1 && tc.r.has_hover_time && fabs(tc.r.hover_time - 5.0) < 0.05);
+    tc.view.scroll = 0;
+    run(ui, build_tr_hov, &tc, 1);
+    /* While panning: hovered, hovered_track, and has_hover_time are cleared */
+    move(ui, build_tr_hov, &tc, plot_x + plot_w * 0.5f, s1.y + s1.h * 0.5f);
+    cui_input_mouse_button(ui, 0, true);
+    run(ui, build_tr_hov, &tc, 1);
+    cui_input_mouse_move(ui, plot_x + plot_w * 0.5f + 25.0f, s1.y + s1.h * 0.5f);
+    run(ui, build_tr_hov, &tc, 1);
+    CHECK(tc.r.hovered == -1 && tc.r.hovered_track == -1 && !tc.r.has_hover_time && tc.r.hover_time == 0);
+    cui_input_mouse_button(ui, 0, false);
+    run(ui, build_tr_hov, &tc, 1);
+    /* Empty spans: no hover_time, but lane hover in gutter still works */
+    tc.s = NULL; tc.n = 0;
+    run(ui, build_tr_hov, &tc, 2);
+    move(ui, build_tr_hov, &tc, plot_x + plot_w * 0.5f, s0.y + s0.h * 0.5f);
+    CHECK(!tc.r.has_hover_time && tc.r.hover_time == 0 && tc.r.hovered_track == 0);
+    /* Extreme timestamp range near 1e9 with 1e-6 span */
+    static cui_trace_span tsp_hi[] = { { "Tick", 1e9, 1e9 + 1e-6, 0, 0 } };
+    tc.s = tsp_hi; tc.n = 1; tc.view.start = 0; tc.view.end = 0;
+    run(ui, build_tr_hov, &tc, 2);
+    move(ui, build_tr_hov, &tc, plot_x + plot_w * 0.5f, s0.y + s0.h * 0.5f);
+    CHECK(tc.r.has_hover_time && fabs(tc.r.hover_time - (1e9 + 0.5e-6)) < 2e-8);
+
+    /* Flame graph */
+    static cui_flame_span fsp[] = {
+        { "Root", 0.0, 4.0, 0 }, { "Tail", 8.0, 10.0, 0 },
+        { "D1", 0.0, 4.0, 1 }, { "D2", 0.0, 4.0, 2 }, { "D3", 0.0, 4.0, 3 }, { "D4", 0.0, 4.0, 4 }, { "D5", 0.0, 4.0, 5 },
+    };
+    cui_flame_sort(fsp, 7);
+    fl_hov_ctx fc;
+    memset(&fc, 0, sizeof fc);
+    fc.s = fsp; fc.n = 7; fc.sel = -1;
+    run(ui, build_fl_hov, &fc, 3);
+    cui_id fid = cui_make_id(ui, "flame-hov");
+    cui_rect fr = cui_get_rect(ui, fid);
+    cui_rect fs0 = cui_flame_span_rect(ui, fid, &fsp[0]);
+    float fpx = fr.x + 8.0f, fpw = fr.w - 16.0f;
+    /* Outside panel */
+    move(ui, build_fl_hov, &fc, fr.x + fr.w + 20, fr.y + fr.h + 20);
+    CHECK(fc.r.hovered == -1 && !fc.r.has_hover_time && fc.r.hover_time == 0);
+    /* Empty space between spans at t = 6.0 */
+    move(ui, build_fl_hov, &fc, fpx + fpw * 0.6f, fs0.y + fs0.h * 0.5f);
+    CHECK(fc.r.hovered == -1 && fc.r.has_hover_time && fabs(fc.r.hover_time - 6.0) < 0.05);
+    /* On span 0 at t = 2.0 */
+    move(ui, build_fl_hov, &fc, fpx + fpw * 0.2f, fs0.y + fs0.h * 0.5f);
+    CHECK(fc.r.hovered == 0 && fc.r.has_hover_time && fabs(fc.r.hover_time - 2.0) < 0.05);
+    /* Scrolled down, pointer over ruler: time is reported, no scrolled-off span is hit */
+    fc.view.scroll = 40.0f;
+    run(ui, build_fl_hov, &fc, 1);
+    move(ui, build_fl_hov, &fc, fpx + fpw * 0.2f, fr.y + 10.0f);
+    CHECK(fc.r.hovered == -1 && fc.r.has_hover_time && fabs(fc.r.hover_time - 2.0) < 0.05);
+    fc.view.scroll = 0;
+    run(ui, build_fl_hov, &fc, 1);
+    /* While panning */
+    cui_input_mouse_button(ui, 0, true);
+    run(ui, build_fl_hov, &fc, 1);
+    cui_input_mouse_move(ui, fpx + fpw * 0.2f + 25.0f, fs0.y + fs0.h * 0.5f);
+    run(ui, build_fl_hov, &fc, 1);
+    CHECK(fc.r.hovered == -1 && !fc.r.has_hover_time && fc.r.hover_time == 0);
+    cui_input_mouse_button(ui, 0, false);
+    run(ui, build_fl_hov, &fc, 1);
+    /* Empty flame graph */
+    fc.s = NULL; fc.n = 0;
+    run(ui, build_fl_hov, &fc, 2);
+    move(ui, build_fl_hov, &fc, fpx + fpw * 0.5f, fs0.y + fs0.h * 0.5f);
+    CHECK(fc.r.hovered == -1 && !fc.r.has_hover_time && fc.r.hover_time == 0);
+    /* Extreme timestamp range near 1e9 with 1e-6 span */
+    static cui_flame_span fsp_hi[] = { { "Tick", 1e9, 1e9 + 1e-6, 0 } };
+    fc.s = fsp_hi; fc.n = 1; fc.view.start = 0; fc.view.end = 0; fc.min_range = 1e-9;
+    run(ui, build_fl_hov, &fc, 2);
+    move(ui, build_fl_hov, &fc, fpx + fpw * 0.5f, fs0.y + fs0.h * 0.5f);
+    CHECK(fc.r.has_hover_time && fabs(fc.r.hover_time - (1e9 + 0.5e-6)) < 2e-8);
+    cui_destroy(ui);
+}
+
 int main(void) {
     g_sw = cui_sw_create();
     test_cron();
@@ -2250,6 +2386,7 @@ int main(void) {
     test_trace_links_move();
     test_time_ruler();
     test_trace_wheel_scroll_zoom();
+    test_trace_flame_hover_info();
     test_random();
     test_regex();
     test_regex_noncapture();
