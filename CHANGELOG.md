@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_trace_opts.gutter_width` sets the trace viewer's lane-name column width in points, clamped to leave room for the plot; zero keeps the default 150 points (96 below 560 wide). See [Trace viewer](docs/components-more.md#trace-viewer).
 - A worker can call `cui_app_wake(app)` after publishing a result. The loop can sleep between results without polling. See [Other threads](docs/apps.md#other-threads) ([#197](https://github.com/yappologistic/CUI/issues/197)).
 - `cui_image_load_memory(ui, data, size, &w, &h)` makes a texture from the bytes of a PNG or JPEG file in memory, as `cui_image_load` does from a path, so an app that downloaded an image doesn't have to write it to disk first. It reads the formats `cui_image_load` reads and returns 0 when the bytes aren't one of them. See [Image](docs/components.md#image) ([#196](https://github.com/yappologistic/CUI/pull/196)).
 - `cui_app_set_live_frame(app, frame, user)` gives the loop form the smooth live resizing of the callback form: while the user drags the window's edge on Windows and macOS, CUI calls `frame` to draw each new size instead of stretching the last frame. See [Two ways to run](docs/apps.md#two-ways-to-run).

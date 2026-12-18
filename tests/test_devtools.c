@@ -2229,6 +2229,96 @@ static void test_random2(void) {
     CHECK(frames == 12 * 700);
 }
 
+typedef struct {
+    cui_trace_track tracks[2];
+    cui_trace_span *s; int n;
+    cui_trace_view view;
+    cui_trace_result r;
+    int sel;
+    float panel_w;
+    float gutter_w;
+} tr_gutter_ctx;
+static void build_tr_gutter(cui_ctx *ui, void *u) {
+    tr_gutter_ctx *c = u;
+    c->r = cui_trace_view(ui, "trace-gutter", c->tracks, 2, c->s, c->n, &c->view, &c->sel,
+                          .width = CUI_PX(c->panel_w), .height = 220, .gutter_width = c->gutter_w);
+}
+static void test_trace_gutter_width(void) {
+    printf("trace viewer: configurable gutter_width, clamping, folding, and resize consistency\n");
+    static cui_trace_span sp[] = {
+        { "Root", 0.0, 10.0, 0, 0 }, { "Child", 1.0, 5.0, 0, 1 }, { "Other", 0.0, 10.0, 1, 0 },
+    };
+    cui_trace_sort(sp, 3);
+    tr_gutter_ctx c;
+    memset(&c, 0, sizeof c);
+    c.tracks[0].name = "session-with-a-long-descriptive-name";
+    c.tracks[1].name = "worker-lane";
+    c.s = sp; c.n = 3; c.sel = -1;
+    c.panel_w = 900; c.gutter_w = 0;
+    cui_ctx *ui = new_ctx(960, 400);
+    run(ui, build_tr_gutter, &c, 3);
+    cui_id id = cui_make_id(ui, "trace-gutter");
+    cui_rect tr_rect = cui_get_rect(ui, id);
+    cui_rect sr_def = cui_trace_span_rect(ui, id, &sp[0]);
+    CHECK(fabsf(sr_def.x - (tr_rect.x + 150.0f + 8.0f)) < 0.1f);
+    /* Narrow panel with default 0 uses 96 pt gutter */
+    c.panel_w = 480;
+    run(ui, build_tr_gutter, &c, 2);
+    tr_rect = cui_get_rect(ui, id);
+    cui_rect sr_narrow = cui_trace_span_rect(ui, id, &sp[0]);
+    CHECK(fabsf(sr_narrow.x - (tr_rect.x + 96.0f + 8.0f)) < 0.1f);
+    /* Custom 260 pt gutter shifts plot right and widens the clickable fold gutter */
+    c.panel_w = 900; c.gutter_w = 260;
+    run(ui, build_tr_gutter, &c, 2);
+    tr_rect = cui_get_rect(ui, id);
+    cui_rect sr_wide = cui_trace_span_rect(ui, id, &sp[0]);
+    CHECK(fabsf(sr_wide.x - (tr_rect.x + 260.0f + 8.0f)) < 0.1f);
+    CHECK(!c.tracks[0].collapsed);
+    click(ui, build_tr_gutter, &c, tr_rect.x + 220.0f, sr_wide.y + sr_wide.h * 0.5f);
+    CHECK(c.tracks[0].collapsed);
+    click(ui, build_tr_gutter, &c, tr_rect.x + 220.0f, sr_wide.y + sr_wide.h * 0.5f);
+    CHECK(!c.tracks[0].collapsed);
+    /* Too narrow clamps up to 48; too wide clamps to panel_w - 80; very narrow panel clamps to half */
+    c.gutter_w = 12;
+    run(ui, build_tr_gutter, &c, 2);
+    CHECK(fabsf(cui_trace_span_rect(ui, id, &sp[0]).x - (tr_rect.x + 48.0f + 8.0f)) < 0.1f);
+    c.gutter_w = 10000;
+    run(ui, build_tr_gutter, &c, 2);
+    CHECK(fabsf(cui_trace_span_rect(ui, id, &sp[0]).x - (tr_rect.x + 820.0f + 8.0f)) < 0.1f);
+    c.panel_w = 120; c.gutter_w = 260;
+    run(ui, build_tr_gutter, &c, 2);
+    tr_rect = cui_get_rect(ui, id);
+    CHECK(fabsf(cui_trace_span_rect(ui, id, &sp[0]).x - (tr_rect.x + 60.0f + 8.0f)) < 0.1f);
+    /* Non-positive and non-finite requests fall back to the responsive default */
+    c.panel_w = 900;
+    const float bad[] = { -20.0f, (float)NAN, (float)INFINITY, -(float)INFINITY };
+    for (int i = 0; i < 4; i++) {
+        c.gutter_w = bad[i];
+        run(ui, build_tr_gutter, &c, 2);
+        tr_rect = cui_get_rect(ui, id);
+        CHECK(fabsf(cui_trace_span_rect(ui, id, &sp[0]).x - (tr_rect.x + 150.0f + 8.0f)) < 0.1f);
+    }
+    /* Paint-vs-build consistency: resizing from 900 to 300 in one frame immediately clamps to 220
+     * and draws the same vertices as the following steady frame. */
+    c.panel_w = 900; c.gutter_w = 260;
+    run(ui, build_tr_gutter, &c, 2);
+    c.panel_w = 300;
+    run(ui, build_tr_gutter, &c, 1);
+    tr_rect = cui_get_rect(ui, id);
+    CHECK(fabsf(cui_trace_span_rect(ui, id, &sp[0]).x - (tr_rect.x + 220.0f + 8.0f)) < 0.1f);
+    enum { CAP = 40000 };
+    cui_vec2 *resized = malloc(sizeof *resized * CAP), *steady = malloc(sizeof *steady * CAP);
+    int n_resized = trm_vertices(ui, resized, CAP);
+    run(ui, build_tr_gutter, &c, 1);
+    int n_steady = trm_vertices(ui, steady, CAP);
+    bool same = n_resized == n_steady && n_resized <= CAP;
+    for (int i = 0; same && i < n_resized; i++)
+        same = fabsf(resized[i].x - steady[i].x) < 0.01f && fabsf(resized[i].y - steady[i].y) < 0.01f;
+    CHECK(same);
+    free(resized); free(steady);
+    cui_destroy(ui);
+}
+
 int main(void) {
     g_sw = cui_sw_create();
     test_cron();
@@ -2250,6 +2340,7 @@ int main(void) {
     test_trace_links_move();
     test_time_ruler();
     test_trace_wheel_scroll_zoom();
+    test_trace_gutter_width();
     test_random();
     test_regex();
     test_regex_noncapture();

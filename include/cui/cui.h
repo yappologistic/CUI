@@ -4800,6 +4800,7 @@ typedef struct cui_trace_opts {
     double clock_epoch;              /* nonzero: span time 0 is this Unix time (seconds) and the ruler reads the local clock -
                                         "14:00", "Sat, Nov 15" - on whole clock steps, where it counts durations otherwise */
     bool utc;                        /* with `clock_epoch`: the ruler reads UTC instead of local time */
+    float gutter_width;              /* lane-name column width in points; 0: 150 (96 below 560 wide), clamped to leave room for the plot */
 } cui_trace_opts;
 typedef struct cui_trace_result {
     bool selection_changed;    /* `*selected` changed this frame (click or keys) */

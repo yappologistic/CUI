@@ -1248,6 +1248,16 @@ cui_waterfall_result cui_waterfall_ex(cui_ctx *ui, const char *id_str, const cui
 #define CUI__TR_NARROW 560.0f
 #define CUI__TR_MARKS  18.0f     /* the markers' strip under the ruler */
 
+/* lane-name gutter width for a panel of width `panel_w`; 0 uses the responsive default */
+static float cui__tr_gutter_for(float panel_w, float req) {
+    if (isfinite(req) && req > 0) {
+        if (!(panel_w > 0)) return CUI_MAX(48.0f, req);
+        float max_g = panel_w < 160.0f ? panel_w * 0.5f : panel_w - 80.0f;
+        return CUI_CLAMP(req, CUI_MIN(48.0f, max_g), max_g);
+    }
+    return panel_w > 0 && panel_w < CUI__TR_NARROW ? CUI__TR_GUTTER_NARROW : CUI__TR_GUTTER;
+}
+
 enum { TR_IDLE = 0, TR_PRESS, TR_PAN, TR_MEASURE };
 
 typedef struct {
@@ -1435,7 +1445,7 @@ typedef struct {
 typedef struct {
     cui__fl_paint fp;            /* bars, view, rows, as the flame graph paints them */
     cui_id wid;
-    float gutter, marks_h;
+    float gutter_req, marks_h;
     cui__tr_lane *lanes; int nl;
     cui__tr_mark *marks; int nm;
     double mark0, mark1;
@@ -1539,7 +1549,9 @@ static void cui__tr_paint_gutter(cui_ctx *ui, const cui__tr_paint *p, cui_rect g
             cui_draw_polygon(ui, tri, 3, cui_alpha(tc, 0.8f));
         }
         x += 12;
-        cui__draw_text_ellipsis(ui, CUI_FONT_MEDIUM, fs, x, y + (rh - 1 - fh) * 0.5f, g.x + g.w - x - 6, tc, l->name, -1, false);
+        float avail = g.x + g.w - x - 6;
+        if (avail > 0)
+            cui__draw_text_ellipsis(ui, CUI_FONT_MEDIUM, fs, x, y + (rh - 1 - fh) * 0.5f, avail, tc, l->name, -1, false);
     }
 }
 
@@ -1547,7 +1559,7 @@ static void cui__paint_trace(cui_ctx *ui, cui_node *n, void *data) {
     cui__tr_paint *p = data;
     cui__fl_paint *fp = &p->fp;
     cui_rect r = n->rect;
-    float G = p->gutter, rad = ui->theme.radius_panel;
+    float G = cui__tr_gutter_for(r.w, p->gutter_req), rad = ui->theme.radius_panel;
     float head = CUI__FL_RULER + p->marks_h;
     cui_rect plot = { r.x + G, r.y + head + 1, CUI_MAX(0.0f, r.w - G - 1), CUI_MAX(0.0f, r.h - head - 2) };
     if (p->wid) cui__paint_wheel_hit(ui, p->wid, r);
@@ -1943,7 +1955,7 @@ static void cui__trf_build(cui__trf *f, int *node, cui__tr_paint **out) {
     fp->empty = c->n == 0;
     cui__tween(ui, &f->st->fl.focus, f->bi.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
     fp->focus = f->st->fl.focus;
-    p->wid = cui_is_disabled(ui) ? 0 : f->wid; p->gutter = c->gutter; p->marks_h = head - CUI__FL_RULER;
+    p->wid = cui_is_disabled(ui) ? 0 : f->wid; p->gutter_req = o->gutter_width; p->marks_h = head - CUI__FL_RULER;
     p->st = f->st;
     p->mark0 = v->mark_start; p->mark1 = v->mark_end;
     p->hover_lane = f->bi.hovered && f->mx < f->R.x + c->gutter ? f->hov_track : -1;
@@ -2032,7 +2044,7 @@ cui_trace_result cui_trace_view_ex(cui_ctx *ui, const char *id_str, cui_trace_tr
     cui__tr_layout(ui, c, o);
     f.has_rect = cui__has_prev_rect(ui, f.id);
     f.R = cui__prev_rect(ui, f.id);
-    c->gutter = f.has_rect && f.R.w < CUI__TR_NARROW ? CUI__TR_GUTTER_NARROW : CUI__TR_GUTTER;
+    c->gutter = cui__tr_gutter_for(f.has_rect ? f.R.w : 0.0f, o->gutter_width);
     float head = CUI__FL_RULER + (o->marker_count > 0 ? CUI__TR_MARKS : 0);
     c->plot_x = f.R.x + c->gutter + CUI__FL_PADX;
     c->plot_w = f.has_rect ? CUI_MAX(1.0f, f.R.w - c->gutter - 1 - 2 * CUI__FL_PADX) : 600;
