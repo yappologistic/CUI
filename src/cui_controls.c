@@ -558,8 +558,8 @@ static void cui__paint_highlight(cui_ctx *ui, cui_node *n, void *data) {
 }
 
 /* Shared builder for segmented controls and tabs. kind: 0 segmented, 1 tabs underline, 2 tabs pill */
-static bool cui__segments(cui_ctx *ui, const char *id_str, const char *const *items, const char *const *icons, int count,
-                          int *index, int kind, cui_control_size size, bool full_width) {
+static bool cui__segments(cui_ctx *ui, const char *id_str, const char *const *items, const char *const *icons,
+                          const char *const *badges, int count, int *index, int kind, cui_control_size size, bool full_width) {
     if (count <= 0) return false;
     if (count > 32) count = 32;
     cui_id id = cui_make_id(ui, id_str);
@@ -607,12 +607,22 @@ static bool cui__segments(cui_ctx *ui, const char *id_str, const char *const *it
     /* squeezed (a phone): segments drop to 8px side padding before their labels truncate. The row
        keeps asking for its natural width, so it gets the roomy padding back once there is room */
     float seg_pad = kind == 0 ? 14 : 10, natural = 0, lfs = cui__fs(ui, size == CUI_SIZE_SM ? ui->theme.text_sm : ui->theme.text_body);
+    float icon_sz = kind != 0 && size == CUI_SIZE_SM ? 14 : kind != 0 && size == CUI_SIZE_LG ? 18 : 16;
+    float bfs = cui__fs(ui, ui->theme.text_xs);
+    float bh = size == CUI_SIZE_SM ? 16 : size == CUI_SIZE_LG ? 20 : 18;
+    float bpad = size == CUI_SIZE_SM ? 5 : 6;
     bool tight = false;
     if (!full_width && kind != 1) {
         for (int k = 0; k < count; k++) {
-            bool lab = items[k] && cui__display_len(items[k]) > 0, ic = icons && icons[k];
-            float iw = ic ? ceilf(cui__text_width(ui, CUI_FONT_ICONS, 16, icons[k], -1, false) * 4) / 4 + 6 : 0;
-            natural += lab ? 2 * seg_pad + iw + ceilf(cui__text_width(ui, CUI_FONT_MEDIUM, lfs, items[k], cui__display_len(items[k]), false) * 4) / 4 : (kind == 1 ? h : h - (kind == 0 ? 6 : 4));
+            bool lab = items && items[k] && cui__display_len(items[k]) > 0;
+            bool ic = icons && icons[k];
+            bool has_b = badges && badges[k] && badges[k][0] != '\0';
+            float iw = ic ? ceilf(cui__text_width(ui, CUI_FONT_ICONS, icon_sz, icons[k], -1, false) * 4) / 4 : 0;
+            float lw = lab ? ceilf(cui__text_width(ui, CUI_FONT_MEDIUM, lfs, items[k], cui__display_len(items[k]), false) * 4) / 4 : 0;
+            float bw = has_b ? CUI_MAX(bh, ceilf(cui__text_width(ui, CUI_FONT_MEDIUM, bfs, badges[k], -1, true) * 4) / 4 + 2 * bpad) : 0;
+            int parts = (ic ? 1 : 0) + (lab ? 1 : 0) + (has_b ? 1 : 0);
+            float gaps = parts > 1 ? 6.0f * (float)(parts - 1) : 0;
+            natural += (lab || has_b) ? 2 * seg_pad + iw + lw + bw + gaps : (kind == 1 ? h : h - (kind == 0 ? 6 : 4));
         }
         natural += kind == 0 ? 6 : 4 * (float)(count - 1);
         tight = cr.w > 0 && cr.w < natural - 0.5f;
@@ -665,7 +675,8 @@ static bool cui__segments(cui_ctx *ui, const char *id_str, const char *const *it
         in->dir = CUI_ROW; in->align = CUI_ALIGN_CENTER; in->justify = CUI_JUSTIFY_CENTER; in->gap = 6;
         in->h = CUI_PX(kind == 1 ? h : inner_h);
         in->pad[1] = in->pad[3] = tight ? 8 : seg_pad;
-        bool icon_only = icons && icons[k] && (!items[k] || cui__display_len(items[k]) == 0);
+        bool has_badge = badges && badges[k] && badges[k][0] != '\0';
+        bool icon_only = icons && icons[k] && (!items || !items[k] || cui__display_len(items[k]) == 0) && !has_badge;
         if (icon_only) { in->pad[1] = in->pad[3] = 0; in->w = CUI_PX(kind == 1 ? h : inner_h); }   /* square segment */
         if (full_width) in->w = CUI_FILL;
         /* segments nest inside the track (3 in), pill tabs stand alone */
@@ -681,8 +692,22 @@ static bool cui__segments(cui_ctx *ui, const char *id_str, const char *const *it
         }
         cui__open(ui, it);
         cui_color fg = sel ? CUI_C(ui, FOREGROUND) : cui_mix(CUI_C(ui, TEXT_SECONDARY), CUI_C(ui, FOREGROUND), st->hover[k] * 0.7f);
-        if (icons && icons[k]) cui__icon_node(ui, icons[k], 16, fg);
-        if (items[k] && cui__display_len(items[k]) > 0) cui__label_text(ui, items[k], CUI_FONT_MEDIUM, cui__fs(ui, size == CUI_SIZE_SM ? ui->theme.text_sm : ui->theme.text_body), fg);
+        if (icons && icons[k]) cui__icon_node(ui, icons[k], icon_sz, fg);
+        if (items && items[k] && cui__display_len(items[k]) > 0) cui__label_text(ui, items[k], CUI_FONT_MEDIUM, lfs, fg);
+        if (has_badge) {
+            int bn = cui__node_new(ui, 0);
+            cui_node *bnode = &ui->nodes[bn];
+            bnode->dir = CUI_ROW; bnode->align = CUI_ALIGN_CENTER; bnode->justify = CUI_JUSTIFY_CENTER;
+            bnode->h = CUI_PX(bh); bnode->min_w = bh;
+            bnode->pad[1] = bnode->pad[3] = bpad;
+            bnode->radius = CUI_CORNERS(bh * 0.5f);
+            bnode->bg = cui_alpha(CUI_C(ui, FOREGROUND), sel ? 0.10f : 0.07f);
+            cui__open(ui, bn);
+            int bt = cui__text_node(ui, badges[k], -1, CUI_FONT_MEDIUM, bfs, sel ? CUI_C(ui, FOREGROUND) : CUI_C(ui, TEXT_SECONDARY), false);
+            ui->nodes[bt].flags |= CUI_NF_TABULAR;
+            ui->nodes[bt].line_height = 1.0f;
+            cui__close(ui);
+        }
         cui__close(ui);
         if (ir[k].focus_visible) {
             ui->nodes[it].flags |= CUI_NF_PAINT_AFTER;
@@ -717,7 +742,7 @@ bool cui_segmented_ex(cui_ctx *ui, const char *id, const char *const *items, int
     cui_segmented_opts d;
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
-    return cui__segments(ui, id, items, o->icons, count, index, 0, o->size, o->full_width);
+    return cui__segments(ui, id, items, o->icons, NULL, count, index, 0, o->size, o->full_width);
 }
 
 /** Scroll a newly selected tab into view once the strip and the tab have been laid out. */
@@ -726,7 +751,7 @@ bool cui_tabs_ex(cui_ctx *ui, const char *id, const char *const *items, int coun
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
     bool pill = o->variant == CUI_TABS_PILL;
-    if (pill && o->full_width) return cui__segments(ui, id, items, o->icons, count, index, 2, CUI_SIZE_MD, true);
+    if (pill && o->full_width) return cui__segments(ui, id, items, o->icons, o->badges, count, index, 2, o->size, true);
     /* Tabs never truncate: when they are wider than their container the
      * strip scrolls sideways, fades at the edge with more, and brings a newly
      * selected tab into view. */
@@ -762,7 +787,7 @@ bool cui_tabs_ex(cui_ctx *ui, const char *id, const char *const *items, int coun
         ui->nodes[col].paint = cui__paint_tab_strip;
         ui->nodes[col].paint_data = sp;
     }
-    bool r = cui__segments(ui, id, items, o->icons, count, index, pill ? 2 : 1, CUI_SIZE_MD, o->full_width);
+    bool r = cui__segments(ui, id, items, o->icons, o->badges, count, index, pill ? 2 : 1, o->size, o->full_width);
     cui__scroll_end_ex(ui);
     return r;
 }

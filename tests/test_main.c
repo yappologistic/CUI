@@ -10221,6 +10221,100 @@ static void test_tabs_initial_reveal(void) {
     CHECK(widened == later);
 }
 
+typedef struct {
+    const char *const *items;
+    const char *const *icons;
+    const char *const *badges;
+    int count, index;
+    cui_tabs_variant variant;
+    cui_control_size size;
+    bool full_width;
+    bool changed;
+} tabs_bs_ctx;
+static void build_tabs_bs(cui_ctx *ui, void *user) {
+    tabs_bs_ctx *t = user;
+    cui_column(ui, .pad = 12, .width = CUI_PX(640)) {
+        t->changed = cui_tabs(ui, "tbs", t->items, t->count, &t->index,
+                              .variant = t->variant, .icons = t->icons,
+                              .full_width = t->full_width, .badges = t->badges, .size = t->size);
+    }
+}
+static void test_tabs_badges_and_size(void) {
+    printf("tabs: size option (SM/MD/LG), badges, empty/NULL entries, icon+badge, click and arrows\n");
+    static const char *const items[] = { "Inbox", "Sent", "Drafts", "Alerts" };
+    static const char *const badges[] = { "12", NULL, "", "99+" };
+    static const char *const empty_badges[] = { NULL, "", NULL, "" };
+    /* Sizes SM < MD < LG in underline, pill, and full-width pill; default 0 == MD */
+    for (int mode = 0; mode < 3; mode++) {
+        cui_tabs_variant var = mode == 0 ? CUI_TABS_UNDERLINE : CUI_TABS_PILL;
+        bool fw = mode == 2;
+        float hs[3] = { 0, 0, 0 };
+        const cui_control_size szs[3] = { CUI_SIZE_SM, CUI_SIZE_MD, CUI_SIZE_LG };
+        for (int s = 0; s < 3; s++) {
+            cui_ctx *ui = new_ctx();
+            cui_set_viewport(ui, 700, 120, 1);
+            tabs_bs_ctx t = { items, NULL, NULL, 4, 0, var, szs[s], fw, false };
+            run(ui, build_tabs_bs, &t, 3);
+            cui_rect r = cui_get_rect(ui, cui_make_id(ui, "tbs"));
+            hs[s] = r.h;
+            cui_destroy(ui);
+        }
+        CHECK(hs[0] > 0 && hs[0] < hs[1] && hs[1] < hs[2]);
+    }
+    /* Badges widen the strip, NULL/"" entries match unbadged hash and width, click and arrows work */
+    for (int var_i = 0; var_i < 2; var_i++) {
+        cui_tabs_variant var = var_i == 0 ? CUI_TABS_UNDERLINE : CUI_TABS_PILL;
+        cui_ctx *ui = new_ctx();
+        cui_set_viewport(ui, 700, 120, 1);
+        tabs_bs_ctx t = { items, NULL, NULL, 4, 0, var, CUI_SIZE_MD, false, false };
+        run(ui, build_tabs_bs, &t, 3);
+        uint32_t h_none = frame_hash(ui);
+        cui_rect r_none = cui_get_rect(ui, cui_make_id(ui, "tbs"));
+        t.badges = empty_badges;
+        run(ui, build_tabs_bs, &t, 2);
+        CHECK(frame_hash(ui) == h_none);
+        CHECK(fabsf(cui_get_rect(ui, cui_make_id(ui, "tbs")).w - r_none.w) < 0.1f);
+        t.badges = badges;
+        run(ui, build_tabs_bs, &t, 3);
+        uint32_t h_badged = frame_hash(ui);
+        cui_rect r_badged = cui_get_rect(ui, cui_make_id(ui, "tbs"));
+        CHECK(h_badged != h_none);
+        CHECK(r_badged.w > r_none.w + 30.0f);
+        /* Click the last tab (with "99+" badge) */
+        click_at(ui, build_tabs_bs, &t, r_badged.x + r_badged.w - 16.0f, r_badged.y + r_badged.h * 0.5f);
+        CHECK(t.index == 3 && t.changed);
+        /* Keyboard arrow navigation on badged tabs (Tab focuses tab 0, Right -> 1, Left -> 0) */
+        cui_destroy(ui);
+        ui = new_ctx();
+        cui_set_viewport(ui, 700, 120, 1);
+        t.index = 0; t.changed = false;
+        run(ui, build_tabs_bs, &t, 3);
+        key(ui, build_tabs_bs, &t, CUI_KEY_TAB, 0);
+        key(ui, build_tabs_bs, &t, CUI_KEY_RIGHT, 0);
+        CHECK(t.index == 1 && t.changed);
+        key(ui, build_tabs_bs, &t, CUI_KEY_LEFT, 0);
+        CHECK(t.index == 0 && t.changed);
+        cui_destroy(ui);
+    }
+    /* Single icon + badge tab with empty label does not collapse to a square; icon-only stays square */
+    {
+        static const char *const blank_item[] = { "" };
+        static const char *const icon_one[] = { CUI_ICON_INBOX };
+        static const char *const badge_one[] = { "42" };
+        cui_ctx *ui = new_ctx();
+        cui_set_viewport(ui, 400, 100, 1);
+        tabs_bs_ctx t = { blank_item, icon_one, NULL, 1, 0, CUI_TABS_PILL, CUI_SIZE_SM, false, false };
+        run(ui, build_tabs_bs, &t, 3);
+        cui_rect r_icon = cui_get_rect(ui, cui_make_id(ui, "tbs"));
+        CHECK(fabsf(r_icon.w - r_icon.h) < 0.1f);
+        t.badges = badge_one;
+        run(ui, build_tabs_bs, &t, 3);
+        cui_rect r_badged = cui_get_rect(ui, cui_make_id(ui, "tbs"));
+        CHECK(r_badged.w > r_badged.h + 15.0f);
+        cui_destroy(ui);
+    }
+}
+
 /** Four tabs make it possible to distinguish a single step from a cascade. */
 static void build_tab_step(cui_ctx *ui, void *user) {
     static const cui_tab_bar_item tabs[] = { { NULL, "Home", 0 }, { NULL, "Search", 0 },
@@ -14382,6 +14476,7 @@ int main(void) {
     test_running_task_motion();
     test_running_job_motion();
     test_tabs_initial_reveal();
+    test_tabs_badges_and_size();
     test_tab_step();
     test_ai();
     test_system_cjk_fallback();
