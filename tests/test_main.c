@@ -13604,6 +13604,104 @@ static void test_sw_incremental(void) {
     free(A); free(B);
 }
 
+static void sb_destroy(void *u, cui_texture t) {
+    (void)u;
+    cui_renderer_iface a = cui_sw_iface(inc_a), b = cui_sw_iface(inc_b);
+    a.texture_destroy(a.user, t);
+    b.texture_destroy(b.user, t);
+}
+typedef struct { int kind; int frame; bool hl; float clip_w; } sb_ctx;
+static void build_sb(cui_ctx *ui, void *u) {
+    sb_ctx *s = u;
+    char buf[96];
+    cui_column(ui, .pad = 8, .gap = 8, .bg = CUI_COLOR_BACKGROUND, .width = CUI_FILL, .height = CUI_FILL) {
+        cui_heading(ui, "Scroll blit", 3);
+        if (s->kind == 3) {
+            cui_box(ui, .border = 1, .radius = 12, .pad = 0, .bg = CUI_COLOR_SURFACE, .clip = true, .width = CUI_FILL, .height = CUI_FILL) {
+                cui_scroll(ui, .id = "list", .pad = 6, .gap = 4, .width = CUI_FILL, .height = CUI_FILL) {
+                    for (int i = 0; i < 60; i++) {
+                        snprintf(buf, sizeof buf, "Card row %d sample text", i);
+                        cui_label(ui, buf);
+                    }
+                }
+            }
+        } else {
+            cui_scroll(ui, .id = "list", .pad = 6, .gap = 4, .width = CUI_FILL, .height = CUI_FILL, .fade_edges = (s->kind == 5)) {
+                for (int i = 0; i < 60; i++) {
+                    bool hl = s->kind == 1 && s->hl && (i % 7) == 2;
+                    cui_row(ui, .gap = 6, .pad = 4, .bg = hl ? CUI_COLOR_ACCENT : (cui_color){ 0 }, .radius = 4) {
+                        snprintf(buf, sizeof buf, "Row %d quick brown fox", i);
+                        cui_label(ui, buf);
+                        if (s->kind == 1 && i == 6) {
+                            snprintf(buf, sizeof buf, "f%d", s->frame);
+                            cui_label(ui, buf);
+                        }
+                        if (s->kind == 2 && (i % 4) == 1) {
+                            cui_box(ui, .width = CUI_PX(s->clip_w), .height = CUI_PX(20), .clip = true) {
+                                cui_label(ui, "WWWWWWWWWWWWWWWWWWWW");
+                            }
+                        }
+                    }
+                }
+            }
+            if (s->kind == 1 || s->kind == 2) cui_secondary(ui, "Footer");
+        }
+    }
+}
+static void test_sw_scroll_blit(void) {
+    printf("software renderer: scroll-blit matches full repaint across scales and content changes\n");
+    static const float scales[] = { 1.0f, 2.0f };
+    int W_log = 400, H_log = 300;
+    for (int si = 0; si < 2; si++) {
+        float sc = scales[si];
+        int W = (int)(W_log * sc), H = (int)(H_log * sc);
+        unsigned char *A = malloc((size_t)W * H * 4);
+        unsigned char *B = malloc((size_t)W * H * 4);
+        CHECK(A && B);
+        for (int kind = 0; kind <= 5; kind++) {
+            if (kind == 5 && si > 0) continue;
+            inc_a = cui_sw_create(); inc_b = cui_sw_create();
+            cui_sw_set_threads(inc_a, 1);
+            cui_sw_set_threads(inc_b, 1);
+            cui_sw_set_incremental(inc_a, true);
+            cui_renderer_iface r = { NULL, inc_create, inc_update, sb_destroy };
+            cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = r, .theme = CUI_THEME_LIGHT });
+            cui_set_viewport(ui, (float)W_log, (float)H_log, sc);
+            sb_ctx s = { kind, 0, false, 80.0f };
+            cui_input_mouse_move(ui, 200.0f, 150.0f);
+            int mismatches = 0, consec_hints = 0, prev_hinted = 0, any_hints = 0;
+            bool trailing_empty = false;
+            for (int f = 0; f < 120; f++) {
+                s.frame = f;
+                if (kind != 4 && f >= 4 && (f % 8) < 2)
+                    cui_input_scroll(ui, 0, (f % 32) < 20 ? -2.0f : 1.5f);
+                if (kind == 1 && (f % 5) == 0) s.hl = !s.hl;
+                if (kind == 2) s.clip_w = 70.0f + (float)(f % 7) * 6.5f;
+                cui_begin_frame(ui, 1.0f / 60.0f);
+                build_sb(ui, &s);
+                cui_end_frame(ui);
+                const cui_draw_data *dd = cui_get_draw_data(ui);
+                if (dd->command_count > 0 && dd->commands[dd->command_count - 1].index_count == 0)
+                    trailing_empty = true;
+                int hinted = dd->scroll_blit_count > 0 ? 1 : 0;
+                any_hints += hinted;
+                if (hinted && prev_hinted) consec_hints++;
+                prev_hinted = hinted;
+                cui_sw_render(inc_a, dd, A, W, H, W * 4, CUI_SW_RGBA);
+                cui_sw_render(inc_b, dd, B, W, H, W * 4, CUI_SW_RGBA);
+                if (memcmp(A, B, (size_t)W * H * 4) != 0) mismatches++;
+            }
+            CHECK(mismatches == 0);
+            CHECK(!trailing_empty);
+            if (kind == 0) CHECK(consec_hints > 0);
+            if (kind == 4 || kind == 5) CHECK(any_hints == 0);
+            cui_destroy(ui);
+            cui_sw_destroy(inc_a); cui_sw_destroy(inc_b);
+        }
+        free(A); free(B);
+    }
+}
+
 /* ---- software renderer: empty textures and updates that hang over an edge ---- */
 typedef struct { cui_texture empty, quad; } swtex_ctx;
 static void build_swtex(cui_ctx *ui, void *u) {
@@ -14345,6 +14443,7 @@ int main(void) {
     test_atlas_shrink();
     test_atlas_wide_glyph();
     test_sw_incremental();
+    test_sw_scroll_blit();
     test_sw_texture_edges();
     test_emoji_release();
     test_planning();

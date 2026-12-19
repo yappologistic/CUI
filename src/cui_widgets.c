@@ -1200,8 +1200,6 @@ cui_canvas_result cui_canvas_ex(cui_ctx *ui, const char *id_str, cui_size w, cui
 /* Scroll areas                                                             */
 /* ------------------------------------------------------------------------ */
 
-#define CUI__BAR_ZONE 12.0f
-
 /** Open a scroll area and consume only the wheel axes the area can use. */
 int cui__scroll_begin_ex(cui_ctx *ui, cui_id id, const cui_box *box, bool horizontal) {
     cui_scroll_state *st = cui_state(ui, id, sizeof *st);
@@ -1325,7 +1323,7 @@ void cui__paint_scrollbars(cui_ctx *ui, cui_node *n, cui_rect clip) {
         }
     }
     if (max_y > 0.5f) {
-        cui_rect zone = { r.x + r.w - CUI__BAR_ZONE, r.y, CUI__BAR_ZONE, r.h };
+        cui_rect zone = { r.x + r.w - CUI__SCROLLBAR_ZONE, r.y, CUI__SCROLLBAR_ZONE, r.h };
         cui__paint_add_hit(ui, n->id ^ 0x5C5C5C5Cu, cui__rect_intersect(zone, clip), CUI_NF_INTERACTIVE);
         if (st->bar_t > 0.01f) {
             float thumb_h = CUI_MAX(28.0f, r.h * r.h / st->content_h);

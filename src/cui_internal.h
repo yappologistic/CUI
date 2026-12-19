@@ -206,10 +206,14 @@ cui_font cui__resolve_font(cui_ctx *ui, cui_font f);
 /* ---- draw list ---- */
 typedef struct cui_xform { float scale, ox, oy, alpha, tx, ty; } cui_xform;
 
+enum { CUI__MAX_SCROLL_BLITS = 4 };
+#define CUI__SCROLLBAR_ZONE 12.0f
+
 typedef struct cui_draw_list {
     cui_vertex *vtx; int vtx_count, vtx_cap;
     uint32_t *idx; int idx_count, idx_cap;
     cui_draw_cmd *cmd; int cmd_count, cmd_cap;
+    cui_scroll_blit scroll_blits[CUI__MAX_SCROLL_BLITS]; int scroll_blit_count;
     cui_rect clip_stack[64]; int clip_depth;
     int clip_overflow;   /* pushes past the stack's capacity: their pops must not pop a parent */
     cui_xform xform_stack[32]; int xform_depth;
@@ -217,6 +221,7 @@ typedef struct cui_draw_list {
 } cui_draw_list;
 
 void cui__draw_reset(cui_ctx *ui);
+int cui__draw_split(cui_ctx *ui);
 void cui__push_xform(cui_ctx *ui, float scale, float ox, float oy, float alpha, float tx, float ty);
 void cui__pop_xform(cui_ctx *ui);
 void cui__draw_glyph_quad(cui_ctx *ui, float x0, float y0, float x1, float y1,
@@ -376,6 +381,9 @@ typedef struct cui_scroll_state {
     bool hover_bar;
     cui_color fade;             /* edge fade color, alpha 0 for none */
     float laid_y;               /* y when last laid out, which the rectangles of last frame show */
+    float prev_scroll_x, prev_scroll_y;
+    cui_rect prev_rect;
+    bool has_prev;
 } cui_scroll_state;
 
 int cui__node_new(cui_ctx *ui, cui_id id);

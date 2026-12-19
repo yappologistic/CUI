@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_scroll_blit` and the `scroll_blits` and `scroll_blit_count` fields at the end of `cui_draw_data` report vertical scroll areas that moved by whole pixels since the last frame, as optional hints that renderers may ignore. See [Draw data](docs/rendering.md#draw-data) ([#195](https://github.com/yappologistic/CUI/pull/195)).
 - A worker can call `cui_app_wake(app)` after publishing a result. The loop can sleep between results without polling. See [Other threads](docs/apps.md#other-threads) ([#197](https://github.com/yappologistic/CUI/issues/197)).
 - `cui_image_load_memory(ui, data, size, &w, &h)` makes a texture from the bytes of a PNG or JPEG file in memory, as `cui_image_load` does from a path, so an app that downloaded an image doesn't have to write it to disk first. It reads the formats `cui_image_load` reads and returns 0 when the bytes aren't one of them. See [Image](docs/components.md#image) ([#196](https://github.com/yappologistic/CUI/pull/196)).
 - `cui_app_set_live_frame(app, frame, user)` gives the loop form the smooth live resizing of the callback form: while the user drags the window's edge on Windows and macOS, CUI calls `frame` to draw each new size instead of stretching the last frame. See [Two ways to run](docs/apps.md#two-ways-to-run).
@@ -40,6 +41,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Changed
 
+- Vertical scrolling in the incremental software renderer reuses unchanged rows instead of repainting the whole scroll area, repainting only exposed or changed bands. Over 600 wheel-scroll frames in the maintainer's measurements, paint time dropped from 169 ms to 99 ms at scale 1 and from 544 ms to 261 ms at scale 2; the pixels are unchanged ([#195](https://github.com/yappologistic/CUI/pull/195)).
 - Software rendering on Windows renders directly into a persistent 32-bpp DIB section and presents only the damaged rectangle with `BitBlt` + `GdiFlush`, avoiding full-frame copies per frame ([#194](https://github.com/yappologistic/CUI/pull/194)).
 - The software renderer keeps its worker threads between frames, waiting, instead of starting new ones for every part it repaints, and hands out a frame in strips of 16 to 32 rows from a list of the shapes that reach the part. With four threads a full 2560x1600 frame of the Dashboard example takes 4.2 ms instead of 5.4, and a hover frame 1.05 ms instead of 1.57; one thread is unchanged, and the pixels are the same ([#193](https://github.com/yappologistic/CUI/pull/193)).
 - Windows builds that list the source files by hand add `src/platform/cui_win32_composition.c` next to `cui_app_win32.c` ([Without CMake](docs/getting-started.md#without-cmake)); CMake and the single-file build include it ([#176](https://github.com/yappologistic/CUI/pull/176)).

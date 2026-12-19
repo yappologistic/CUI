@@ -5538,6 +5538,18 @@ typedef struct cui_draw_cmd {
     uint32_t index_count;
 } cui_draw_cmd;
 
+/* Optional hint describing a vertical scroll area that moved by whole pixels
+ * since the previous frame. Valid until the next cui_begin_frame. Renderers
+ * may ignore hints and draw `commands` normally; an incremental renderer must
+ * validate the hint before shifting pixels. */
+typedef struct cui_scroll_blit {
+    cui_id id;
+    int x0, y0, x1, y1;         /* half-open [x0, x1) x [y0, y1) clipped viewport, framebuffer pixels */
+    int dy_px;                  /* new_scroll_y - old_scroll_y in framebuffer pixels (positive shifts content up) */
+    int scroll_y_px;            /* current vertical scroll offset in framebuffer pixels */
+    int cmd_first, cmd_last;    /* half-open [cmd_first, cmd_last) range in commands (cmd_last is exclusive) */
+} cui_scroll_blit;
+
 typedef struct cui_draw_data {
     const cui_vertex *vertices;
     int vertex_count;
@@ -5548,6 +5560,8 @@ typedef struct cui_draw_data {
     int width_px, height_px;   /* framebuffer size */
     cui_color clear_color;
     cui_texture font_atlas;
+    const cui_scroll_blit *scroll_blits;
+    int scroll_blit_count;
 } cui_draw_data;
 
 /* Valid after cui_end_frame until the next cui_begin_frame. */

@@ -22,7 +22,7 @@ static cui_draw_cmd *cui__cmd(cui_ctx *ui) {
 
 void cui__draw_reset(cui_ctx *ui) {
     cui_draw_list *dl = &ui->dl;
-    dl->vtx_count = dl->idx_count = dl->cmd_count = 0;
+    dl->vtx_count = dl->idx_count = dl->cmd_count = dl->scroll_blit_count = 0;
     dl->clip_depth = 1;
     dl->clip_overflow = 0;
     cui_rect full = { 0, 0, ui->vw * ui->scale, ui->vh * ui->scale };
@@ -31,6 +31,20 @@ void cui__draw_reset(cui_ctx *ui) {
     cui_xform id = { 1, 0, 0, 1, 0, 0 };
     dl->xform_stack[0] = id;
     dl->cur_tex = 0;
+}
+
+/* Force a fresh draw command boundary so caller command ranges do not merge with neighbors. */
+int cui__draw_split(cui_ctx *ui) {
+    cui_draw_list *dl = &ui->dl;
+    if (dl->cmd_count > 0 && dl->cmd[dl->cmd_count - 1].index_count == 0)
+        return dl->cmd_count - 1;
+    CUI__GROW(ui, dl->cmd, dl->cmd_count, dl->cmd_cap, 1);
+    cui_draw_cmd *c = &dl->cmd[dl->cmd_count++];
+    c->clip = dl->clip_stack[dl->clip_depth - 1];
+    c->texture = dl->cur_tex;
+    c->index_offset = (uint32_t)dl->idx_count;
+    c->index_count = 0;
+    return dl->cmd_count - 1;
 }
 
 /* Composite transform: p' = p * scale + (tx, ty) (stored in ox/oy), alpha. */
