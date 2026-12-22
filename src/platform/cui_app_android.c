@@ -635,7 +635,17 @@ static size_t cui__android_text_chunk(const char *s, size_t n, size_t max) {
     return cut;
 }
 
+/* a composing-span delete holds the rest of the queue until a frame has applied its
+ * backspaces: ui->frame when it was drained */
+static bool cui__android_del_held;
+static uint64_t cui__android_del_frame;
+
 static void cui__android_textq_drain(cui_app *app) {
+    /* the frame-pacing loop calls the wait several times before one frame: returning
+     * after the delete is not enough, the next wait would drain the commit behind it
+     * into the same frame */
+    if (cui__android_del_held && cui__android_del_frame == app->ui->frame) return;
+    cui__android_del_held = false;
     for (;;) {
         /* deferred commit tail: one bounded chunk per frame, serviced even when
          * the ring is empty, so the commit completes without another keystroke */
@@ -755,6 +765,8 @@ static void cui__android_textq_drain(cui_app *app) {
              * editor consumes this frame's keys after it reads the text, so a
              * same-frame commit would land before the deletions ("aa" for "ab"
              * in the one-time-code input) */
+            cui__android_del_held = true;
+            cui__android_del_frame = app->ui->frame;
             free(item);
             return;
         } else if (*item == '\x03') {

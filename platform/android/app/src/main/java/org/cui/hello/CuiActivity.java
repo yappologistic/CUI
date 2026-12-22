@@ -63,6 +63,9 @@ public class CuiActivity extends NativeActivity {
     /* code points the connection had native type for the active composing span in
      * event mode: backspacing past the span start deletes committed text */
     private int composingCp = 0;
+    /* the text of that span, so a new span is compared with what was typed: only the
+     * code points both share at the start are kept */
+    private String composingText = "";
     /* number of the last IME delta forwarded to native; each delta numbers itself and
      * native echoes the highest applied number in its document snapshots, so a
      * snapshot taken before a queued delta applied (older number) is dropped
@@ -221,6 +224,13 @@ public class CuiActivity extends NativeActivity {
             }
         }
 
+        /* event mode: a backspace removed the last code point of the composing span */
+        private void dropComposingTail() {
+            composingCp--;
+            int n = composingText.length();
+            composingText = n > 0 ? composingText.substring(0, composingText.offsetByCodePoints(n, -1)) : "";
+        }
+
         /* ---- seed: one-shot load of the native document on connection create ---- */
 
         void seedFromNative() {
@@ -234,6 +244,7 @@ public class CuiActivity extends NativeActivity {
              * instead of range replaces that only cui__edit_logic applies. */
             mirrorActive = doc != null;
             composingCp = 0;
+            composingText = "";
             if (doc == null) { lastDoc = ""; return; }
             buf.clear();
             buf.append(doc);
@@ -288,6 +299,7 @@ public class CuiActivity extends NativeActivity {
                      * the text being deleted or appended to */
                     carriedCompose = composingCp;
                     composingCp = 0;
+                    composingText = "";
                     mirrorActive = true;
                 }
                 String doc = text == null ? "" : text;
@@ -411,6 +423,7 @@ public class CuiActivity extends NativeActivity {
                  * appends to it ("hel" + "hello" = "helhello") */
                 nativeDeleteSpanCodepoints(composingCp);
                 composingCp = 0;
+                composingText = "";
                 nativeCommitText(text.toString());
                 return true;
             }
@@ -426,19 +439,21 @@ public class CuiActivity extends NativeActivity {
                  * grows by appending (one-time code "a" then "ab") commits only the
                  * new tail: deleting and retyping the whole span doubles undo steps
                  * and, in the same frame as the delete, the OTP input applies the
-                 * text before the backspace (aa for ab). A rewritten span deletes
-                 * what the old one typed and commits the new one */
+                 * text before the backspace (aa for ab). A rewritten span (autocorrect,
+                 * a suggestion, a Korean syllable that changes as it is composed)
+                 * deletes what differs from the old one and commits the rest: only
+                 * the code points both spans share at the start are kept */
                 String span = text.toString();
                 int keepCp = 0;
                 int keepU = 0;
-                while (keepCp < composingCp && keepU < span.length()) {
-                    int next = keepU + Character.charCount(span.codePointAt(keepU));
-                    if (next > span.length()) break;
-                    keepU = next;
+                while (keepCp < composingCp && keepU < span.length() && keepU < composingText.length()
+                        && span.codePointAt(keepU) == composingText.codePointAt(keepU)) {
+                    keepU += Character.charCount(span.codePointAt(keepU));
                     keepCp++;
                 }
                 if (keepCp < composingCp) nativeDeleteSpanCodepoints(composingCp - keepCp);
-                nativeCommitText(span.substring(keepU));
+                if (keepU < span.length()) nativeCommitText(span.substring(keepU));
+                composingText = span;
                 composingCp = cpCount(span, 0, span.length());
                 return true;
             }
@@ -472,7 +487,7 @@ public class CuiActivity extends NativeActivity {
         public boolean finishComposingText() {
             /* event mode: the span stays typed but is no longer composing, so a
              * later commit must not delete it */
-            if (!mirrorActive) composingCp = 0;
+            if (!mirrorActive) { composingCp = 0; composingText = ""; }
             super.finishComposingText();
             didChangeEditingState(true);
             applyPendingState();
@@ -495,7 +510,7 @@ public class CuiActivity extends NativeActivity {
                 /* the span shrinks with every backspace: a later commit must not
                  * delete text that is no longer composing */
                 for (int i = 0; i < beforeLength; i++) {
-                    if (composingCp > 0) composingCp--;
+                    if (composingCp > 0) dropComposingTail();
                     nativeKeyEvent(KeyEvent.KEYCODE_DEL, 0);
                 }
                 for (int i = 0; i < afterLength; i++)
@@ -524,7 +539,7 @@ public class CuiActivity extends NativeActivity {
                 /* the span shrinks with every backspace: a later commit must not
                  * delete text that is no longer composing */
                 for (int i = 0; i < beforeLength; i++) {
-                    if (composingCp > 0) composingCp--;
+                    if (composingCp > 0) dropComposingTail();
                     nativeKeyEvent(KeyEvent.KEYCODE_DEL, 0);
                 }
                 for (int i = 0; i < afterLength; i++)
@@ -572,7 +587,7 @@ public class CuiActivity extends NativeActivity {
         @Override
         public boolean setSelection(int start, int end) {
             /* event mode: an explicit caret move ends the tracked composing span */
-            if (!mirrorActive && start != end) composingCp = 0;
+            if (!mirrorActive && start != end) { composingCp = 0; composingText = ""; }
             boolean ok = super.setSelection(start, end);
             if (ok && input != null) {
                 Editable buf = getEditable();
