@@ -49,11 +49,13 @@ static void cui__paint_check_box(cui_ctx *ui, cui_node *n, void *data) {
 
 /* A menu row with a checkbox that toggles without closing the menu. */
 static bool cui__check_item(cui_ctx *ui, const char *label, const char *icon, bool checked, int index, cui__menu_nav *nav) {
+    cui__popup_build *b = ui->pb_depth > 0 ? &ui->pb_stack[ui->pb_depth - 1] : NULL;
     if (nav) nav->item_count++;
     cui_id id = cui_make_id(ui, label);
     cui_interact r = cui__interact(ui, id, 0);
     if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
     bool hl = nav && nav->highlight == index;
+    if (nav && nav->reveal && hl && b && b->reveal_id) cui__menu_reveal(ui, b->reveal_id, id);
     float *st = cui_state(ui, id, sizeof(float) * 2);
     cui__tween(ui, &st[0], hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
     cui__tween(ui, &st[1], checked ? 1.0f : 0.0f, CUI__T_STATE);
@@ -166,7 +168,7 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
     cui__focus_ring(ui, field, r.focus_visible ? 1.0f : 0.0f);
     if (col >= 0) cui__close(ui);
     ui->last_id = id;
-    if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true)) {
+    if (cui__popup_begin_ex(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true, false)) {
         bool filtered = false;
         if (o->searchable) {
             cui_input_opts io;
@@ -213,7 +215,11 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
         cui_box sb;
         memset(&sb, 0, sizeof sb);
         sb.max_height = 280;
-        cui__scroll_begin_ex(ui, cui_make_id(ui, "#list"), &sb, false);
+        cui_id scid = cui_make_id(ui, "#list");
+        if (nav->reveal && ui->scroll_target == scid && (ui->scroll_dy != 0 || ui->scroll_dx != 0))
+            nav->reveal = false;
+        ui->pb_stack[ui->pb_depth - 1].reveal_id = scid;
+        cui__scroll_begin_ex(ui, scid, &sb, false);
         ui->nodes[cui__current(ui)].h = CUI_FIT;
         ui->nodes[cui__current(ui)].min_h = 0;
         int index = 0, visible = 0;

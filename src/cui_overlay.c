@@ -36,6 +36,8 @@ void cui__popup_set(cui_ctx *ui, cui_id id, bool open) {
         cui__menu_nav *nav = cui_state(ui, id ^ 0x4E4156u, sizeof *nav);
         nav->highlight = -1;
         nav->keyboard = false;
+        nav->reveal = false;
+        nav->reveal_frame = 0;
     }
     p->open = open;
 }
@@ -99,7 +101,7 @@ static void cui__panel_style(cui_ctx *ui, cui_node *n, float pad) {
 
 /** Begins the panel of popup id beside anchor, handles Escape and presses outside, and opens the
  * block's id scope. Returns false when the popup is closed and has finished its exit. */
-bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu) {
+bool cui__popup_begin_ex(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu, bool menu_scroll) {
     cui_popup *p = cui__popup_get(ui, id, false);
     if (!p) return false;
     p->last_frame = ui->frame;
@@ -136,7 +138,7 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
     if (width > 0) n->w = CUI_PX(width);
     else if (anchor && cui__has_prev_rect(ui, anchor)) n->min_w = cui__prev_rect(ui, anchor).w;
     n->min_w = CUI_MAX(n->min_w, menu ? 180.0f : 0.0f);
-    n->max_h = 420;
+    n->max_h = menu ? CUI_MAX(1.0f, ui->vh - 2.0f * CUI__FLOAT_MARGIN) : 420;
     n->opacity = t;
     n->scale = CUI__ENTER_SCALE + (1.0f - CUI__ENTER_SCALE) * t;
     bool up = placement >= CUI_PLACE_TOP_START && placement <= CUI_PLACE_TOP_END;
@@ -144,6 +146,8 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
     cui__popup_build *b = &ui->pb_stack[ui->pb_depth < 16 ? ui->pb_depth : 15];
     if (ui->pb_depth < 16) ui->pb_depth++;
     b->id = id;
+    b->scroll_id = 0;
+    b->reveal_id = 0;
     b->menu = menu;
     b->item_index = 0;
     b->disabled_pushed = !p->open;
@@ -155,19 +159,63 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
         nav->prev_item_count = nav->item_count;
         nav->item_count = 0;
         if (p->open && cui__popup_is_topmost(ui, p) && nav->prev_item_count > 0) {
-            if (cui_key_pressed(ui, CUI_KEY_DOWN)) { nav->highlight = (nav->highlight + 1) % nav->prev_item_count; nav->keyboard = true; }
-            if (cui_key_pressed(ui, CUI_KEY_UP)) { nav->highlight = nav->highlight <= 0 ? nav->prev_item_count - 1 : nav->highlight - 1; nav->keyboard = true; }
+            if (cui_key_pressed(ui, CUI_KEY_DOWN)) {
+                nav->highlight = (nav->highlight + 1) % nav->prev_item_count;
+                nav->keyboard = true;
+                nav->reveal = true;
+                nav->reveal_frame = ui->frame;
+            }
+            if (cui_key_pressed(ui, CUI_KEY_UP)) {
+                nav->highlight = nav->highlight <= 0 ? nav->prev_item_count - 1 : nav->highlight - 1;
+                nav->keyboard = true;
+                nav->reveal = true;
+                nav->reveal_frame = ui->frame;
+            }
+        }
+        if (menu_scroll) {
+            cui_id sid = id ^ CUI__MENU_SCROLL_SALT;
+            if (nav->reveal && ui->scroll_target == sid && (ui->scroll_dy != 0 || ui->scroll_dx != 0))
+                nav->reveal = false;
+            if (p->open && p->opened_frame == ui->frame) {
+                cui_scroll_state *ss = cui_state(ui, sid, sizeof *ss);
+                memset(ss, 0, sizeof *ss);
+            }
+            cui_box sb;
+            memset(&sb, 0, sizeof sb);
+            sb.width = CUI_FILL;
+            sb.height = CUI_FIT;
+            sb.gap = gap;
+            cui__scroll_begin_ex(ui, sid, &sb, false);
+            b->scroll_id = sid;
+            b->reveal_id = sid;
         }
     }
     return true;
 }
 
+bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu) {
+    return cui__popup_begin_ex(ui, id, anchor, placement, width, pad, gap, menu, menu);
+}
+
 void cui__popup_end(cui_ctx *ui) {
     if (ui->pb_depth <= 0) return;
     cui__popup_build *b = &ui->pb_stack[--ui->pb_depth];
+    if (b->scroll_id) cui__scroll_end_ex(ui);
     cui_pop_id(ui);
     if (b->disabled_pushed) cui_pop_disabled(ui);
     cui__float_end(ui);
+    if (b->menu) {
+        cui__menu_nav *nav = cui_state(ui, b->id ^ 0x4E4156u, sizeof *nav);
+        if (nav->reveal && ui->frame > nav->reveal_frame) nav->reveal = false;
+    }
+}
+
+/* Keep the keyboard-highlighted menu row inside the menu's scroll area. */
+void cui__menu_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id) {
+    if (!scroll_id || !cui__has_prev_rect(ui, scroll_id) || !cui__has_prev_rect(ui, row_id)) return;
+    cui_scroll_state *ss = cui_state(ui, scroll_id, sizeof *ss);
+    if (ss->content_h <= ss->view_h + 0.5f) return;
+    cui__scroll_reveal(ui, scroll_id, row_id);
 }
 
 bool cui_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *o) {
@@ -256,6 +304,7 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
     cui_pop_disabled(ui);
     if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
     bool hl = nav && nav->highlight == index && !disabled;
+    if (nav && nav->reveal && nav->highlight == index && b && b->reveal_id) cui__menu_reveal(ui, b->reveal_id, id);
     cui__item_state *st = cui_state(ui, id, sizeof *st);
     cui__tween(ui, &st->hover, hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
     int i = cui__node_new(ui, id);
@@ -404,7 +453,7 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
     cui_push_id_int(ui, (int)pid);
     cui_id sid = cui_make_id(ui, "#q");
     cui_pop_id(ui);
-    bool building = cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true);
+    bool building = cui__popup_begin_ex(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true, false);
     /* Esc or a click outside closed it just now: refocus before the field is built,
      * because while the list animates out the field is disabled and drops the focus */
     cui__select_refocus(ui, id, sid, p && p->open && o->searchable, disabled);
@@ -430,6 +479,9 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
         sb.height = CUI_FIT;
         sb.max_height = 300;
         cui_id scid = cui_make_id(ui, "#list");
+        if (nav->reveal && ui->scroll_target == scid && (ui->scroll_dy != 0 || ui->scroll_dx != 0))
+            nav->reveal = false;
+        ui->pb_stack[ui->pb_depth - 1].reveal_id = scid;
         cui__scroll_begin_ex(ui, scid, &sb, false);
         ui->nodes[cui__current(ui)].h = CUI_FIT;
         ui->nodes[cui__current(ui)].min_h = 0;

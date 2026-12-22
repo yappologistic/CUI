@@ -825,7 +825,7 @@ static void cui__place(cui_ctx *ui, int i) {
         ss->content_h = n->content_h;
         ss->view_w = n->rect.w;
         ss->view_h = n->rect.h;
-        ss->laid_y = ss->y;
+        ss->laid_y = n->scroll_y;
     }
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) cui__place(ui, c);
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) {
@@ -848,7 +848,7 @@ static cui_rect cui__anchor_rect(cui_ctx *ui, cui_id anchor) {
 
 static void cui__layout_float(cui_ctx *ui, int i) {
     cui_node *n = &ui->nodes[i];
-    float vw = ui->vw, vh = ui->vh, margin = 8;
+    float vw = ui->vw, vh = ui->vh, margin = CUI__FLOAT_MARGIN;
     cui__measure_w(ui, i);
     n = &ui->nodes[i];
     if (n->placement == CUI__PLACE_FULL) n->rect.w = vw;

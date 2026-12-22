@@ -533,6 +533,8 @@ typedef struct cui_toast_item {
 /* Scope stacks used while building one frame (kept per context). */
 typedef struct cui__popup_build {
     cui_id id;
+    cui_id scroll_id;   /* the menu's inner scroll area, or 0 */
+    cui_id reveal_id;   /* an inner scroll area owned by the caller, for keyboard reveal */
     bool disabled_pushed;
     bool menu;
     int item_index;
@@ -801,6 +803,7 @@ void cui__spinner_node(cui_ctx *ui, float size, cui_color c);   /* the arc spinn
 void cui__overlay_end_frame(cui_ctx *ui);
 float cui__control_height(cui_ctx *ui, cui_control_size s);
 cui_popup *cui__popup_get(cui_ctx *ui, cui_id id, bool create);
+bool cui__popup_begin_ex(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu, bool menu_scroll);
 bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu);
 void cui__popup_end(cui_ctx *ui);
 void cui__popup_set(cui_ctx *ui, cui_id id, bool open);
@@ -814,7 +817,11 @@ enum { CUI__GRAB_LEFT = 1, CUI__GRAB_RIGHT = 2, CUI__GRAB_TOP = 4, CUI__GRAB_BOT
 int cui__grab_edges(cui_rect r, float x, float y, float in, float out);
 /* a dashed rounded rectangle, the dashes continuing round the corners (cui_pickers.c: the dropzone, gantt plans) */
 void cui__draw_dashed_rrect(cui_ctx *ui, cui_rect r, float rad, cui_color c, float th, float dash, float gap);
-typedef struct { int highlight; int item_count; int prev_item_count; bool keyboard; } cui__menu_nav;
+typedef struct { int highlight; int item_count; int prev_item_count; bool keyboard; bool reveal; uint64_t reveal_frame; } cui__menu_nav;
+/* outer margin kept between a floating layer and the window edges */
+#define CUI__FLOAT_MARGIN 8.0f
+/* salt for the scroll area that holds a menu popup's rows */
+#define CUI__MENU_SCROLL_SALT 0x4D454E55u
 typedef struct { cui_color bg, bg_hover, bg_press, fg, border, border_hover; } cui__btn_colors;
 cui__btn_colors cui__button_colors(cui_ctx *ui, cui_button_variant v, bool selected);
 bool cui__icon_button_id(cui_ctx *ui, cui_id id, const char *icon, const cui_button_opts *o);
@@ -894,6 +901,7 @@ bool cui__grid_row_pressed(cui_ctx *ui, cui_mouse_button button);
 cui_color cui__backdrop(cui_ctx *ui);
 
 void cui__paint_scrollbars(cui_ctx *ui, cui_node *n, cui_rect clip);
+void cui__menu_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id);
 void cui__paint_nav_highlight(cui_ctx *ui, cui_node *n, void *data);
 void cui__paint_focus_ring_node(cui_ctx *ui, cui_node *n, void *data);
 void cui__paint_sheen(cui_ctx *ui, cui_node *n, void *data);   /* data: float strength or NULL */
