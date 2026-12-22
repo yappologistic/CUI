@@ -59,6 +59,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Menus grow with their contents up to the space inside the window margins instead of stopping at 420 points, and scroll inside the panel when the rows are taller. The wheel scrolls a long menu, Up and Down keep the highlighted row in view, and short menus keep their content-sized panel and existing spacing.
 - Web preview: the demo apps run in the software renderer again, which the page also uses where WebGL2 is missing. A preview painted before the app had built its first frame, and the page showed an `IndexSizeError` instead of the app ([#228](https://github.com/yappologistic/CUI/pull/228)).
 - Windows drawn by the software renderer, and OpenGL windows with `no_vsync`, build their first frame right away. They waited one refresh period first, about 17 ms at 60 Hz ([#233](https://github.com/yappologistic/CUI/pull/233)).
 - Input hook: a text event no longer carries ASCII control characters (below 32, and 127). On X11 and Wayland, Enter, Tab, Backspace, Escape and Delete also reached a hook set with `cui_set_input_hook` as the text `"\r"`, `"\t"`, `"\b"`, `"\x1b"` and `"\x7f"`, right after their key event, and Android could send some of them; Windows, macOS, SDL, GLFW and the web did not. A hook that acted on that text should act on the key event instead. Text fields always left these characters out ([#237](https://github.com/yappologistic/CUI/pull/237)).

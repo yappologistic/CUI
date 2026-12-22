@@ -5605,6 +5605,140 @@ static void test_menu(void) {
     cui_destroy(ui);
 }
 
+typedef struct { int count, chosen; cui_id trigger; } menu_scroll_ctx;
+
+static void build_menu_scroll(cui_ctx *ui, void *u) {
+    menu_scroll_ctx *m = u;
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_RGB(0xC81EA0), .pad = 20) {
+        cui_menu(ui, "Actions") {
+            for (int k = 0; k < m->count; k++) {
+                char label[32];
+                snprintf(label, sizeof label, "Item %03d", k);
+                if (cui_menu_item(ui, label)) m->chosen = k;
+            }
+        }
+        m->trigger = cui_last_id(ui);
+    }
+}
+
+static cui_id menu_scroll_item(cui_ctx *ui, int k) {
+    char label[32];
+    snprintf(label, sizeof label, "Item %03d", k);
+    cui_push_id_int(ui, (int)(cui_make_id(ui, "Actions") ^ 0x3E40u));
+    cui_id id = cui_make_id(ui, label);
+    cui_pop_id(ui);
+    return id;
+}
+
+static void test_menu_scroll(void) {
+    printf("overlays: long menus grow to the window and scroll inside the panel\n");
+    cui_ctx *ui = new_ctx();
+    menu_scroll_ctx m = { .count = 40, .chosen = -1 };
+    cui_id pid = cui_make_id(ui, "Actions") ^ 0x3E40u;
+    run(ui, build_menu_scroll, &m, 2);
+    cui_rect tr = rect_of(ui, m.trigger);
+    click_at(ui, build_menu_scroll, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_rect panel = rect_of(ui, pid);
+    CHECK(panel.h <= 600 - 16 + 0.5f);
+    CHECK(panel.h > 500);
+    CHECK(panel.y >= 8 - 0.5f && panel.y + panel.h <= 600 - 8 + 0.5f);
+    cui_rect row20 = rect_of(ui, menu_scroll_item(ui, 20));
+    cui_rect last = rect_of(ui, menu_scroll_item(ui, 39));
+    CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 0)).y, panel.y + 6, 0.6f);
+    CHECK(row20.y > panel.y + panel.h);
+    CHECK(last.y > panel.y + panel.h);
+    /* the wheel moves rows inside the panel */
+    cui_input_mouse_move(ui, panel.x + 40, panel.y + 100);
+    run(ui, build_menu_scroll, &m, 2);
+    cui_input_scroll(ui, 0, -2);
+    run(ui, build_menu_scroll, &m, 2);
+    CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 20)).y, row20.y - 88, 0.6f);
+    /* wheel to the end: the last row lands inside the panel */
+    cui_input_scroll(ui, 0, -10000);
+    run(ui, build_menu_scroll, &m, 2);
+    cui_rect last_at_end = rect_of(ui, menu_scroll_item(ui, 39));
+    CHECK(last_at_end.y >= panel.y + 6 - 0.5f && last_at_end.y + last_at_end.h <= panel.y + panel.h - 6 + 0.5f);
+    CHECK_NEAR(last_at_end.y + last_at_end.h, panel.y + panel.h - 6, 0.6f);
+    /* and back to the top */
+    cui_input_scroll(ui, 0, 10000);
+    run(ui, build_menu_scroll, &m, 2);
+    CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 0)).y, panel.y + 6, 0.6f);
+    /* clicking after a wheel scroll picks the row now under the pointer */
+    cui_input_scroll(ui, 0, -2);
+    run(ui, build_menu_scroll, &m, 2);
+    int expected = -1;
+    for (int k = 0; k < m.count; k++) {
+        cui_rect r = rect_of(ui, menu_scroll_item(ui, k));
+        if (r.h > 0 && panel.y + 100 >= r.y && panel.y + 100 < r.y + r.h) expected = k;
+    }
+    CHECK(expected >= 0);
+    click_at(ui, build_menu_scroll, &m, panel.x + 40, panel.y + 100);
+    CHECK(m.chosen == expected);
+    run(ui, build_menu_scroll, &m, 3);
+    /* keyboard: Down walks down and keeps the highlight in view */
+    m.chosen = -1;
+    click_at(ui, build_menu_scroll, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_input_mouse_move(ui, 700, 550);
+    run(ui, build_menu_scroll, &m, 1);
+    for (int k = 0; k < 30; k++) key(ui, build_menu_scroll, &m, CUI_KEY_DOWN, 0);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_rect highlighted = rect_of(ui, menu_scroll_item(ui, 30));
+    CHECK(highlighted.y >= panel.y + 6 - 0.5f && highlighted.y + highlighted.h <= panel.y + panel.h - 6 + 0.5f);
+    key(ui, build_menu_scroll, &m, CUI_KEY_ENTER, 0);
+    CHECK(m.chosen == 30);
+    run(ui, build_menu_scroll, &m, 3);
+    /* Up from the first item wraps to the last and scrolls it into view */
+    m.chosen = -1;
+    click_at(ui, build_menu_scroll, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_input_mouse_move(ui, 700, 550);
+    run(ui, build_menu_scroll, &m, 1);
+    key(ui, build_menu_scroll, &m, CUI_KEY_UP, 0);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_rect wrapped = rect_of(ui, menu_scroll_item(ui, 39));
+    CHECK(wrapped.y >= panel.y + 6 - 0.5f && wrapped.y + wrapped.h <= panel.y + panel.h - 6 + 0.5f);
+    key(ui, build_menu_scroll, &m, CUI_KEY_ENTER, 0);
+    CHECK(m.chosen == 39);
+    run(ui, build_menu_scroll, &m, 3);
+    /* hundreds of items still reach the end without dropping a row */
+    m.count = 500;
+    run(ui, build_menu_scroll, &m, 2);
+    click_at(ui, build_menu_scroll, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_rect tall = rect_of(ui, pid);
+    CHECK(tall.h <= 600 - 16 + 0.5f);
+    cui_input_mouse_move(ui, panel.x + 40, panel.y + 100);
+    run(ui, build_menu_scroll, &m, 2);
+    cui_input_scroll(ui, 0, -100000);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_rect end_row = rect_of(ui, menu_scroll_item(ui, 499));
+    CHECK_NEAR(end_row.y + end_row.h, tall.y + tall.h - 6, 0.6f);
+    cui_rect prev_row = rect_of(ui, menu_scroll_item(ui, 498));
+    CHECK_NEAR(end_row.y - (prev_row.y + prev_row.h), 0, 0.01f);
+    cui_destroy(ui);
+    /* a short menu keeps its content-sized panel and does not scroll */
+    ui = new_ctx();
+    m = (menu_scroll_ctx){ .count = 4, .chosen = -1 };
+    pid = cui_make_id(ui, "Actions") ^ 0x3E40u;
+    run(ui, build_menu_scroll, &m, 2);
+    tr = rect_of(ui, m.trigger);
+    click_at(ui, build_menu_scroll, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu_scroll, &m, 3);
+    panel = rect_of(ui, pid);
+    CHECK_NEAR(panel.h, 4 * 32 + 12, 0.6f);
+    CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 0)).y, panel.y + 6, 0.6f);
+    CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 3)).y + 32, panel.y + panel.h - 6, 0.6f);
+    cui_input_mouse_move(ui, panel.x + 40, panel.y + 50);
+    run(ui, build_menu_scroll, &m, 2);
+    float top_before = rect_of(ui, menu_scroll_item(ui, 0)).y;
+    cui_input_scroll(ui, 0, -10);
+    run(ui, build_menu_scroll, &m, 2);
+    CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 0)).y, top_before, 0.01f);
+    cui_destroy(ui);
+}
+
 typedef struct { bool open; int inside, under; } trap_ctx;
 static void build_trap(cui_ctx *ui, void *u) {
     trap_ctx *t = u;
@@ -15332,6 +15466,7 @@ int main(void) {
     test_dialog_moved_contents();
     test_dialog_dragged_paint();
     test_menu();
+    test_menu_scroll();
     test_focus_id();
     test_focus_trap();
     test_dialog_returns_focus();

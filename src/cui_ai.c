@@ -758,6 +758,7 @@ static bool cui__model_item(cui_ctx *ui, const cui_model *m, bool checked) {
     cui_interact r = cui__interact(ui, id, 0);
     if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
     bool hl = nav && nav->highlight == index;
+    if (nav && nav->reveal && nav->highlight == index && b && b->scroll_id) cui__menu_reveal(ui, b->scroll_id, id);
     float hv_v = cui__hover_fade(ui, id, hl, CUI__T_HIGHLIGHT), *hv = &hv_v;
     int n = cui__node_new(ui, id);
     cui_node *nd = &ui->nodes[n];

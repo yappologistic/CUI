@@ -36,6 +36,7 @@ void cui__popup_set(cui_ctx *ui, cui_id id, bool open) {
         cui__menu_nav *nav = cui_state(ui, id ^ 0x4E4156u, sizeof *nav);
         nav->highlight = -1;
         nav->keyboard = false;
+        nav->reveal = false;
     }
     p->open = open;
 }
@@ -136,7 +137,7 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
     if (width > 0) n->w = CUI_PX(width);
     else if (anchor && cui__has_prev_rect(ui, anchor)) n->min_w = cui__prev_rect(ui, anchor).w;
     n->min_w = CUI_MAX(n->min_w, menu ? 180.0f : 0.0f);
-    n->max_h = 420;
+    n->max_h = menu ? CUI_MAX(1.0f, ui->vh - 2.0f * CUI__FLOAT_MARGIN) : 420;
     n->opacity = t;
     n->scale = CUI__ENTER_SCALE + (1.0f - CUI__ENTER_SCALE) * t;
     bool up = placement >= CUI_PLACE_TOP_START && placement <= CUI_PLACE_TOP_END;
@@ -144,6 +145,7 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
     cui__popup_build *b = &ui->pb_stack[ui->pb_depth < 16 ? ui->pb_depth : 15];
     if (ui->pb_depth < 16) ui->pb_depth++;
     b->id = id;
+    b->scroll_id = 0;
     b->menu = menu;
     b->item_index = 0;
     b->disabled_pushed = !p->open;
@@ -154,10 +156,23 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
         cui__menu_nav *nav = cui_state(ui, id ^ 0x4E4156u, sizeof *nav);
         nav->prev_item_count = nav->item_count;
         nav->item_count = 0;
+        nav->reveal = false;
         if (p->open && cui__popup_is_topmost(ui, p) && nav->prev_item_count > 0) {
-            if (cui_key_pressed(ui, CUI_KEY_DOWN)) { nav->highlight = (nav->highlight + 1) % nav->prev_item_count; nav->keyboard = true; }
-            if (cui_key_pressed(ui, CUI_KEY_UP)) { nav->highlight = nav->highlight <= 0 ? nav->prev_item_count - 1 : nav->highlight - 1; nav->keyboard = true; }
+            if (cui_key_pressed(ui, CUI_KEY_DOWN)) { nav->highlight = (nav->highlight + 1) % nav->prev_item_count; nav->keyboard = true; nav->reveal = true; }
+            if (cui_key_pressed(ui, CUI_KEY_UP)) { nav->highlight = nav->highlight <= 0 ? nav->prev_item_count - 1 : nav->highlight - 1; nav->keyboard = true; nav->reveal = true; }
         }
+        cui_id sid = id ^ CUI__MENU_SCROLL_SALT;
+        if (p->open && p->opened_frame == ui->frame) {
+            cui_scroll_state *ss = cui_state(ui, sid, sizeof *ss);
+            memset(ss, 0, sizeof *ss);
+        }
+        cui_box sb;
+        memset(&sb, 0, sizeof sb);
+        sb.width = CUI_FILL;
+        sb.height = CUI_FIT;
+        sb.gap = gap;
+        cui__scroll_begin_ex(ui, sid, &sb, false);
+        b->scroll_id = sid;
     }
     return true;
 }
@@ -165,9 +180,18 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
 void cui__popup_end(cui_ctx *ui) {
     if (ui->pb_depth <= 0) return;
     cui__popup_build *b = &ui->pb_stack[--ui->pb_depth];
+    if (b->scroll_id) cui__scroll_end_ex(ui);
     cui_pop_id(ui);
     if (b->disabled_pushed) cui_pop_disabled(ui);
     cui__float_end(ui);
+}
+
+/* Keep the keyboard-highlighted menu row inside the menu's scroll area. */
+void cui__menu_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id) {
+    if (!scroll_id || !cui__has_prev_rect(ui, scroll_id) || !cui__has_prev_rect(ui, row_id)) return;
+    cui_scroll_state *ss = cui_state(ui, scroll_id, sizeof *ss);
+    if (ss->content_h <= ss->view_h + 0.5f) return;
+    cui__scroll_reveal(ui, scroll_id, row_id);
 }
 
 bool cui_popover_begin(cui_ctx *ui, const char *id, const cui_popover_opts *o) {
@@ -256,6 +280,7 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
     cui_pop_disabled(ui);
     if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
     bool hl = nav && nav->highlight == index && !disabled;
+    if (nav && nav->reveal && nav->highlight == index && b && b->scroll_id) cui__menu_reveal(ui, b->scroll_id, id);
     cui__item_state *st = cui_state(ui, id, sizeof *st);
     cui__tween(ui, &st->hover, hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
     int i = cui__node_new(ui, id);

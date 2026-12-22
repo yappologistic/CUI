@@ -848,7 +848,7 @@ static cui_rect cui__anchor_rect(cui_ctx *ui, cui_id anchor) {
 
 static void cui__layout_float(cui_ctx *ui, int i) {
     cui_node *n = &ui->nodes[i];
-    float vw = ui->vw, vh = ui->vh, margin = 8;
+    float vw = ui->vw, vh = ui->vh, margin = CUI__FLOAT_MARGIN;
     cui__measure_w(ui, i);
     n = &ui->nodes[i];
     if (n->placement == CUI__PLACE_FULL) n->rect.w = vw;
