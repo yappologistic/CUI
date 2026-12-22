@@ -1388,7 +1388,8 @@ void cui__scroll_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id) {
     if (top < 0 || r.h > c.h) ss->ty += top;
     else if (top + r.h > c.h) ss->ty += top + r.h - c.h;
     if (ss->ty < 0) ss->ty = 0;
-    if (ss->ty != target) cui_request_redraw(ui);   /* a deferred reveal applies next frame */
+    float s = ui->scale;
+    if (roundf(ss->ty * s) != roundf(target * s)) cui_request_redraw(ui);   /* a deferred reveal applies next frame */
 }
 
 void cui_scroll_reveal(cui_ctx *ui, const char *scroll_id, cui_id row) {

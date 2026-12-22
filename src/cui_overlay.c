@@ -147,6 +147,7 @@ bool cui__popup_begin_ex(cui_ctx *ui, cui_id id, cui_id anchor, int placement, f
     if (ui->pb_depth < 16) ui->pb_depth++;
     b->id = id;
     b->scroll_id = 0;
+    b->reveal_id = 0;
     b->menu = menu;
     b->item_index = 0;
     b->disabled_pushed = !p->open;
@@ -186,6 +187,7 @@ bool cui__popup_begin_ex(cui_ctx *ui, cui_id id, cui_id anchor, int placement, f
             sb.gap = gap;
             cui__scroll_begin_ex(ui, sid, &sb, false);
             b->scroll_id = sid;
+            b->reveal_id = sid;
         }
     }
     return true;
@@ -302,7 +304,7 @@ bool cui_menu_item_ex(cui_ctx *ui, const char *label, const cui_menu_item_opts *
     cui_pop_disabled(ui);
     if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
     bool hl = nav && nav->highlight == index && !disabled;
-    if (nav && nav->reveal && nav->highlight == index && b && b->scroll_id) cui__menu_reveal(ui, b->scroll_id, id);
+    if (nav && nav->reveal && nav->highlight == index && b && b->reveal_id) cui__menu_reveal(ui, b->reveal_id, id);
     cui__item_state *st = cui_state(ui, id, sizeof *st);
     cui__tween(ui, &st->hover, hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
     int i = cui__node_new(ui, id);
@@ -477,7 +479,9 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
         sb.height = CUI_FIT;
         sb.max_height = 300;
         cui_id scid = cui_make_id(ui, "#list");
-        ui->pb_stack[ui->pb_depth - 1].scroll_id = scid;
+        if (nav->reveal && ui->scroll_target == scid && (ui->scroll_dy != 0 || ui->scroll_dx != 0))
+            nav->reveal = false;
+        ui->pb_stack[ui->pb_depth - 1].reveal_id = scid;
         cui__scroll_begin_ex(ui, scid, &sb, false);
         ui->nodes[cui__current(ui)].h = CUI_FIT;
         ui->nodes[cui__current(ui)].min_h = 0;

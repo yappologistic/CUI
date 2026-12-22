@@ -534,6 +534,7 @@ typedef struct cui_toast_item {
 typedef struct cui__popup_build {
     cui_id id;
     cui_id scroll_id;   /* the menu's inner scroll area, or 0 */
+    cui_id reveal_id;   /* an inner scroll area owned by the caller, for keyboard reveal */
     bool disabled_pushed;
     bool menu;
     int item_index;

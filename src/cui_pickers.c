@@ -55,7 +55,7 @@ static bool cui__check_item(cui_ctx *ui, const char *label, const char *icon, bo
     cui_interact r = cui__interact(ui, id, 0);
     if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
     bool hl = nav && nav->highlight == index;
-    if (nav && nav->reveal && hl && b && b->scroll_id) cui__menu_reveal(ui, b->scroll_id, id);
+    if (nav && nav->reveal && hl && b && b->reveal_id) cui__menu_reveal(ui, b->reveal_id, id);
     float *st = cui_state(ui, id, sizeof(float) * 2);
     cui__tween(ui, &st[0], hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
     cui__tween(ui, &st[1], checked ? 1.0f : 0.0f, CUI__T_STATE);
@@ -170,7 +170,6 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
     ui->last_id = id;
     if (cui__popup_begin_ex(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true, false)) {
         bool filtered = false;
-        ui->pb_stack[ui->pb_depth - 1].scroll_id = cui_make_id(ui, "#list");
         if (o->searchable) {
             cui_input_opts io;
             memset(&io, 0, sizeof io);
@@ -216,7 +215,11 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
         cui_box sb;
         memset(&sb, 0, sizeof sb);
         sb.max_height = 280;
-        cui__scroll_begin_ex(ui, cui_make_id(ui, "#list"), &sb, false);
+        cui_id scid = cui_make_id(ui, "#list");
+        if (nav->reveal && ui->scroll_target == scid && (ui->scroll_dy != 0 || ui->scroll_dx != 0))
+            nav->reveal = false;
+        ui->pb_stack[ui->pb_depth - 1].reveal_id = scid;
+        cui__scroll_begin_ex(ui, scid, &sb, false);
         ui->nodes[cui__current(ui)].h = CUI_FIT;
         ui->nodes[cui__current(ui)].min_h = 0;
         int index = 0, visible = 0;

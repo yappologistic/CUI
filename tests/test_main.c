@@ -1862,6 +1862,63 @@ static void test_scroll_reveal(void) {
     cui_destroy(ui);
 }
 
+/** A fractional reveal offset reaches a fixed point without redrawing forever. */
+typedef struct {
+    float row_h;
+    int count, reveal_row;
+    bool reveal;
+    cui_id row[40];
+} fractional_reveal_ctx;
+
+static void build_fractional_reveal(cui_ctx *ui, void *u) {
+    fractional_reveal_ctx *c = u;
+    cui_scroll(ui, .id = "fractional-list", .width = CUI_PX(300), .height = CUI_PX(100)) {
+        for (int i = 0; i < c->count; i++) {
+            cui_push_id_int(ui, i);
+            c->row[i] = cui_box_begin(ui, &(cui_box){ .id = "row", .width = CUI_FILL, .height = CUI_PX(c->row_h) });
+            cui_box_end(ui);
+            cui_pop_id(ui);
+        }
+    }
+    if (c->reveal) cui_scroll_reveal(ui, "fractional-list", c->row[c->reveal_row]);
+}
+
+static void test_scroll_reveal_fractional(void) {
+    printf("scroll: a fractional reveal reaches a fixed point and redraws only when its offset changes\n");
+    struct { float scale, row_h; int count, reveal_row; bool redraw; } cases[] = {
+        { 1.0f, 32.125f, 40, 9, true },
+        { 2.0f, 32.02f, 40, 9, true },
+        { 1.0f, 50.125f, 2, 1, false },
+    };
+    for (int k = 0; k < (int)(sizeof cases / sizeof cases[0]); k++) {
+        cui_ctx *ui = new_ctx();
+        cui_set_viewport(ui, 800, 600, cases[k].scale);
+        fractional_reveal_ctx c = {
+            .row_h = cases[k].row_h, .count = cases[k].count,
+            .reveal_row = cases[k].reveal_row, .reveal = false,
+        };
+        run(ui, build_fractional_reveal, &c, 2);
+        CHECK(!cui_needs_redraw(ui));
+        cui_rect list = rect_of(ui, cui_make_id(ui, "fractional-list"));
+        cui_rect row = rect_of(ui, c.row[c.reveal_row]);
+        CHECK(row.y + row.h > list.y + list.h);
+        c.reveal = true;
+        run(ui, build_fractional_reveal, &c, 1);
+        CHECK(cui_needs_redraw(ui) == cases[k].redraw);
+        run_until_idle(ui, build_fractional_reveal, &c);
+        CHECK(!cui_needs_redraw(ui));
+        row = rect_of(ui, c.row[c.reveal_row]);
+        CHECK(row.y >= list.y - 0.51f && row.y + row.h <= list.y + list.h + 0.51f);
+        float bottom = row.y + row.h;
+        for (int f = 0; f < 5; f++) {
+            run(ui, build_fractional_reveal, &c, 1);
+            CHECK(!cui_needs_redraw(ui));
+            CHECK_NEAR(rect_of(ui, c.row[c.reveal_row]).y + c.row_h, bottom, 0.01f);
+        }
+        cui_destroy(ui);
+    }
+}
+
 /** Give the number field room for the draft and both step buttons. */
 static void build_number_edit(cui_ctx *ui, void *user) {
     cui_number(ui, "quantity", user, 0, 99, .width = CUI_PX(240));
@@ -5997,6 +6054,112 @@ static void test_multi_select_keyboard_reveal(void) {
     cui_rect row = rect_of(ui, multi_row_id(ui, &s, 39));
     CHECK(row.y >= panel.y + 6 - 0.5f && row.y + row.h <= panel.y + panel.h - 6 + 0.5f);
     CHECK_NEAR(row.y + row.h, panel.y + panel.h - 6, 0.6f);
+    cui_destroy(ui);
+}
+
+typedef struct {
+    const char *items[4];
+    int index;
+    bool selected[4];
+    cui_id select_trigger, after_select;
+    cui_id multi_trigger, after_multi;
+} select_scope_ctx;
+
+static void build_select_scope(cui_ctx *ui, void *u) {
+    select_scope_ctx *s = u;
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = PLAIN_BACKDROP, .pad = 20) {
+        cui_select(ui, "scope-pick", s->items, 4, &s->index);
+        s->select_trigger = cui_last_id(ui);
+        s->after_select = cui_box_begin(ui, &(cui_box){ .id = "after-select", .width = CUI_FILL, .height = CUI_PX(10) });
+        cui_box_end(ui);
+        cui_multi_select(ui, "scope-multi", s->items, 4, s->selected, .searchable = false);
+        s->multi_trigger = cui_last_id(ui);
+        s->after_multi = cui_box_begin(ui, &(cui_box){ .id = "after-multi", .width = CUI_FILL, .height = CUI_PX(10) });
+        cui_box_end(ui);
+    }
+}
+
+static void test_select_scope_balance(void) {
+    printf("overlays: select and multi-select popups preserve the caller's scope\n");
+    cui_ctx *ui = new_ctx();
+    select_scope_ctx s = { .items = { "Alpha", "Beta", "Gamma", "Delta" } };
+    run(ui, build_select_scope, &s, 2);
+    cui_rect tr = rect_of(ui, s.select_trigger);
+    click_at(ui, build_select_scope, &s, tr.x + 10, tr.y + 10);
+    run_until_idle(ui, build_select_scope, &s);
+    cui_rect after_sel = rect_of(ui, s.after_select);
+    CHECK_NEAR(after_sel.x, 20, 0.01);
+    CHECK_NEAR(after_sel.w, 760, 0.01);
+    CHECK(after_sel.y >= tr.y + tr.h);
+    key(ui, build_select_scope, &s, CUI_KEY_ESCAPE, 0);
+    run_until_idle(ui, build_select_scope, &s);
+    tr = rect_of(ui, s.multi_trigger);
+    click_at(ui, build_select_scope, &s, tr.x + 10, tr.y + 10);
+    run_until_idle(ui, build_select_scope, &s);
+    cui_rect after_multi = rect_of(ui, s.after_multi);
+    CHECK_NEAR(after_multi.x, 20, 0.01);
+    CHECK_NEAR(after_multi.w, 760, 0.01);
+    CHECK(after_multi.y >= tr.y + tr.h);
+    cui_destroy(ui);
+}
+
+static void test_select_wheel_cancels_reveal(void) {
+    printf("overlays: wheel input cancels a pending select keyboard reveal\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 800, 260, 1);
+    select_scroll_ctx s = { .count = 40 };
+    for (int k = 0; k < s.count; k++) {
+        snprintf(s.labels[k], sizeof s.labels[k], "Option %03d", k);
+        s.items[k] = s.labels[k];
+    }
+    run(ui, build_select_scroll, &s, 2);
+    cui_rect tr = rect_of(ui, s.trigger);
+    click_at(ui, build_select_scroll, &s, tr.x + 10, tr.y + 10);
+    run_until_idle(ui, build_select_scroll, &s);
+    cui_rect list = rect_of(ui, select_list_id(ui));
+    cui_input_mouse_move(ui, list.x + 40, list.y + 60);
+    run(ui, build_select_scroll, &s, 1);
+    cui_input_scroll(ui, 0, -10000);
+    run_until_idle(ui, build_select_scroll, &s);
+    cui_rect last = rect_of(ui, select_row_id(ui, &s, 39));
+    CHECK_NEAR(last.y + last.h, list.y + list.h, 0.6f);
+    cui_input_mouse_move(ui, last.x + 10, last.y + 16);
+    run(ui, build_select_scroll, &s, 1);
+    key(ui, build_select_scroll, &s, CUI_KEY_UP, 0);
+    cui_input_scroll(ui, 0, 2);
+    run_until_idle(ui, build_select_scroll, &s);
+    cui_rect after = rect_of(ui, select_row_id(ui, &s, 39));
+    CHECK_NEAR(after.y + after.h - (last.y + last.h), 88, 1.0f);
+    cui_destroy(ui);
+}
+
+static void test_multi_select_wheel_cancels_reveal(void) {
+    printf("overlays: wheel input cancels a pending multi-select keyboard reveal\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 800, 260, 1);
+    multi_scroll_ctx s = { .count = 40 };
+    for (int k = 0; k < s.count; k++) {
+        snprintf(s.labels[k], sizeof s.labels[k], "Option %03d", k);
+        s.items[k] = s.labels[k];
+    }
+    run(ui, build_multi_scroll, &s, 2);
+    cui_rect tr = rect_of(ui, s.trigger);
+    click_at(ui, build_multi_scroll, &s, tr.x + 10, tr.y + 10);
+    run_until_idle(ui, build_multi_scroll, &s);
+    cui_rect list = rect_of(ui, multi_list_id(ui));
+    cui_input_mouse_move(ui, list.x + 40, list.y + 60);
+    run(ui, build_multi_scroll, &s, 1);
+    cui_input_scroll(ui, 0, -10000);
+    run_until_idle(ui, build_multi_scroll, &s);
+    cui_rect last = rect_of(ui, multi_row_id(ui, &s, 39));
+    CHECK_NEAR(last.y + last.h, list.y + list.h, 0.6f);
+    cui_input_mouse_move(ui, last.x + 10, last.y + 16);
+    run(ui, build_multi_scroll, &s, 1);
+    key(ui, build_multi_scroll, &s, CUI_KEY_UP, 0);
+    cui_input_scroll(ui, 0, 2);
+    run_until_idle(ui, build_multi_scroll, &s);
+    cui_rect after = rect_of(ui, multi_row_id(ui, &s, 39));
+    CHECK_NEAR(after.y + after.h - (last.y + last.h), 88, 1.0f);
     cui_destroy(ui);
 }
 
@@ -15567,6 +15730,7 @@ int main(void) {
     test_textarea_ime_caret();
     test_nested_textarea_wheel();
     test_scroll_reveal();
+    test_scroll_reveal_fractional();
     test_canvas_wheel();
     test_image_update();
     test_image_load_memory();
@@ -15734,6 +15898,9 @@ int main(void) {
     test_menu_wheel_cancels_reveal();
     test_select_keyboard_reveal();
     test_multi_select_keyboard_reveal();
+    test_select_scope_balance();
+    test_select_wheel_cancels_reveal();
+    test_multi_select_wheel_cancels_reveal();
     test_focus_id();
     test_focus_trap();
     test_dialog_returns_focus();
