@@ -5633,6 +5633,9 @@ static cui_id menu_scroll_item(cui_ctx *ui, int k) {
 static void test_menu_scroll(void) {
     printf("overlays: long menus grow to the window and scroll inside the panel\n");
     cui_ctx *ui = new_ctx();
+    cui_theme *theme = cui_theme_get(ui);
+    theme->shadow_floating[0].alpha = 0;
+    theme->shadow_floating[1].alpha = 0;
     menu_scroll_ctx m = { .count = 40, .chosen = -1 };
     cui_id pid = cui_make_id(ui, "Actions") ^ 0x3E40u;
     run(ui, build_menu_scroll, &m, 2);
@@ -5648,6 +5651,28 @@ static void test_menu_scroll(void) {
     CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 0)).y, panel.y + 6, 0.6f);
     CHECK(row20.y > panel.y + panel.h);
     CHECK(last.y > panel.y + panel.h);
+    /* a click where an overflowing row would sit, off the panel and inside the window, picks nothing */
+    cui_rect row18 = rect_of(ui, menu_scroll_item(ui, 18));
+    float outside_y = panel.y + panel.h + 4;
+    CHECK(outside_y < 600);
+    CHECK(outside_y >= row18.y && outside_y < row18.y + row18.h);
+    click_at(ui, build_menu_scroll, &m, panel.x + 40, outside_y);
+    CHECK(m.chosen == -1);
+    run(ui, build_menu_scroll, &m, 3);
+    click_at(ui, build_menu_scroll, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu_scroll, &m, 3);
+    panel = rect_of(ui, pid);
+    /* overflow rows are clipped: the strip just below the panel keeps the plain backdrop */
+    cui_input_mouse_move(ui, panel.x + 40, panel.y + 100);
+    run(ui, build_menu_scroll, &m, 2);
+    cui_input_scroll(ui, 0, -1);
+    run(ui, build_menu_scroll, &m, 2);
+    for (float x = panel.x + 16; x <= panel.x + 72; x += 8)
+        for (float y = panel.y + panel.h + 2; y < 600; y += 3)
+            CHECK(shows_backdrop(ui, x, y));
+    cui_input_scroll(ui, 0, 10000);
+    run(ui, build_menu_scroll, &m, 2);
+    CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 0)).y, panel.y + 6, 0.6f);
     /* the wheel moves rows inside the panel */
     cui_input_mouse_move(ui, panel.x + 40, panel.y + 100);
     run(ui, build_menu_scroll, &m, 2);
@@ -5736,6 +5761,141 @@ static void test_menu_scroll(void) {
     cui_input_scroll(ui, 0, -10);
     run(ui, build_menu_scroll, &m, 2);
     CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 0)).y, top_before, 0.01f);
+    cui_destroy(ui);
+}
+
+typedef struct {
+    int count, index;
+    char labels[40][16];
+    const char *items[40];
+    cui_id trigger;
+} select_scroll_ctx;
+
+static void build_select_scroll(cui_ctx *ui, void *u) {
+    select_scroll_ctx *s = u;
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = PLAIN_BACKDROP, .pad = 20) {
+        cui_select(ui, "pick", s->items, s->count, &s->index);
+        s->trigger = cui_last_id(ui);
+    }
+}
+
+static cui_id select_panel_id(cui_ctx *ui) { return cui_make_id(ui, "pick") ^ 0x5E1Eu; }
+
+static cui_id select_list_id(cui_ctx *ui) {
+    cui_push_id_int(ui, (int)select_panel_id(ui));
+    cui_id id = cui_make_id(ui, "#list");
+    cui_pop_id(ui);
+    return id;
+}
+
+static cui_id select_row_id(cui_ctx *ui, const select_scroll_ctx *s, int k) {
+    cui_push_id_int(ui, (int)select_panel_id(ui));
+    cui_push_id_int(ui, k);
+    cui_id id = cui_make_id(ui, s->items[k]);
+    cui_pop_id(ui);
+    cui_pop_id(ui);
+    return id;
+}
+
+static void test_select_scroll(void) {
+    printf("overlays: a short window leaves a select's own list as the one scroll area\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 800, 260, 1);
+    select_scroll_ctx s = { .count = 40 };
+    for (int k = 0; k < s.count; k++) {
+        snprintf(s.labels[k], sizeof s.labels[k], "Option %03d", k);
+        s.items[k] = s.labels[k];
+    }
+    run(ui, build_select_scroll, &s, 2);
+    cui_rect tr = rect_of(ui, s.trigger);
+    click_at(ui, build_select_scroll, &s, tr.x + 10, tr.y + 10);
+    run(ui, build_select_scroll, &s, 3);
+    cui_rect panel = rect_of(ui, select_panel_id(ui));
+    CHECK(panel.h <= 260 - 16 + 0.5f);
+    CHECK(panel.y >= 8 - 0.5f && panel.y + panel.h <= 260 - 8 + 0.5f);
+    CHECK_NEAR(rect_of(ui, select_list_id(ui)).h, panel.h - 12, 0.6f);
+    cui_input_mouse_move(ui, panel.x + 40, panel.y + 60);
+    run(ui, build_select_scroll, &s, 2);
+    cui_input_scroll(ui, 0, -10000);
+    run(ui, build_select_scroll, &s, 3);
+    cui_rect last = rect_of(ui, select_row_id(ui, &s, 39));
+    CHECK(last.y >= panel.y + 6 - 0.5f && last.y + last.h <= panel.y + panel.h - 6 + 0.5f);
+    CHECK_NEAR(last.y + last.h, panel.y + panel.h - 6, 0.6f);
+    click_at(ui, build_select_scroll, &s, panel.x + 40, last.y + last.h / 2);
+    CHECK(s.index == 39);
+    cui_destroy(ui);
+}
+
+static void test_menu_reveal_after_resize(void) {
+    printf("overlays: keyboard reveal retries after the viewport shrinks\n");
+    cui_ctx *ui = new_ctx();
+    menu_scroll_ctx m = { .count = 40, .chosen = -1 };
+    cui_id pid = cui_make_id(ui, "Actions") ^ 0x3E40u;
+    run(ui, build_menu_scroll, &m, 2);
+    cui_rect tr = rect_of(ui, m.trigger);
+    click_at(ui, build_menu_scroll, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_input_mouse_move(ui, 700, 550);
+    run(ui, build_menu_scroll, &m, 1);
+    for (int k = 0; k < 8; k++) key(ui, build_menu_scroll, &m, CUI_KEY_DOWN, 0);
+    cui_set_viewport(ui, 800, 260, 1);
+    key(ui, build_menu_scroll, &m, CUI_KEY_DOWN, 0);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_rect panel = rect_of(ui, pid);
+    cui_rect row = rect_of(ui, menu_scroll_item(ui, 9));
+    CHECK(panel.h <= 260 - 16 + 0.5f);
+    CHECK(row.y >= panel.y + 6 - 0.5f && row.y + row.h <= panel.y + panel.h - 6 + 0.5f);
+    key(ui, build_menu_scroll, &m, CUI_KEY_ENTER, 0);
+    CHECK(m.chosen == 9);
+    cui_destroy(ui);
+}
+
+static void test_menu_reveal_on_open(void) {
+    printf("overlays: opening-frame keyboard reveal scrolls after the reset\n");
+    cui_ctx *ui = new_ctx();
+    menu_scroll_ctx m = { .count = 40, .chosen = -1 };
+    cui_id pid = cui_make_id(ui, "Actions") ^ 0x3E40u;
+    run(ui, build_menu_scroll, &m, 2);
+    cui_rect tr = rect_of(ui, m.trigger);
+    click_at(ui, build_menu_scroll, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu_scroll, &m, 3);
+    click_at(ui, build_menu_scroll, &m, 700, 550);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_input_mouse_move(ui, tr.x + 10, tr.y + 10);
+    run(ui, build_menu_scroll, &m, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_menu_scroll, &m, 1);
+    cui_input_key(ui, CUI_KEY_UP, true, 0);
+    cui_input_key(ui, CUI_KEY_UP, false, 0);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_menu_scroll, &m, 1);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_rect panel = rect_of(ui, pid);
+    cui_rect last = rect_of(ui, menu_scroll_item(ui, 39));
+    CHECK(last.y >= panel.y + 6 - 0.5f && last.y + last.h <= panel.y + panel.h - 6 + 0.5f);
+    CHECK_NEAR(last.y + last.h, panel.y + panel.h - 6, 0.6f);
+    key(ui, build_menu_scroll, &m, CUI_KEY_ENTER, 0);
+    CHECK(m.chosen == 39);
+    cui_destroy(ui);
+}
+
+static void test_menu_wheel_cancels_reveal(void) {
+    printf("overlays: wheel input wins over a pending keyboard reveal\n");
+    cui_ctx *ui = new_ctx();
+    menu_scroll_ctx m = { .count = 40, .chosen = -1 };
+    cui_id pid = cui_make_id(ui, "Actions") ^ 0x3E40u;
+    run(ui, build_menu_scroll, &m, 2);
+    cui_rect tr = rect_of(ui, m.trigger);
+    click_at(ui, build_menu_scroll, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu_scroll, &m, 3);
+    cui_rect panel = rect_of(ui, pid);
+    cui_input_mouse_move(ui, panel.x + 40, panel.y + 20);
+    run(ui, build_menu_scroll, &m, 2);
+    key(ui, build_menu_scroll, &m, CUI_KEY_DOWN, 0);
+    cui_rect row_before = rect_of(ui, menu_scroll_item(ui, 1));
+    cui_input_scroll(ui, 0, -2);
+    run(ui, build_menu_scroll, &m, 2);
+    CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 1)).y, row_before.y - 88, 0.6f);
     cui_destroy(ui);
 }
 
@@ -15467,6 +15627,10 @@ int main(void) {
     test_dialog_dragged_paint();
     test_menu();
     test_menu_scroll();
+    test_select_scroll();
+    test_menu_reveal_after_resize();
+    test_menu_reveal_on_open();
+    test_menu_wheel_cancels_reveal();
     test_focus_id();
     test_focus_trap();
     test_dialog_returns_focus();

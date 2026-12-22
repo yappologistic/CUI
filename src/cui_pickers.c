@@ -166,7 +166,7 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
     cui__focus_ring(ui, field, r.focus_visible ? 1.0f : 0.0f);
     if (col >= 0) cui__close(ui);
     ui->last_id = id;
-    if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true)) {
+    if (cui__popup_begin_ex(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true, false)) {
         bool filtered = false;
         if (o->searchable) {
             cui_input_opts io;

@@ -37,6 +37,7 @@ void cui__popup_set(cui_ctx *ui, cui_id id, bool open) {
         nav->highlight = -1;
         nav->keyboard = false;
         nav->reveal = false;
+        nav->reveal_frame = 0;
     }
     p->open = open;
 }
@@ -100,7 +101,7 @@ static void cui__panel_style(cui_ctx *ui, cui_node *n, float pad) {
 
 /** Begins the panel of popup id beside anchor, handles Escape and presses outside, and opens the
  * block's id scope. Returns false when the popup is closed and has finished its exit. */
-bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu) {
+bool cui__popup_begin_ex(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu, bool menu_scroll) {
     cui_popup *p = cui__popup_get(ui, id, false);
     if (!p) return false;
     p->last_frame = ui->frame;
@@ -156,25 +157,42 @@ bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, floa
         cui__menu_nav *nav = cui_state(ui, id ^ 0x4E4156u, sizeof *nav);
         nav->prev_item_count = nav->item_count;
         nav->item_count = 0;
-        nav->reveal = false;
         if (p->open && cui__popup_is_topmost(ui, p) && nav->prev_item_count > 0) {
-            if (cui_key_pressed(ui, CUI_KEY_DOWN)) { nav->highlight = (nav->highlight + 1) % nav->prev_item_count; nav->keyboard = true; nav->reveal = true; }
-            if (cui_key_pressed(ui, CUI_KEY_UP)) { nav->highlight = nav->highlight <= 0 ? nav->prev_item_count - 1 : nav->highlight - 1; nav->keyboard = true; nav->reveal = true; }
+            if (cui_key_pressed(ui, CUI_KEY_DOWN)) {
+                nav->highlight = (nav->highlight + 1) % nav->prev_item_count;
+                nav->keyboard = true;
+                nav->reveal = true;
+                nav->reveal_frame = ui->frame;
+            }
+            if (cui_key_pressed(ui, CUI_KEY_UP)) {
+                nav->highlight = nav->highlight <= 0 ? nav->prev_item_count - 1 : nav->highlight - 1;
+                nav->keyboard = true;
+                nav->reveal = true;
+                nav->reveal_frame = ui->frame;
+            }
         }
-        cui_id sid = id ^ CUI__MENU_SCROLL_SALT;
-        if (p->open && p->opened_frame == ui->frame) {
-            cui_scroll_state *ss = cui_state(ui, sid, sizeof *ss);
-            memset(ss, 0, sizeof *ss);
+        if (menu_scroll) {
+            cui_id sid = id ^ CUI__MENU_SCROLL_SALT;
+            if (nav->reveal && ui->scroll_target == sid && (ui->scroll_dy != 0 || ui->scroll_dx != 0))
+                nav->reveal = false;
+            if (p->open && p->opened_frame == ui->frame) {
+                cui_scroll_state *ss = cui_state(ui, sid, sizeof *ss);
+                memset(ss, 0, sizeof *ss);
+            }
+            cui_box sb;
+            memset(&sb, 0, sizeof sb);
+            sb.width = CUI_FILL;
+            sb.height = CUI_FIT;
+            sb.gap = gap;
+            cui__scroll_begin_ex(ui, sid, &sb, false);
+            b->scroll_id = sid;
         }
-        cui_box sb;
-        memset(&sb, 0, sizeof sb);
-        sb.width = CUI_FILL;
-        sb.height = CUI_FIT;
-        sb.gap = gap;
-        cui__scroll_begin_ex(ui, sid, &sb, false);
-        b->scroll_id = sid;
     }
     return true;
+}
+
+bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu) {
+    return cui__popup_begin_ex(ui, id, anchor, placement, width, pad, gap, menu, menu);
 }
 
 void cui__popup_end(cui_ctx *ui) {
@@ -184,6 +202,10 @@ void cui__popup_end(cui_ctx *ui) {
     cui_pop_id(ui);
     if (b->disabled_pushed) cui_pop_disabled(ui);
     cui__float_end(ui);
+    if (b->menu) {
+        cui__menu_nav *nav = cui_state(ui, b->id ^ 0x4E4156u, sizeof *nav);
+        if (nav->reveal && ui->frame > nav->reveal_frame) nav->reveal = false;
+    }
 }
 
 /* Keep the keyboard-highlighted menu row inside the menu's scroll area. */
@@ -429,7 +451,7 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
     cui_push_id_int(ui, (int)pid);
     cui_id sid = cui_make_id(ui, "#q");
     cui_pop_id(ui);
-    bool building = cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true);
+    bool building = cui__popup_begin_ex(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true, false);
     /* Esc or a click outside closed it just now: refocus before the field is built,
      * because while the list animates out the field is disabled and drops the focus */
     cui__select_refocus(ui, id, sid, p && p->open && o->searchable, disabled);
