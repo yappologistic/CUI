@@ -816,7 +816,7 @@ enum { CUI__GRAB_LEFT = 1, CUI__GRAB_RIGHT = 2, CUI__GRAB_TOP = 4, CUI__GRAB_BOT
 int cui__grab_edges(cui_rect r, float x, float y, float in, float out);
 /* a dashed rounded rectangle, the dashes continuing round the corners (cui_pickers.c: the dropzone, gantt plans) */
 void cui__draw_dashed_rrect(cui_ctx *ui, cui_rect r, float rad, cui_color c, float th, float dash, float gap);
-typedef struct { int highlight; int item_count; int prev_item_count; bool keyboard; bool reveal; int reveal_frame; } cui__menu_nav;
+typedef struct { int highlight; int item_count; int prev_item_count; bool keyboard; bool reveal; uint64_t reveal_frame; } cui__menu_nav;
 /* outer margin kept between a floating layer and the window edges */
 #define CUI__FLOAT_MARGIN 8.0f
 /* salt for the scroll area that holds a menu popup's rows */

@@ -477,6 +477,7 @@ bool cui_select_ex(cui_ctx *ui, const char *id_str, const char *const *items, in
         sb.height = CUI_FIT;
         sb.max_height = 300;
         cui_id scid = cui_make_id(ui, "#list");
+        ui->pb_stack[ui->pb_depth - 1].scroll_id = scid;
         cui__scroll_begin_ex(ui, scid, &sb, false);
         ui->nodes[cui__current(ui)].h = CUI_FIT;
         ui->nodes[cui__current(ui)].min_h = 0;

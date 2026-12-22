@@ -49,11 +49,13 @@ static void cui__paint_check_box(cui_ctx *ui, cui_node *n, void *data) {
 
 /* A menu row with a checkbox that toggles without closing the menu. */
 static bool cui__check_item(cui_ctx *ui, const char *label, const char *icon, bool checked, int index, cui__menu_nav *nav) {
+    cui__popup_build *b = ui->pb_depth > 0 ? &ui->pb_stack[ui->pb_depth - 1] : NULL;
     if (nav) nav->item_count++;
     cui_id id = cui_make_id(ui, label);
     cui_interact r = cui__interact(ui, id, 0);
     if (r.hovered && nav && (ui->mx != ui->pmx || ui->my != ui->pmy || !nav->keyboard)) { nav->highlight = index; nav->keyboard = false; }
     bool hl = nav && nav->highlight == index;
+    if (nav && nav->reveal && hl && b && b->scroll_id) cui__menu_reveal(ui, b->scroll_id, id);
     float *st = cui_state(ui, id, sizeof(float) * 2);
     cui__tween(ui, &st[0], hl ? 1.0f : 0.0f, CUI__T_HIGHLIGHT);
     cui__tween(ui, &st[1], checked ? 1.0f : 0.0f, CUI__T_STATE);
@@ -168,6 +170,7 @@ bool cui_multi_select_ex(cui_ctx *ui, const char *id_str, const char *const *ite
     ui->last_id = id;
     if (cui__popup_begin_ex(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 6, 0, true, false)) {
         bool filtered = false;
+        ui->pb_stack[ui->pb_depth - 1].scroll_id = cui_make_id(ui, "#list");
         if (o->searchable) {
             cui_input_opts io;
             memset(&io, 0, sizeof io);

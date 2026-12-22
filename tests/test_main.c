@@ -40,6 +40,11 @@ static void run(cui_ctx *ui, build_fn fn, void *user, int frames) {
     }
 }
 
+/** Simulate an event-driven host: draw only while CUI asks, then assert the settled frame. */
+static void run_until_idle(cui_ctx *ui, build_fn fn, void *user) {
+    for (int i = 0; i < 30 && cui_needs_redraw(ui); i++) run(ui, fn, user, 1);
+}
+
 static void click_at(cui_ctx *ui, build_fn fn, void *user, float x, float y) {
     cui_input_mouse_move(ui, x, y);
     run(ui, fn, user, 1);
@@ -5840,7 +5845,8 @@ static void test_menu_reveal_after_resize(void) {
     for (int k = 0; k < 8; k++) key(ui, build_menu_scroll, &m, CUI_KEY_DOWN, 0);
     cui_set_viewport(ui, 800, 260, 1);
     key(ui, build_menu_scroll, &m, CUI_KEY_DOWN, 0);
-    run(ui, build_menu_scroll, &m, 3);
+    run_until_idle(ui, build_menu_scroll, &m);
+    CHECK(!cui_needs_redraw(ui));
     cui_rect panel = rect_of(ui, pid);
     cui_rect row = rect_of(ui, menu_scroll_item(ui, 9));
     CHECK(panel.h <= 260 - 16 + 0.5f);
@@ -5869,7 +5875,8 @@ static void test_menu_reveal_on_open(void) {
     cui_input_key(ui, CUI_KEY_UP, false, 0);
     cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
     run(ui, build_menu_scroll, &m, 1);
-    run(ui, build_menu_scroll, &m, 3);
+    run_until_idle(ui, build_menu_scroll, &m);
+    CHECK(!cui_needs_redraw(ui));
     cui_rect panel = rect_of(ui, pid);
     cui_rect last = rect_of(ui, menu_scroll_item(ui, 39));
     CHECK(last.y >= panel.y + 6 - 0.5f && last.y + last.h <= panel.y + panel.h - 6 + 0.5f);
@@ -5896,6 +5903,100 @@ static void test_menu_wheel_cancels_reveal(void) {
     cui_input_scroll(ui, 0, -2);
     run(ui, build_menu_scroll, &m, 2);
     CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 1)).y, row_before.y - 88, 0.6f);
+    cui_destroy(ui);
+}
+
+static void test_select_keyboard_reveal(void) {
+    printf("overlays: keyboard reveal keeps a highlighted select row in its own list\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 800, 260, 1);
+    select_scroll_ctx s = { .count = 40 };
+    for (int k = 0; k < s.count; k++) {
+        snprintf(s.labels[k], sizeof s.labels[k], "Option %03d", k);
+        s.items[k] = s.labels[k];
+    }
+    run(ui, build_select_scroll, &s, 2);
+    cui_rect tr = rect_of(ui, s.trigger);
+    click_at(ui, build_select_scroll, &s, tr.x + 10, tr.y + 10);
+    run_until_idle(ui, build_select_scroll, &s);
+    CHECK(!cui_needs_redraw(ui));
+    cui_input_mouse_move(ui, 780, 250);
+    run(ui, build_select_scroll, &s, 1);
+    key(ui, build_select_scroll, &s, CUI_KEY_UP, 0);
+    run_until_idle(ui, build_select_scroll, &s);
+    CHECK(!cui_needs_redraw(ui));
+    cui_rect panel = rect_of(ui, select_panel_id(ui));
+    CHECK(panel.h <= 260 - 16 + 0.5f);
+    CHECK_NEAR(rect_of(ui, select_list_id(ui)).h, panel.h - 12, 0.6f);
+    cui_rect row = rect_of(ui, select_row_id(ui, &s, 39));
+    CHECK(row.y >= panel.y + 6 - 0.5f && row.y + row.h <= panel.y + panel.h - 6 + 0.5f);
+    CHECK_NEAR(row.y + row.h, panel.y + panel.h - 6, 0.6f);
+    key(ui, build_select_scroll, &s, CUI_KEY_ENTER, 0);
+    CHECK(s.index == 39);
+    cui_destroy(ui);
+}
+
+typedef struct {
+    int count;
+    char labels[40][16];
+    const char *items[40];
+    bool selected[40];
+    bool changed;
+    cui_id trigger;
+} multi_scroll_ctx;
+
+static void build_multi_scroll(cui_ctx *ui, void *u) {
+    multi_scroll_ctx *s = u;
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = PLAIN_BACKDROP, .pad = 20) {
+        s->changed = cui_multi_select(ui, "multi", s->items, s->count, s->selected, .searchable = false);
+        s->trigger = cui_last_id(ui);
+    }
+}
+
+static cui_id multi_panel_id(cui_ctx *ui) { return cui_make_id(ui, "multi") ^ 0x3517u; }
+
+static cui_id multi_list_id(cui_ctx *ui) {
+    cui_push_id_int(ui, (int)multi_panel_id(ui));
+    cui_id id = cui_make_id(ui, "#list");
+    cui_pop_id(ui);
+    return id;
+}
+
+static cui_id multi_row_id(cui_ctx *ui, const multi_scroll_ctx *s, int k) {
+    cui_push_id_int(ui, (int)multi_panel_id(ui));
+    cui_push_id_int(ui, k);
+    cui_id id = cui_make_id(ui, s->items[k]);
+    cui_pop_id(ui);
+    cui_pop_id(ui);
+    return id;
+}
+
+static void test_multi_select_keyboard_reveal(void) {
+    printf("overlays: keyboard reveal keeps a highlighted multi-select row in its own list\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 800, 260, 1);
+    multi_scroll_ctx s = { .count = 40 };
+    for (int k = 0; k < s.count; k++) {
+        snprintf(s.labels[k], sizeof s.labels[k], "Option %03d", k);
+        s.items[k] = s.labels[k];
+    }
+    run(ui, build_multi_scroll, &s, 2);
+    cui_rect tr = rect_of(ui, s.trigger);
+    click_at(ui, build_multi_scroll, &s, tr.x + 10, tr.y + 10);
+    run_until_idle(ui, build_multi_scroll, &s);
+    CHECK(!cui_needs_redraw(ui));
+    cui_rect panel = rect_of(ui, multi_panel_id(ui));
+    CHECK(panel.h <= 260 - 16 + 0.5f);
+    CHECK(panel.y >= 8 - 0.5f && panel.y + panel.h <= 260 - 8 + 0.5f);
+    CHECK(rect_of(ui, multi_list_id(ui)).h < 280);
+    cui_input_mouse_move(ui, 780, 250);
+    run(ui, build_multi_scroll, &s, 1);
+    key(ui, build_multi_scroll, &s, CUI_KEY_UP, 0);
+    run_until_idle(ui, build_multi_scroll, &s);
+    CHECK(!cui_needs_redraw(ui));
+    cui_rect row = rect_of(ui, multi_row_id(ui, &s, 39));
+    CHECK(row.y >= panel.y + 6 - 0.5f && row.y + row.h <= panel.y + panel.h - 6 + 0.5f);
+    CHECK_NEAR(row.y + row.h, panel.y + panel.h - 6, 0.6f);
     cui_destroy(ui);
 }
 
@@ -15631,6 +15732,8 @@ int main(void) {
     test_menu_reveal_after_resize();
     test_menu_reveal_on_open();
     test_menu_wheel_cancels_reveal();
+    test_select_keyboard_reveal();
+    test_multi_select_keyboard_reveal();
     test_focus_id();
     test_focus_trap();
     test_dialog_returns_focus();

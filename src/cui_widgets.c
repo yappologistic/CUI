@@ -1383,10 +1383,12 @@ void cui__scroll_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id) {
     if (!cui__has_prev_rect(ui, row_id) || !cui__has_prev_rect(ui, scroll_id)) return;
     cui_rect r = cui__prev_rect(ui, row_id), c = cui__prev_rect(ui, scroll_id);
     cui_scroll_state *ss = cui_state(ui, scroll_id, sizeof *ss);
+    float target = ss->ty;
     float top = r.y - c.y + ss->laid_y - ss->ty;   /* below the top of the view, at the target */
     if (top < 0 || r.h > c.h) ss->ty += top;
     else if (top + r.h > c.h) ss->ty += top + r.h - c.h;
     if (ss->ty < 0) ss->ty = 0;
+    if (ss->ty != target) cui_request_redraw(ui);   /* a deferred reveal applies next frame */
 }
 
 void cui_scroll_reveal(cui_ctx *ui, const char *scroll_id, cui_id row) {
