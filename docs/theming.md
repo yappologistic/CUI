@@ -65,7 +65,32 @@ t->font_scale = 1.1f;            /* scale all text */
 t->colors[CUI_TOKEN_ACCENT] = cui_oklch(0.62f, 0.19f, 145, 1);   /* your brand color */
 ```
 
-`cui_set_theme` and `cui_set_accent` rebuild the colors but keep your radii, motion and font scale. To build a theme from scratch, fill all of `colors`.
+`cui_set_theme` and `cui_set_accent` rebuild the colors but keep your radii, motion, font scale and spacing. To build a theme from scratch, fill all of `colors`.
+
+### Button and inspector spacing
+
+For a denser tool panel, reduce the spacing and the medium control height together:
+
+```c
+cui_theme *t = cui_theme_get(ui);
+t->spacing = 0.6f;
+t->control_md = 28;
+```
+
+`spacing` multiplies the padding and gaps that buttons and the property inspector set internally.
+CUI rounds each result to whole points. At 0.6, a medium button's side padding goes from 14 to 8
+points and its icon gap from 6 to 4. The default is 1. A zero value also means 1.
+
+In a two-column inspector, `control_md` sets the minimum row height. The divider stays in the
+middle of the scaled gap between labels and editors. Other components do not yet use `spacing`.
+Dimensions you supply, such as a row's `.gap`, a column's `.pad` or a button's `.width`, stay as written.
+
+| Light | Dark |
+|---|---|
+| ![Dense buttons](images/components/buttons-dense.png) | ![Dense buttons](images/components/buttons-dense-dark.png) |
+| ![Dense inspector](images/components/inspector-dense.png) | ![Dense inspector](images/components/inspector-dense-dark.png) |
+
+### Color helpers
 
 Color helpers work in OKLab, like CSS `color-mix(in oklab)`:
 

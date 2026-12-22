@@ -11009,6 +11009,58 @@ static void test_ai(void) {
 /* tool panels: inspector and log console ------------------------------- */
 
 typedef struct {
+    cui_id button, first, second;
+    bool clicked, visible, locked;
+} spacing_ctx;
+
+static void build_spacing(cui_ctx *ui, void *u) {
+    spacing_ctx *a = u;
+    cui_column(ui, .width = CUI_PX(440), .pad = 20, .gap = 10) {
+        if (cui_button(ui, "Add", .icon = CUI_ICON_PLUS)) a->clicked = true;
+        a->button = cui_last_id(ui);
+        if (cui_inspector_begin(ui, "props", .label_width = 120)) {
+            cui_prop_bool(ui, "Visible", &a->visible);
+            a->first = cui_last_id(ui);
+            cui_prop_bool(ui, "Locked", &a->locked);
+            a->second = cui_last_id(ui);
+            cui_inspector_end(ui);
+        }
+    }
+}
+
+static void test_spacing(void) {
+    cui_ctx *ui = new_ctx();
+    spacing_ctx a = { 0 };
+    cui_theme *t = cui_theme_get(ui);
+    CHECK(t->spacing == 1);
+    run(ui, build_spacing, &a, 2);
+    cui_rect normal = rect_of(ui, a.button);
+    t->spacing = 0;
+    run(ui, build_spacing, &a, 1);
+    CHECK(rect_of(ui, a.button).w == normal.w);
+
+    t->spacing = 0.6f;
+    t->control_md = 28;
+    cui_set_theme(ui, CUI_THEME_DARK);
+    cui_set_accent(ui, CUI_ACCENT_GREEN);
+    run(ui, build_spacing, &a, 2);
+    cui_rect button = rect_of(ui, a.button), first = rect_of(ui, a.first), second = rect_of(ui, a.second);
+    /* Padding 14 -> 8 on both sides, icon gap 6 -> 4. The column keeps its own padding and gap. */
+    CHECK(button.w == normal.w - 14 && button.h == 28);
+    CHECK(button.x == 20 && button.y == 20);
+    CHECK(first.x == 20 + 120 + 7 && center(first).y == 20 + 28 + 10 + 14);
+    CHECK(second.y - first.y == 28);
+    click_at(ui, build_spacing, &a, button.x + button.w - 2, center(button).y);
+    CHECK(a.clicked);
+    click_at(ui, build_spacing, &a, center(second).x, center(second).y);
+    CHECK(a.locked && !a.visible);
+    /* Start two points left of the scaled divider, outside the unscaled handle. */
+    drag(ui, build_spacing, &a, first.x - 5, center(first).y, first.x + 15, 3);
+    CHECK(rect_of(ui, a.first).x == first.x + 20);
+    cui_destroy(ui);
+}
+
+typedef struct {
     float f, vec[3];
     int i, sel;
     bool b, open, body;
@@ -15254,6 +15306,7 @@ int main(void) {
     test_tree_table();
     test_tree_table_drag();
     test_tree_table_menu();
+    test_spacing();
     test_tools();
     test_hex_view();
     test_markdown();

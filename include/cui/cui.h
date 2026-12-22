@@ -432,6 +432,7 @@ typedef struct cui_theme {
 
     float motion;           /* 1 = normal, 0 = reduced motion (no travel), >1 slow motion */
     float font_scale;       /* user text scale multiplier (default 1) */
+    float spacing;          /* button and inspector gaps and padding (default 1, 0 also means 1) */
 } cui_theme;
 
 CUI_API void cui_set_theme(cui_ctx *ui, cui_theme_mode mode);

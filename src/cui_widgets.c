@@ -375,11 +375,11 @@ static bool cui__button_impl(cui_ctx *ui, cui_id id, const char *label, const ch
     n->dir = CUI_ROW;
     n->align = CUI_ALIGN_CENTER;
     n->justify = CUI_JUSTIFY_CENTER;
-    n->gap = 6;
+    n->gap = cui__space(ui, 6);
     n->h = CUI_PX(h);
     if (icon_only) n->w = CUI_PX(h);
     else {
-        n->pad[1] = n->pad[3] = pad;
+        n->pad[1] = n->pad[3] = cui__space(ui, pad);
     }
     if (o->full_width) { n->w = CUI_FILL; n->self_align = CUI_ALIGN_STRETCH; }
     else if (o->width.kind != CUI_SIZE_FIT) n->w = o->width;

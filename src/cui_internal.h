@@ -768,6 +768,11 @@ cui_color cui__tone_color(cui_ctx *ui, cui_tone tone);
 #define CUI_C(ui, tok) ((ui)->theme.colors[CUI_TOKEN_##tok])
 /* a font size in points, scaled by the theme's text size setting */
 static inline float cui__fs(cui_ctx *ui, float size) { return size * ui->theme.font_scale; }
+/* Round component spacing to whole points. Leave caller-supplied dimensions alone. */
+static inline float cui__space(cui_ctx *ui, float points) {
+    float scale = ui->theme.spacing;
+    return scale > 0 && scale != 1 ? roundf(points * scale) : points;
+}
 /* the color that marks a selected or active thing: the accent, or the text color under the
  * neutral accent (a neutral theme has no accent hue to spend) */
 static inline cui_color cui__emphasis(cui_ctx *ui) {

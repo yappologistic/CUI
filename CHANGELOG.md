@@ -6,6 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Added
 
+- `cui_theme.spacing` scales the gaps and padding inside buttons and property inspectors. Two-column inspector rows now follow `control_md`. See [Button and inspector spacing](docs/theming.md#button-and-inspector-spacing) ([#205](https://github.com/yappologistic/CUI/issues/205)).
 - `cui_app_set_sw_threads(app, threads)` sets how many threads the software renderer draws an app's window with: `1` draws on the window thread alone. See [The window](docs/apps.md#the-window) ([#235](https://github.com/yappologistic/CUI/pull/235)).
 - `cui_app_fullscreen` fills the window's display with its content, `cui_app_restore` goes back to the size, place and maximized state before, and `cui_app_window_state` answers `CUI_WINDOW_FULLSCREEN` meanwhile, so an F11 key is two calls. `cui_app_desc.fullscreen` opens that way, and `cui_app_placement` keeps the size and place of the window underneath. See [Fullscreen](docs/apps.md#fullscreen) ([#236](https://github.com/yappologistic/CUI/issues/236)).
 - `cui_app_native_display` returns the X11 backend's `Display *` or the Wayland backend's `wl_display *`, which calls on the window from `cui_app_native_window` need. See [Your own title bar](docs/apps.md#your-own-title-bar) ([#236](https://github.com/yappologistic/CUI/issues/236)).

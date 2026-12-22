@@ -265,6 +265,7 @@ void cui__theme_build(cui_theme *t, cui_theme_mode mode, cui_accent accent) {
     }
     t->motion = 1;
     t->font_scale = 1;
+    t->spacing = 1;
 }
 
 void cui__theme_init(cui_ctx *ui, cui_theme_mode mode, cui_accent accent) {
@@ -287,6 +288,7 @@ static void cui__theme_retarget(cui_ctx *ui) {
     ui->target_theme.radius_surface = keep.radius_surface;
     ui->target_theme.motion = keep.motion;
     ui->target_theme.font_scale = keep.font_scale;
+    ui->target_theme.spacing = keep.spacing;
     ui->theme_t = 0;
 }
 

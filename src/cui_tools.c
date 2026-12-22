@@ -7,8 +7,7 @@
 /* Property inspector                                                       */
 /* ======================================================================== */
 
-#define CUI__INSP_GAP 12.0f      /* between the label and the editor column */
-#define CUI__INSP_ROW 36.0f      /* rows are as tall as the controls in them */
+#define CUI__INSP_GAP(ui) cui__space(ui, 12)   /* between the label and the editor column */
 #define CUI__INSP_STACK 380.0f   /* narrower than this, rows stack */
 #define CUI__INSP_SLOT 0x1D5EC7A1u
 
@@ -126,7 +125,7 @@ bool cui_inspector_group(cui_ctx *ui, const char *title, bool *open) {
     }
     int head = cui__node_new(ui, id);
     cui_node *hn = &ui->nodes[head];
-    hn->dir = CUI_ROW; hn->align = CUI_ALIGN_CENTER; hn->gap = 6;
+    hn->dir = CUI_ROW; hn->align = CUI_ALIGN_CENTER; hn->gap = cui__space(ui, 6);
     hn->w = CUI_FILL; hn->h = CUI_PX(40);
     hn->radius = CUI_CORNERS(CUI__R_ITEM(ui));
     if (open) {
@@ -158,7 +157,7 @@ bool cui_inspector_group(cui_ctx *ui, const char *title, bool *open) {
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);
     cui_node *ct = &ui->nodes[content];
-    ct->gap = 6; ct->pad[2] = 14;
+    ct->gap = cui__space(ui, 6); ct->pad[2] = cui__space(ui, 14);
     ct->w = CUI_FILL;
     cui__open(ui, content);
     cui_push_id(ui, title);
@@ -181,7 +180,7 @@ void cui_inspector_end(cui_ctx *ui) {
     cui__insp_close_group(ui, b);
     if (b->width > 0 && b->height > 0 && !b->stacked) {
         /* the line between the columns: drag it to resize the labels */
-        int h = cui__absolute(ui, b->resize_id, b->label_w + CUI__INSP_GAP * 0.5f - 4, 0, 8, b->height);
+        int h = cui__absolute(ui, b->resize_id, b->label_w + roundf(CUI__INSP_GAP(ui) * 0.5f) - 4, 0, 8, b->height);
         cui__mark_interactive(ui, h, CUI_IF_DRAG);
         cui__insp_line_paint *p = cui__frame_alloc(ui, sizeof *p);
         p->hover = b->st->hover;
@@ -211,8 +210,8 @@ static cui_id cui__prop_row_begin(cui_ctx *ui, const char *label, const cui_prop
     int row = cui__node_new(ui, 0);
     cui_node *rn = &ui->nodes[row];
     rn->w = CUI_FILL;
-    if (stacked) { rn->dir = CUI_COLUMN; rn->gap = 6; rn->pad[2] = 4; }
-    else { rn->dir = CUI_ROW; rn->align = CUI_ALIGN_CENTER; rn->gap = CUI__INSP_GAP; rn->min_h = CUI__INSP_ROW; }
+    if (stacked) { rn->dir = CUI_COLUMN; rn->gap = cui__space(ui, 6); rn->pad[2] = cui__space(ui, 4); }
+    else { rn->dir = CUI_ROW; rn->align = CUI_ALIGN_CENTER; rn->gap = CUI__INSP_GAP(ui); rn->min_h = ui->theme.control_md; }
     cui__open(ui, row);
     cui_push_id(ui, label);
     if (o->disabled) cui_push_disabled(ui, true);
@@ -221,7 +220,7 @@ static cui_id cui__prop_row_begin(cui_ctx *ui, const char *label, const cui_prop
     cui_node *lnn = &ui->nodes[ln];
     lnn->dir = CUI_ROW; lnn->align = CUI_ALIGN_CENTER;
     if (stacked) lnn->w = CUI_FILL;
-    else { lnn->w = CUI_PX(lw); lnn->h = CUI_PX(CUI__INSP_ROW); lnn->flags |= CUI_NF_KEEP_W; }
+    else { lnn->w = CUI_PX(lw); lnn->h = CUI_PX(ui->theme.control_md); lnn->flags |= CUI_NF_KEEP_W; }
     if (cui_is_disabled(ui)) lnn->opacity = CUI__DISABLED;
     if (scrub_label) cui__mark_interactive(ui, ln, 0);
     cui__open(ui, ln);
@@ -232,7 +231,7 @@ static cui_id cui__prop_row_begin(cui_ctx *ui, const char *label, const cui_prop
         cui__tooltip_passive(ui, lid, o->tooltip);
     int ed = cui__node_new(ui, 0);
     cui_node *en = &ui->nodes[ed];
-    en->dir = CUI_ROW; en->align = CUI_ALIGN_CENTER; en->gap = 6;
+    en->dir = CUI_ROW; en->align = CUI_ALIGN_CENTER; en->gap = cui__space(ui, 6);
     en->w = CUI_FILL;
     cui__open(ui, ed);
     return lid;
@@ -305,7 +304,7 @@ static bool cui__prop_scrub(cui_ctx *ui, const char *sid_str, float *v, float mi
         /* an unbounded value has no place in a range: drop the range line
          * (the focus ring, painted after the children, stays) */
         if (!bounded && !(bn->flags & CUI_NF_PAINT_AFTER)) bn->paint = NULL;
-        if (compact) { bn->pad[1] = bn->pad[3] = 9; bn->gap = 4; }
+        if (compact) { bn->pad[1] = bn->pad[3] = cui__space(ui, 9); bn->gap = cui__space(ui, 4); }
         if (tint.a && bn->first >= 0 && (ui->nodes[bn->first].flags & CUI_NF_TEXT)) ui->nodes[bn->first].text_color = tint;
         if (disabled) bn->opacity = CUI__DISABLED;
     }

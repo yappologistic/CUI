@@ -49,6 +49,15 @@ SCENE(buttons) {
         cui_icon_button(ui, CUI_ICON_SETTINGS, .tooltip = "Settings");
     }
 }
+static void dense_controls(cui_ctx *ui) {
+    cui_theme *t = cui_theme_get(ui);
+    t->spacing = 0.6f;
+    t->control_md = 28;
+}
+SCENE(buttons_dense) {
+    dense_controls(ui);
+    body_buttons(ui);
+}
 SCENE(segmented) {
     const char *items[] = { "List", "Board", "Timeline" };
     const char *icons[] = { CUI_ICON_LIST, CUI_ICON_LAYOUT_DASHBOARD, CUI_ICON_HISTORY };
@@ -1487,6 +1496,10 @@ SCENE(inspector) {
             cui_inspector_end(ui);
         }
     }
+}
+SCENE(inspector_dense) {
+    dense_controls(ui);
+    body_inspector(ui);
 }
 static cui_log_line g_log_lines[512];
 static char g_log_text[32 * 1024];
@@ -4867,6 +4880,8 @@ SCENE(selection_bar) { cui_column(ui, .width = CUI_FILL, .align = CUI_ALIGN_CENT
 int main(int argc, char **argv) {
     const char *dir = argc > 1 ? argv[1] : ".";
     static const scene scenes[] = {
+        { "buttons-dense", scene_buttons_dense, 760, 110, true },
+        { "inspector-dense", scene_inspector_dense, 520, 540, true },
         { "buttons", scene_buttons, 760, 110, true }, { "segmented", scene_segmented, 420, 110, true },
         { "toggles", scene_toggles, 680, 150, true }, { "slider", scene_slider, 480, 170, true },
         { "inputs", scene_inputs, 680, 230, true }, { "textarea", scene_textarea, 540, 200, false },
