@@ -53,6 +53,7 @@ set(CUI_CORE_SOURCES
     src/cui_treetable.c
     src/cui_code.c
     src/cui_markdown.c
+    src/cui_richtext.c
     src/cui_editor.c
     src/cui_diff.c
     src/cui_tools.c

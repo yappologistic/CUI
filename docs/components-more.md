@@ -838,7 +838,7 @@ cui_code_block(ui, "counter", source, .lang = "c", .title = "counter.c", .line_n
 
 Highlighting for C, C++, JavaScript, TypeScript, Python, Rust, Go, JSON and shell, in colors that follow the theme. Long lines scroll sideways, `max_height` makes the block scroll vertically, and the copy button morphs into a check after copying.
 
-Returns nothing. `source` is your string, read on every frame, so it can change while it is shown. `lang` takes "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell" or "sql", and "text" for no colors. SQL keywords, types and `NULL`, `TRUE` and `FALSE` match in any case, `--` starts a comment and `/* */` comments run across lines. The title bar shows `title`, or the language when there is no title, and holds the copy button: a block with neither, or with `no_header`, has no copy button. `highlight_from` and `highlight_to` are line numbers from 1, and `highlight_from` alone marks one line. To let people change the code, use the code editor.
+Returns nothing. `source` is your string, read on every frame, so it can change while it is shown. `lang` takes "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html" or "xml", and "text" for no colors. SQL keywords, types and `NULL`, `TRUE` and `FALSE` match in any case, `--` starts a comment and `/* */` comments run across lines. The title bar shows `title`, or the language when there is no title, and holds the copy button: a block with neither, or with `no_header`, has no copy button. `highlight_from` and `highlight_to` are line numbers from 1, and `highlight_from` alone marks one line. To let people change the code, use the code editor.
 
 Keyboard: the copy button takes Tab, and Enter or Space presses it. The code itself takes no focus.
 
@@ -916,6 +916,29 @@ Mouse: click places the caret, Shift+click extends, drag selects (the view scrol
 - Enter starts the new line at this line's indentation, one level deeper after an opening bracket in C-like languages or a colon in Python; between a pair of brackets the closing one moves to a line of its own. A closing brace typed on a blank line steps back a level.
 - Ctrl+F opens the find bar with the selected text: the matches are boxed, Enter and Shift+Enter (or the arrows) go to the next and previous one, wrapping around, and the count shows which one is selected. Case is ignored. Ctrl+G opens go to line (`42` or `42:7`). Esc closes the bar and returns to the code.
 - Esc in the code closes the find bar, or else clears the selection; with neither, it lets the next Tab move focus out of the editor, since Tab otherwise types.
+
+### Rich text editor
+
+A WYSIWYG rich-text editor backed by an HTML buffer, with a built-in formatting toolbar and an optional HTML source mode.
+
+<picture><source media="(prefers-color-scheme: dark)" srcset="images/components/rich-editor-dark.png"><img src="images/components/rich-editor.png" alt="Rich text editor"></picture>
+
+```c
+static char html[64 * 1024] = "<h1>Hello</h1>\n<p>Edit <strong>formatted</strong> text.</p>";
+
+cui_rich_editor_result r = cui_rich_editor(ui, "doc", html, sizeof html,
+                                           .height = 380, .placeholder = "Start writing...");
+if (r.changed) save_document(html);
+if (r.clicked_link) open_url(r.clicked_link);
+```
+
+You own the HTML string and its capacity, NUL terminated and edited in place. Changes serialize clean semantic HTML back into the buffer (`<p>`, `<h1>`..`<h6>`, `<strong>`, `<em>`, `<u>`, `<s>`, `<code>`, `<pre><code>`, `<blockquote>`, `<ul>`/`<ol>`/`<li>`, `<a href="...">`, `<span data-tone="..." style="color:...">`, `<br>`, `<hr>`, and `text-align`), and external edits to the buffer are parsed automatically on the next frame without re-parsing idle frames. An edit that would exceed `cap` is refused whole (`r.refused`) and leaves the buffer untouched.
+
+The toolbar provides a block-style menu (Paragraph, Headings 1–3, Blockquote, Code block), inline formatting toggles (Bold, Italic, Underline, Strikethrough, Inline code), a theme-aware text color palette, a link popover, bulleted and numbered lists, horizontal rule, alignment, undo/redo, and a Visual / HTML source toggle (`cui_code_editor` with `.lang = "html"`). Pass `.no_toolbar = true` or `.no_source_toggle = true` to hide them, `.show_source = true` to start in HTML source view, or `.read_only = true` to allow selection, copying and link clicks without editing.
+
+Mouse: click places the caret, Shift+click extends, drag selects across blocks, double-click selects a word, triple-click selects a block, and Ctrl+Click (or Click when `read_only`) on a link reports its URL in `r.clicked_link`. Keyboard: arrows, Ctrl+Left/Right by word, Up/Down keeping column, Home/End, Ctrl+Home/End, Page Up/Down, Ctrl+A/C/X/V (rich formatting preserved within the same editor instance; Ctrl+Shift+V pastes plain text), Ctrl+Z / Ctrl+Y, Ctrl+B/I/U, Ctrl+Shift+X (strikethrough), Ctrl+E (inline code), Ctrl+K (link popover), Enter (split block / exit empty list or quote) and Shift+Enter (`<br>`).
+
+Validate `r.clicked_link` before passing it to a URL opener, and sanitize the HTML output if you render it in a browser or untrusted viewer.
 
 ### Diff viewer
 

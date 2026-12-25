@@ -938,18 +938,33 @@ typedef struct {
     const char *const *kw; const char *const *types; const char *line_comment, *line_comment2;
     bool block_comments, hash_preproc, backtick, no_caps_types, plain;
     bool fold_case;                    /* keywords, types and constants match in any case (SQL) */
+    bool markup;                       /* HTML / XML tags, attributes and comments */
     const char *const *consts;         /* more words colored as constants, or NULL */
 } cui__lang;
 typedef struct { int start, len; uint8_t kind; } cui__tok;
 #define CUI__TK_COUNT 10   /* token kinds; colors from cui__syntax_colors */
 cui__lang cui__lang_for(const char *lang);
-/* Tokenize one line. *in_block carries an open block comment between lines. */
+/* Whether s[i] begins a markup tag (<name, </name, <!name, <![, <?name) rather than a plain '<'. */
+static inline bool cui__markup_tag_open(const char *s, int n, int i) {
+    if (i + 1 >= n || s[i] != '<') return false;
+    unsigned char c = (unsigned char)s[i + 1];
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || c >= 0x80) return true;
+    if ((c == '/' || c == '?' || c == '!') && i + 2 < n) {
+        unsigned char d = (unsigned char)s[i + 2];
+        if ((d >= 'a' && d <= 'z') || (d >= 'A' && d <= 'Z') || d == '_' || d >= 0x80 || (c == '!' && d == '[')) return true;
+    }
+    return false;
+}
+/* Tokenize one line. *in_block carries an open block comment between lines;
+ * cui__tokenize_ex / cui__tokenize_lang carry full multi-line lexical state
+ * (0 normal, 1 block/markup comment, 2 inside markup tag, 3/4 inside "/' attr). */
+int cui__tokenize_ex(const cui__lang *L, bool json, const char *s, int n, int *state, cui__tok *out, int cap);
 int cui__tokenize(const cui__lang *L, bool json, const char *s, int n, bool *in_block, cui__tok *out, int cap);
-/* The same, by language name as the code block takes it ("c", "py", "json"...). */
-int cui__tokenize_lang(const char *lang, const char *s, int n, bool *in_block, cui__tok *out, int cap);
+/* The same, by language name as the code block takes it ("c", "py", "json", "html"...). */
+int cui__tokenize_lang(const char *lang, const char *s, int n, int *state, cui__tok *out, int cap);
 void cui__syntax_colors(cui_ctx *ui, cui_color *c);   /* CUI__TK_COUNT colors, by token kind */
 /* One line of code in the mono font at (x, y), highlighted when lang is set, stopping past
- * max_x; *in_block carries a block comment to the next line. Returns the x after it. */
-float cui__draw_code_line(cui_ctx *ui, const char *lang, const char *s, int n, bool *in_block, float x, float y, float size, const cui_color *colors, float max_x);
+ * max_x; *state carries multi-line lexical state to the next line. Returns the x after it. */
+float cui__draw_code_line(cui_ctx *ui, const char *lang, const char *s, int n, int *state, float x, float y, float size, const cui_color *colors, float max_x);
 
 #endif /* CUI_INTERNAL_H */

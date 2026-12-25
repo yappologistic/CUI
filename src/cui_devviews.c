@@ -680,7 +680,7 @@ static void cui__blm_dtor(cui_ctx *ui, void *data) {
 
 typedef struct {
     const char *text; int len;
-    const char *lang; bool in_block;
+    const char *lang; uint8_t in_block;
     float size, gutter, num_w;
     int number;
     float heat;                     /* 0 oldest .. 1 newest */
@@ -720,8 +720,8 @@ static void cui__paint_blm_row(cui_ctx *ui, cui_node *nd, void *data) {
     cui__draw_text_line(ui, CUI_FONT_MONO, p->size, r.x + p->gutter + p->num_w - nw, ty, cui_alpha(CUI_C(ui, TEXT_MUTED), 0.8f), num, -1, true);
     float cx = r.x + p->gutter + p->num_w + 14;
     cui_push_clip(ui, (cui_rect){ cx, r.y, CUI_MAX(0.0f, r.x + r.w - cx), r.h });
-    bool block = p->in_block;
-    cui__draw_code_line(ui, p->lang, p->text, p->len, &block, cx, ty, p->size, p->colors, r.x + r.w);
+    int state = p->in_block;
+    cui__draw_code_line(ui, p->lang, p->text, p->len, &state, cx, ty, p->size, p->colors, r.x + r.w);
     cui_pop_clip(ui);
 }
 
@@ -746,12 +746,12 @@ cui_blame_result cui_blame_ex(cui_ctx *ui, const char *id_str, const char *const
             s->cap = s->in_block ? line_count : 0;
         }
         if (s->in_block) {
-            bool block = false;
+            int state = 0;
             cui__tok tk[256];
             for (int i = 0; i < line_count; i++) {
-                s->in_block[i] = block;
+                s->in_block[i] = (uint8_t)state;
                 const char *t = lines[i] ? lines[i] : "";
-                cui__tokenize_lang(o->lang, t, (int)CUI_MIN(strlen(t), (size_t)2000), &block, tk, 256);
+                cui__tokenize_lang(o->lang, t, (int)CUI_MIN(strlen(t), (size_t)2000), &state, tk, 256);
             }
         }
     }
@@ -798,7 +798,7 @@ cui_blame_result cui_blame_ex(cui_ctx *ui, const char *id_str, const char *const
         const char *t = lines[i] ? lines[i] : "";
         p->len = (int)CUI_MIN(strlen(t), (size_t)2000);
         p->text = cui__frame_strdup(ui, t, p->len);
-        p->lang = o->lang; p->in_block = o->lang && s->in_block && i < s->cap ? s->in_block[i] != 0 : false;
+        p->lang = o->lang; p->in_block = o->lang && s->in_block && i < s->cap ? s->in_block[i] : 0;
         p->size = size; p->gutter = gutter; p->num_w = num_w; p->number = first_no + i;
         p->run_start = run_start || i == first;
         p->marked = c >= 0 && c == s->hovered;

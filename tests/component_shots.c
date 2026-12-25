@@ -1454,6 +1454,23 @@ SCENE(code_editor_text) {
     static char text[] = "build:\n\tcc -o app main.c\n\nnotes:\n    spaces work too\n\t\ttwo tab stops\n";
     cui_code_editor(ui, "plain-editor", text, sizeof text, .lang = "text", .read_only = true, .height = 220);
 }
+SCENE(rich_editor) {
+    static char html[4096] =
+        "<h1>Release 1.5</h1>\n"
+        "<p>Edit <strong>formatted</strong>, <em>italic</em>, <u>underlined</u>, <s>struck</s> and <code>inline code</code> text with "
+        "<span data-tone=\"info\" style=\"color: #2563eb\">theme colors</span> and <a href=\"https://example.com\">links</a>.</p>\n"
+        "<ul>\n"
+        "  <li>Mixed-style word wrap with exact caret and selection</li>\n"
+        "  <li>Round-trip HTML serialization and optional HTML source view</li>\n"
+        "</ul>\n"
+        "<blockquote>Clean semantic HTML without a webview.</blockquote>";
+    cui_rich_editor_result r = cui_rich_editor(ui, "rich", html, sizeof html, .height = 340);
+    cui_row(ui, .width = CUI_FILL, .gap = 16, .align = CUI_ALIGN_CENTER) {
+        cui_textf(ui, "%d words", r.word_count);
+        cui_textf(ui, "%d blocks", r.block_count);
+        cui_textf(ui, "%d B HTML", r.html_length);
+    }
+}
 /* ---- tool panels ---- */
 SCENE(inspector) {
     static float pos[3] = { 12.5f, 0.0f, -4.25f }, rot[3] = { 0, 45, 0 }, scale[3] = { 1, 1, 1 };
@@ -4926,6 +4943,7 @@ int main(int argc, char **argv) {
         { "json-view", scene_json_view, 560, 330, true }, { "markdown", scene_markdown, 700, 850, true },
         { "code-editor", scene_code_editor, 760, 446, true },
         { "code-editor-text", scene_code_editor_text, 620, 264, true },
+        { "rich-editor", scene_rich_editor, 760, 430, true },
         { "diff-view", scene_diff_view, 900, 480, true },
         { "inspector", scene_inspector, 520, 640, true }, { "log-console", scene_log_console, 820, 440, true }, { "terminal", scene_terminal, 820, 420, true }, { "emoji-picker", scene_emoji_picker, 720, 470, true }, { "chat", scene_chat, 560, 440, true },
         { "hex-viewer", scene_hex_viewer, 760, 420, true },

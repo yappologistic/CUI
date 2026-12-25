@@ -2003,6 +2003,57 @@ CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query
 #ifndef __cplusplus
 #define cui_code_editor(ui, id, buf, cap, ...) cui_code_editor_ex((ui), (id), (buf), (cap), CUI__OPTS(cui_code_editor_opts, __VA_ARGS__))
 #endif
+
+/* ---- Rich text (WYSIWYG HTML) editor ---- */
+
+/* Rich text editor: a WYSIWYG editor backed by an HTML buffer. You own the
+ * NUL-terminated HTML string and its capacity; edits serialize clean semantic
+ * HTML (<p>, <h1>..<h3>, <strong>, <em>, <u>, <s>, <code>, <pre>, <blockquote>,
+ * <ul>/<ol>/<li>, <a>, <br>, <hr>, text-align and color) back into the buffer,
+ * and external changes to the buffer are parsed automatically.
+ *
+ *     static char html[64 * 1024] = "<h1>Hello</h1><p>Edit <strong>me</strong>.</p>";
+ *     cui_rich_editor_result r = cui_rich_editor(ui, "doc", html, sizeof html, .height = 420);
+ *     if (r.changed) save(html);
+ *
+ * Includes a formatting toolbar (block style, bold, italic, underline,
+ * strikethrough, inline code, text color, link popover, lists, alignment,
+ * horizontal rule, undo/redo) and an optional HTML source view toggle.
+ * Shortcuts when focused: Ctrl+B/I/U, Ctrl+Shift+X (strike), Ctrl+E (code),
+ * Ctrl+K (link), Ctrl+Z/Y, Ctrl+A/C/X/V, Shift+Enter (<br>). Ctrl+Click (or
+ * Click when read_only) on a link reports its URL in `clicked_link`. */
+typedef struct cui_rich_editor_opts {
+    int _;
+    cui_size width;            /* default fill */
+    float height;              /* default 360; negative fills the space */
+    float size;                /* base body font size, default 14 */
+    bool read_only;
+    bool no_toolbar;           /* hide the built-in formatting toolbar */
+    bool show_source;          /* start in HTML source mode */
+    bool no_source_toggle;     /* hide the WYSIWYG / HTML source toggle button */
+    bool autofocus;
+    const char *placeholder;   /* shown while the document is empty */
+    cui_font font_regular;     /* optional override, 0 = CUI_FONT_BODY */
+    cui_font font_bold;        /* optional override, 0 = CUI_FONT_MEDIUM */
+    cui_font font_italic;      /* optional override, 0 = synthesized slant */
+    cui_font font_bold_italic; /* optional override, 0 = synthesized slant from bold */
+    cui_font font_mono;        /* optional override, 0 = CUI_FONT_MONO */
+} cui_rich_editor_opts;
+typedef struct cui_rich_editor_result {
+    bool changed;              /* the HTML buffer changed this frame */
+    bool refused;              /* an edit did not fit in `cap` and was dropped */
+    bool focused;              /* the editor (or a toolbar popup) has keyboard focus */
+    bool source_mode;          /* true while showing raw HTML source */
+    int block_count;           /* number of blocks in the document */
+    int word_count;            /* plain-text word count */
+    int char_count;            /* plain-text character count */
+    int html_length;           /* byte length of the HTML string */
+    const char *clicked_link;  /* URL of a link activated this frame, or NULL */
+} cui_rich_editor_result;
+CUI_API cui_rich_editor_result cui_rich_editor_ex(cui_ctx *ui, const char *id, char *html, size_t cap, const cui_rich_editor_opts *opts);
+#ifndef __cplusplus
+#define cui_rich_editor(ui, id, html, cap, ...) cui_rich_editor_ex((ui), (id), (html), (cap), CUI__OPTS(cui_rich_editor_opts, __VA_ARGS__))
+#endif
 /* ---- Diff viewer ---- */
 
 /* Diff viewer: compares two versions of a text line by line, side by side or

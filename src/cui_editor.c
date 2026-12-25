@@ -335,21 +335,59 @@ static void cui__ed_type(cui__ed *E, const char *text, int n, int lang_kind) {
     cui__ed_replace(E, s0, s1, text, n, s1 > s0 ? 3 : 1);
 }
 
-/* Whether a block comment is open after s[i, e) when one was open before
- * (in): a quick scan that follows the tokenizer (strings end at the line
- * end; a line without a '/' cannot open one). */
-static bool cui__ed_scan_line(const cui__lang *L, const char *s, int i, int e, bool in) {
-    if (!in && !memchr(s + i, '/', (size_t)(e - i))) return false;
+/* Multi-line lexical state after s[i, e) given state `st` before it:
+ * 0 normal, 1 block/markup comment, 2 inside markup tag, 3/4 inside "/' attr. */
+static int cui__ed_scan_line(const cui__lang *L, const char *s, int i, int e, int st) {
+    if (L->markup) {
+        if (st == 0 && !memchr(s + i, '<', (size_t)(e - i))) return 0;
+        while (i < e) {
+            if (st == 1) {
+                while (i < e && !(s[i] == '-' && i + 2 < e && s[i + 1] == '-' && s[i + 2] == '>')) i++;
+                if (i < e) { i += 3; st = 0; }
+                continue;
+            }
+            if (st == 3 || st == 4) {
+                char q = st == 3 ? '"' : '\'';
+                while (i < e && s[i] != q) i++;
+                if (i < e) { i++; st = 2; }
+                continue;
+            }
+            if (st == 2) {
+                if (s[i] == '>') { i++; st = 0; }
+                else if (s[i] == '"') { i++; st = 3; }
+                else if (s[i] == '\'') { i++; st = 4; }
+                else i++;
+                continue;
+            }
+            if (s[i] == '<') {
+                if (i + 3 < e && s[i + 1] == '!' && s[i + 2] == '-' && s[i + 3] == '-') {
+                    i += 4; st = 1;
+                    continue;
+                }
+                if (!cui__markup_tag_open(s, e, i)) {
+                    i++;
+                    continue;
+                }
+                i++;
+                if (i < e && (s[i] == '/' || s[i] == '!' || s[i] == '?')) i++;
+                st = 2;
+                continue;
+            }
+            i++;
+        }
+        return st;
+    }
+    if (st == 0 && !memchr(s + i, '/', (size_t)(e - i))) return 0;
     size_t lc = L->line_comment ? strlen(L->line_comment) : 0;
     while (i < e) {
-        if (in) {
+        if (st == 1) {
             while (i < e && !(s[i] == '*' && i + 1 < e && s[i + 1] == '/')) i++;
-            if (i < e) { i += 2; in = false; }
+            if (i < e) { i += 2; st = 0; }
             continue;
         }
         char c = s[i];
         if (lc && (size_t)(e - i) >= lc && strncmp(s + i, L->line_comment, lc) == 0) break;
-        if (c == '/' && i + 1 < e && s[i + 1] == '*') { in = true; continue; }
+        if (c == '/' && i + 1 < e && s[i + 1] == '*') { st = 1; i += 2; continue; }
         if (c == '"' || c == '\'' || (c == '`' && L->backtick)) {
             i++;
             while (i < e && s[i] != c) { if (s[i] == '\\' && i + 1 < e) i++; i++; }
@@ -358,15 +396,15 @@ static bool cui__ed_scan_line(const cui__lang *L, const char *s, int i, int e, b
         }
         i++;
     }
-    return in;
+    return st;
 }
 
-/* Block comment open at the start of line `upto`. */
-static bool cui__ed_block_state(const cui__ed *E, const cui__lang *L, int upto) {
-    if (!L->block_comments) return false;
-    bool in = false;
-    for (int line = 0; line < upto; line++) in = cui__ed_scan_line(L, E->buf, E->ls[line], cui__ed_end(E, line), in);
-    return in;
+/* Multi-line lexical state at the start of line `upto`. */
+static int cui__ed_block_state(const cui__ed *E, const cui__lang *L, int upto) {
+    if (!L->block_comments && !L->markup) return 0;
+    int st = 0;
+    for (int line = 0; line < upto; line++) st = cui__ed_scan_line(L, E->buf, E->ls[line], cui__ed_end(E, line), st);
+    return st;
 }
 
 /* ---- painting ---- */
@@ -376,7 +414,8 @@ typedef struct {
     const char *text;           /* a copy of the lines in view; text[0] is byte `base` */
     int base, first, count, nl;
     const int *ls;              /* starts of the lines in view and the one after */
-    bool in_block, json, empty, focused, show_line, ro;
+    int in_block;
+    bool json, empty, focused, show_line, ro;
     cui__lang lang;
     int tab, cursor, anchor, caret_line, caret_col;
     int br_line[2], br_col[2];
@@ -462,7 +501,7 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
     cui_push_clip(ui, code);
     cui__tok *toks = NULL;
     int tok_cap = 0;
-    bool block = p->in_block;
+    int lex_state = p->in_block;
     for (int k = 0; k < p->count; k++) {
         int line = p->first + k;
         int ls = p->ls[k] - p->base, le = p->ls[k + 1] - 1 - p->base;   /* in text */
@@ -504,8 +543,8 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         if (stop < le) stop = cui__utf8_next(s, le, stop);
         int nn = stop - ls;
         if (nn + 1 > tok_cap) { tok_cap = nn + 1; toks = cui__frame_alloc(ui, sizeof *toks * (size_t)tok_cap); }
-        bool was_block = block;
-        int nt = cui__tokenize(&p->lang, p->json, s + ls, nn, &block, toks, tok_cap);
+        int was_state = lex_state;
+        int nt = cui__tokenize_ex(&p->lang, p->json, s + ls, nn, &lex_state, toks, tok_cap);
         int pos = ls, col = 0;
         for (int t = 0; t < nt; t++) {
             int a = ls + toks[t].start, b = a + toks[t].len;
@@ -517,8 +556,8 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
             /* A plain-text token may start with whitespace and still contain text. */
             cui__ed_run(ui, p, s, a, b, ca, x0, y + ty, p->colors[toks[t].kind]);
         }
-        /* a block comment opened past the columns in view still carries on */
-        if (stop < le && p->lang.block_comments) block = cui__ed_scan_line(&p->lang, s, ls, le, was_block);
+        /* multi-line state opened or closed past the columns in view still carries on */
+        if (stop < le && (p->lang.block_comments || p->lang.markup)) lex_state = cui__ed_scan_line(&p->lang, s, ls, le, was_state);
     }
     /* placeholder */
     if (p->empty && p->placeholder)
@@ -891,11 +930,17 @@ static void cui__edf_edit_keys(cui__edf *f) {
     }
     bool undo = prim && !shift && cui_key_pressed(ui, CUI_KEY_Z);
     bool redo = prim && ((shift && cui_key_pressed(ui, CUI_KEY_Z)) || cui_key_pressed(ui, CUI_KEY_Y));
-    if ((undo || redo) && cui__edit_undo_step(ui, e, buf, E->cap, !undo)) {
-        E->len = (int)strlen(buf);
-        cui__ed_index(E);
-        E->changed = E->reveal = true;
-        st->pref_col = -1;
+    if (undo || redo) {
+        bool can_step = undo ? (e->undo_pos > 0) : (e->undo_pos + 1 < e->undo_count);
+        int target = undo ? e->undo_pos - 1 : e->undo_pos + 1;
+        if (can_step && strlen(e->undo[target]) + 1 > E->cap) {
+            E->refused = true;
+        } else if (cui__edit_undo_step(ui, e, buf, E->cap, !undo)) {
+            E->len = (int)strlen(buf);
+            cui__ed_index(E);
+            E->changed = E->reveal = true;
+            st->pref_col = -1;
+        }
     }
     cui__edf_backspace(f);
     for (int rep = ui->kpressed[CUI_KEY_DELETE]; rep > 0; rep--) {
