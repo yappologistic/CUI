@@ -48,7 +48,7 @@ static bool cui__kv_row(cui_ctx *ui, const cui_kv_editor_opts *o, cui_kv_pair *p
         co.disabled = fresh || o->read_only;
         bool on = fresh ? false : p->enabled;
         if (cui_checkbox_ex(ui, "##on", &on, &co) && !fresh) { p->enabled = on; changed = true; }
-        ui->nodes[ui->last_node].pad[0] = 6;   /* level with the middle of the fields */
+        ui->nodes[ui->last_node].pad[0] = CUI_MAX(0, (cui__control_height(ui, CUI_SIZE_SM) - 18) * 0.5f);   /* the 18 pt mark level with the middle of the fields */
     }
     int fields = row;
     if (narrow) {

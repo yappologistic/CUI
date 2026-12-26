@@ -296,6 +296,31 @@ static cui_rect kv_field(cui_ctx *ui, int row, const char *which) {
     cui_pop_id(ui); cui_pop_id(ui);
     return cui_get_rect(ui, id);
 }
+/** The checkbox of a pair is level with the middle of its fields. */
+static void test_kv_checkbox_level(void) {
+    printf("key-value editor: checkboxes level with their fields\n");
+    for (int k = 0; k < 3; k++) {
+        cui_ctx *ui = new_ctx(800, 600);
+        static const float field_h[] = { 30, 40, 24 };   /* a theme can change it */
+        cui_theme_get(ui)->control_sm = field_h[k];
+        kv_ctx c;
+        memset(&c, 0, sizeof c);
+        c.n = 2;
+        for (int i = 0; i < 2; i++) { snprintf(c.p[i].key, sizeof c.p[i].key, "key-%d", i); c.p[i].enabled = true; }
+        run(ui, build_kv, &c, 5);
+        for (int i = 0; i < 2; i++) {
+            cui_push_id(ui, "kv");
+            cui_push_id_int(ui, i);
+            cui_rect box = cui_get_rect(ui, cui_make_id(ui, "##on") ^ 0xC0EC0001u), key = cui_get_rect(ui, cui_make_id(ui, "key"));
+            cui_pop_id(ui);
+            cui_pop_id(ui);
+            CHECK(box.h > 0 && fabsf(key.h - field_h[k]) < 0.6f);
+            CHECK(fabsf(box.y + box.h - 9 - (key.y + key.h / 2)) < 0.6f);   /* the 18 px mark is at the bottom of its box */
+        }
+        cui_destroy(ui);
+    }
+}
+
 static void test_kv(void) {
     printf("key-value editor: type to add, edit, toggle, remove, capacity, duplicates, narrow\n");
     kv_ctx c;
@@ -2737,6 +2762,7 @@ int main(void) {
     test_query();
     test_query_read_only();
     test_kv();
+    test_kv_checkbox_level();
     test_problems();
     test_pipeline();
     test_keymap();

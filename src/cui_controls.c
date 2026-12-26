@@ -135,6 +135,7 @@ static cui_interact cui__toggle_row(cui_ctx *ui, cui_id id, int kind, bool check
     }
     cui__close(ui);
     ui->last_id = id;
+    ui->last_node = row;
     return r;
 }
 
