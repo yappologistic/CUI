@@ -523,7 +523,7 @@ typedef struct cui_toast_item {
     float duration, age;
     bool dismissed, action_clicked, hovered_pause, show_timer;
     cui_spring enter;          /* 0..1 appear */
-    cui_spring y;              /* stacked position */
+    cui_spring y;              /* stacked position, from the bottom of the stack (negative is up) */
     cui_spring sx;             /* swipe offset; right dismisses */
     float grab_x, vel;         /* drag anchor and smoothed speed (points per second) */
     bool swiping;

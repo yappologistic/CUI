@@ -1013,22 +1013,23 @@ static void cui__toasts_render(cui_ctx *ui) {
     rn->w = CUI_PX(W);
     rn->h = CUI_PX(H);
     rn->flags |= CUI_NF_HIT_OPAQUE;
-    /* pass 1: positions, newest first */
+    /* pass 1: positions, newest first. They count from the bottom edge, which stays in place: H
+     * changes at once when the stack opens, closes, gains or loses a toast, and only the springs
+     * may move the toasts then */
     float ty[CUI_MAX_TOASTS], tsc[CUI_MAX_TOASTS], talpha[CUI_MAX_TOASTS];
     int tlevel[CUI_MAX_TOASTS];
     {
-        float y_expanded = H;
+        float y_expanded = 0;
         int depth = 0;
         for (int i = ui->toast_count - 1; i >= 0; i--) {
             cui_toast_item *t = &ui->toasts[i];
             int level = depth;
             float target_y_exp = y_expanded - t->height;
-            float target_y_col = H - front_h - peek * (float)CUI_MIN(level, 3) + (front_h - t->height);
-            if (level == 0) target_y_col = H - t->height;
+            float target_y_col = -t->height - peek * (float)CUI_MIN(level, 3);
             float target = cui__lerp(target_y_col, target_y_exp, ts->hover);
             if (t->y.x == 0 && t->y.v == 0) t->y.x = target;
             cui__spring(ui, &t->y, target, CUI_SPRING_SMOOTH);
-            ty[i] = t->y.x;
+            ty[i] = H + t->y.x;
             tsc[i] = cui__lerp(1.0f - 0.05f * (float)CUI_MIN(level, 3), 1.0f, ts->hover);
             talpha[i] = level >= 3 && !expanded ? 0.0f : 1.0f;
             tlevel[i] = level;
