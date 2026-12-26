@@ -23,6 +23,7 @@ typedef struct { int16_t row, c0, c1, line; uint8_t kind; bool cont_l, cont_r; i
 
 typedef struct {
     cui_date sel;
+    bool more_close;   /* the press was on the "+N more" whose list is open */
     int hover_ev, hover_day, more_day;   /* day indices are days since 1970 */
     int focus_day;
     bool has_sel, init;
@@ -425,10 +426,18 @@ cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id_str, cui_date
                 if (cui__rect_contains(q, ui->mx, ui->my)) { hover_ev = items[k].ev; on_more = items[k].kind == CUI__MC_MORE; break; }
             }
         if (hover_ev >= 0 || on_more) cui__set_cursor(ui, CUI_CURSOR_HAND);
+        if (ui->mpressed[CUI_MOUSE_LEFT]) {
+            cui_popup *mp = cui__popup_get(ui, pid, false);
+            st->more_close = on_more && mp && mp->open && st->more_day == hover_day;
+        }
     }
     if (r.released && hover_day >= 0) {
         if (hover_ev >= 0) res.event = hover_ev;
-        else if (on_more) { st->more_day = hover_day; cui__popup_set(ui, pid, true); }
+        else if (on_more) {
+            /* the press closes the open list: the release must not open it again */
+            cui__popup_set(ui, pid, !(st->more_close && st->more_day == hover_day));
+            st->more_day = hover_day;
+        }
         else {
             sel_n = hover_day; res.day_clicked = true;
             if (r.double_clicked || ui->click_count >= 2) res.day_activated = true;
