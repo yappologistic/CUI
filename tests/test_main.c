@@ -13372,6 +13372,80 @@ static void test_date_picker_reopens_on_days(void) {
     cui_destroy(ui);
 }
 
+typedef struct { int page; cui_id item[4]; bool also_last; } navclick_ctx;
+static void build_navclick(cui_ctx *ui, void *user) {
+    navclick_ctx *c = user;
+    static const char *const names[4] = { "Overview", "Buttons", "Inputs", "Tables" };
+    cui_column(ui, .pad = 20, .width = CUI_PX(240)) {
+        for (int k = 0; k < 4; k++) {
+            if (cui_nav_item(ui, names[k], .selected = c->page == k || (c->also_last && k == 3))) c->page = k;
+            c->item[k] = cui_last_id(ui);
+        }
+    }
+}
+/** Frames only while the context asks for them, as an app's window draws. */
+static void settle_navclick(cui_ctx *ui, navclick_ctx *c) {
+    int n = 0;
+    do run(ui, build_navclick, c, 1); while (cui_needs_redraw(ui) && ++n < 600);
+    CHECK(n < 600);
+}
+
+/** The highlight reaches a newly selected item without further input, up and down the list. */
+static void test_nav_highlight_redraw(void) {
+    printf("nav items: the highlight follows the selection by itself\n");
+    static const int to[] = { 2, 1, 3, 0 };
+    enum { CLICK, SHORT_CLICK, KEYBOARD, APP, WAYS };
+    for (int reduced = 0; reduced < 2; reduced++) {
+        for (int way = 0; way < WAYS; way++) {
+            cui_ctx *ui = new_ctx();
+            cui_set_reduced_motion(ui, reduced);
+            navclick_ctx c = { 0 };
+            settle_navclick(ui, &c);
+            for (int i = 0; i < 4; i++) {
+                if (way == CLICK || way == SHORT_CLICK) {
+                    cui_vec2 at = center(rect_of(ui, c.item[to[i]]));
+                    cui_input_mouse_move(ui, at.x, at.y);
+                    settle_navclick(ui, &c);
+                    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+                    if (way == SHORT_CLICK) {   /* over before the press shows */
+                        cui_begin_frame(ui, 0.001f);
+                        build_navclick(ui, &c);
+                        cui_end_frame(ui);
+                    }
+                    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+                    if (way == SHORT_CLICK) {
+                        cui_begin_frame(ui, 0.001f);
+                        build_navclick(ui, &c);
+                        cui_end_frame(ui);
+                        if (cui_needs_redraw(ui)) settle_navclick(ui, &c);
+                    }
+                } else if (way == KEYBOARD) {
+                    cui_focus_id(ui, c.item[to[i]]);
+                    settle_navclick(ui, &c);
+                    cui_input_key(ui, CUI_KEY_ENTER, true, 0);
+                    cui_input_key(ui, CUI_KEY_ENTER, false, 0);
+                } else {
+                    c.page = to[i];
+                }
+                if (way != SHORT_CLICK) settle_navclick(ui, &c);
+                CHECK(c.page == to[i]);
+                uint64_t idle = draw_hash(ui);
+                run(ui, build_navclick, &c, 90);
+                CHECK(draw_hash(ui) == idle);   /* nothing was left to draw */
+            }
+            cui_destroy(ui);
+        }
+    }
+    /* two selected items in one group, as two lists that share the default one: still idle */
+    cui_ctx *ui = new_ctx();
+    navclick_ctx c = { .page = 1, .also_last = true };
+    settle_navclick(ui, &c);
+    c.page = 2;
+    settle_navclick(ui, &c);
+    CHECK(!cui_needs_redraw(ui));
+    cui_destroy(ui);
+}
+
 /* ---- month calendar ---- */
 typedef struct { cui_date month, sel; const cui_month_event *ev; int n; cui_month_result r; cui_rect gr; float w; } mc_ctx;
 static void build_mc(cui_ctx *ui, void *u) {
@@ -15239,6 +15313,7 @@ int main(void) {
     test_confirm_popover_keyboard();
     test_checklist();
     test_data_grid();
+    test_nav_highlight_redraw();
     test_json_tokens();
     test_json_max_nodes();
     test_json_selection();
