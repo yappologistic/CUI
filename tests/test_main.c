@@ -13520,6 +13520,56 @@ static void test_tour(void) {
     cui_destroy(ui);
 }
 
+/* green of the pixel at x, y: how dark the scrim is there, or how solid the card */
+static int tour_pixel(cui_ctx *ui, float x, float y) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    int w = dd->width_px, h = dd->height_px;
+    unsigned char *px = malloc((size_t)w * h * 4);
+    cui_sw_render(g_sw, dd, px, w, h, w * 4, CUI_SW_RGBA);
+    int g = px[((int)y * w + (int)x) * 4 + 1];
+    free(px);
+    return g;
+}
+/* A new step fades its card in again, while the scrim over the window stays as dark as it is. */
+static void test_tour_scrim(void) {
+    printf("tour: the scrim stays when the step changes\n");
+    static const int keys[] = { CUI_KEY_RIGHT, CUI_KEY_RIGHT, CUI_KEY_LEFT, CUI_KEY_LEFT };
+    cui_ctx *ui = new_ctx();
+    cui_set_reduced_motion(ui, false);
+    cui_set_viewport(ui, 700, 500, 1);
+    tour_ctx t = { 0 };
+    cui_id card = cui_make_id(ui, "t") ^ 0xCA2Du;
+    run(ui, build_tour, &t, 90);
+    int dark = tour_pixel(ui, 690, 490);
+    for (int k = 0; k < 4; k++) {
+        cui_rect before = rect_of(ui, card);
+        int solid = tour_pixel(ui, before.x + 8, before.y + 8), faded = 0, moved = 0;
+        key(ui, build_tour, &t, (cui_key)keys[k], 0);
+        for (int f = 0; f < 60; f++) {
+            run(ui, build_tour, &t, 1);
+            if (tour_pixel(ui, 690, 490) != dark) moved++;
+            cui_rect r = rect_of(ui, card);
+            if (tour_pixel(ui, r.x + 8, r.y + 8) < solid) faded++;
+        }
+        CHECK(moved == 0);
+        CHECK(faded > 0);
+        cui_rect r = rect_of(ui, card);
+        CHECK(tour_pixel(ui, r.x + 8, r.y + 8) == solid);
+    }
+    /* it goes with the tour, and fades in with the next one */
+    key(ui, build_tour, &t, CUI_KEY_ESCAPE, 0);
+    run(ui, build_tour, &t, 2);
+    int light = tour_pixel(ui, 690, 490);
+    CHECK(light > dark);
+    t.step = 0;
+    run(ui, build_tour, &t, 3);
+    int half = tour_pixel(ui, 690, 490);
+    CHECK(half < light && half > dark);
+    run(ui, build_tour, &t, 90);
+    CHECK(tour_pixel(ui, 690, 490) == dark);
+    cui_destroy(ui);
+}
+
 /* ---- image viewer and cropper ---- */
 typedef struct { cui_texture tex; cui_image_view view; cui_rect crop; float aspect; cui_rect vr, cr; bool vchanged, cchanged; } photo_ctx;
 static void build_photo(cui_ctx *ui, void *u) {
@@ -15266,6 +15316,7 @@ int main(void) {
     test_candlestick_focus_ring();
     test_month();
     test_tour();
+    test_tour_scrim();
     test_photo();
     test_carousel_controls();
     test_wheel_in_moved_node();
