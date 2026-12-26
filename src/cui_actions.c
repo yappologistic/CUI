@@ -83,6 +83,7 @@ int cui_split_button_ex(cui_ctx *ui, const char *label, const char *const *items
     if (chev && p && !(p->open && key_activate)) cui__popup_set(ui, pid, !p->open);   /* Enter picks the highlighted item. */
     if (p && !p->open && ui->focus == chev_id && ui->focus_visible && cui_key_pressed(ui, CUI_KEY_DOWN)) cui__popup_set(ui, pid, true);
     int result = main ? 0 : -1;
+    if (p) p->trigger = chev_id;   /* the menu lines up with the whole button, but only the chevron toggles it */
     if (cui__popup_begin(ui, pid, gid, CUI_PLACE_BOTTOM_END, 0, 6, 0, true)) {
         for (int k = 0; k < count; k++) {
             cui_menu_item_opts mo;
