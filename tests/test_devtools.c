@@ -2320,6 +2320,48 @@ static void test_flags(void) {
     cui_destroy(ui);
 }
 
+/* Lists with nothing to show: the message keeps its distance from the frame, in both directions. */
+typedef struct { int kind, count; } em_ctx;
+static void build_empty(cui_ctx *ui, void *u) {
+    em_ctx *c = u;
+    static cui_feature_flag flag = { "new-checkout", "The short checkout", { true }, { 0 } };
+    static const char *const envs[] = { "Dev" };
+    static const cui_api_endpoint ep = { "GET", "/users", "List users", "Users", false, NULL, 0 };
+    if (c->kind == 0) cui_feature_flags(ui, "list", &flag, c->count, envs, 1);
+    else if (c->kind == 1) cui_api_explorer(ui, "list", &ep, c->count);
+    else cui_stack_trace(ui, "list", NULL, 0, .title = "Error");
+}
+static void test_empty_lists(void) {
+    printf("flags, API explorer, stack trace: the message of an empty list has its padding\n");
+    enum { W = 700, H = 200, BOX = 40 };   /* BOX: the bottom of the frame, less than the message's box */
+    unsigned char *px = malloc(W * H * 4);
+    for (int k = 0; k < 10; k++) {
+        em_ctx c = { k / 2 % 3, k / 2 < 3 ? 0 : 1 };   /* the last two have an item that the filter hides */
+        cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = cui_sw_iface(g_sw), .direction = k % 2 ? CUI_DIRECTION_RTL : CUI_DIRECTION_LTR });
+        cui_set_viewport(ui, W, H, 1);
+        cui_set_reduced_motion(ui, true);
+        run(ui, build_empty, &c, 3);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "list"));
+        if (c.count) { click(ui, build_empty, &c, r.x + r.w / 2, r.y + 15); type(ui, build_empty, &c, "zzz"); }
+        cui_input_mouse_leave(ui);
+        run(ui, build_empty, &c, 3);
+        r = cui_get_rect(ui, cui_make_id(ui, "list"));
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+        int x0 = (int)r.x + 2, x1 = (int)(r.x + r.w) - 2, y1 = (int)(r.y + r.h) - 2, y0 = y1 - BOX;
+        const unsigned char *bg = px + ((y1 - 6) * W + (x0 + x1) / 2) * 4;
+        int left = W, right = W, top = H, bottom = H;
+        for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+            if (abs(px[(y * W + x) * 4] - bg[0]) < 40) continue;
+            left = x - x0 < left ? x - x0 : left; right = x1 - x < right ? x1 - x : right;
+            top = y - y0 < top ? y - y0 : top; bottom = y1 - y < bottom ? y1 - y : bottom;
+        }
+        CHECK((k % 2 ? right : left) >= 9 && (k % 2 ? right : left) < 16);
+        CHECK(top >= 8 && top < 20 && bottom >= 12 && bottom < 20);
+        cui_destroy(ui);
+    }
+    free(px);
+}
+
 static const cui_api_param ax2_par[] = { { "id", "path", "string", true, "The id" } };
 static const cui_api_endpoint ax2_eps[] = {
     { "GET", "/users", "List users", "Users" }, { "GET", "/users/{id}", "Get a user", "Users", false, ax2_par, 1 },
@@ -2774,6 +2816,7 @@ int main(void) {
     test_blame_no_commits();
     test_flags();
     test_api();
+    test_empty_lists();
     test_api_reveal();
     test_random2();
     cui_sw_destroy(g_sw);

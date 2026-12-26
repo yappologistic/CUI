@@ -16,6 +16,17 @@ static cui_color cui__dp_method_color(cui_ctx *ui, const char *m) {
     }
 }
 
+/** What a list says when it has nothing to show. The padding is on a box, as text nodes have none. */
+static void cui__dp_empty(cui_ctx *ui, const char *text, float pad_y, float pad_x) {
+    int e = cui__node_new(ui, 0);
+    cui_node *en = &ui->nodes[e];
+    en->w = CUI_FILL;
+    en->pad[0] = en->pad[2] = pad_y; en->pad[1] = en->pad[3] = pad_x;
+    cui__open(ui, e);
+    cui__text_node(ui, text, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, TEXT_MUTED), true);
+    cui__close(ui);
+}
+
 /* ======================================================================== */
 /* Regex tester                                                             */
 /* ======================================================================== */
@@ -409,10 +420,7 @@ cui_stack_trace_result cui_stack_trace_ex(cui_ctx *ui, const char *id_str, const
         if (lib_open) for (int k = i; k < j; k++) cui__stk_frame_row(ui, s, &frames[k], k, o->lang, narrow, &res);
         i = j;
     }
-    if (count == 0) {
-        int e = cui__text_node(ui, "No frames", -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, TEXT_MUTED), false);
-        ui->nodes[e].pad[0] = 8; ui->nodes[e].pad[3] = 14;
-    }
+    if (count == 0) cui__dp_empty(ui, "No frames", 10, 14);
     cui__close(ui);
     cui_pop_id(ui);
     cui__close(ui);
@@ -751,10 +759,7 @@ cui_feature_flags_result cui_feature_flags_ex(cui_ctx *ui, const char *id_str, c
         cui__close(ui);
         cui_pop_id(ui);
     }
-    if (shown == 0) {
-        int e = cui__text_node(ui, count == 0 ? "No flags" : "No flags match", -1, CUI_FONT_BODY, fs, CUI_C(ui, TEXT_MUTED), false);
-        ui->nodes[e].pad[0] = ui->nodes[e].pad[2] = 14; ui->nodes[e].pad[3] = 12;
-    }
+    if (shown == 0) cui__dp_empty(ui, count == 0 ? "No flags" : "No flags match", 14, 12);
     if (scrolls) cui_scroll_end(ui);
     cui__close(ui);
     cui_pop_id(ui);
@@ -1002,10 +1007,7 @@ cui_api_explorer_result cui_api_explorer_ex(cui_ctx *ui, const char *id_str, con
         if (is_sel && s->scroll_to_sel) { if (scrolls) cui__scroll_reveal(ui, scroll_id, rid); s->scroll_to_sel = false; }
         if (open) { cui_push_id_int(ui, i); cui__ax_params(ui, ep, i, narrow, &res); cui_pop_id(ui); }
     }
-    if (no == 0) {
-        int e = cui__text_node(ui, count == 0 ? "No endpoints" : "No endpoints match", -1, CUI_FONT_BODY, fs, CUI_C(ui, TEXT_MUTED), false);
-        ui->nodes[e].pad[0] = ui->nodes[e].pad[2] = 14; ui->nodes[e].pad[3] = 12;
-    }
+    if (no == 0) cui__dp_empty(ui, count == 0 ? "No endpoints" : "No endpoints match", 14, 12);
     if (scrolls) cui_scroll_end(ui);
     cui__close(ui);
     cui_pop_id(ui);
