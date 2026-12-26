@@ -1962,6 +1962,56 @@ static void build_tx(cui_ctx *ui, void *u) {
     if (c->r.activated >= 0) c->activated = c->r.activated;
     if (c->r.run_all) c->run_all = true;
 }
+/** The rectangle of a field named `name` inside the component `id`. */
+static cui_rect inner_rect(cui_ctx *ui, const char *id, const char *name) {
+    cui_push_id(ui, id);
+    cui_rect r = cui_get_rect(ui, cui_make_id(ui, name));
+    cui_pop_id(ui);
+    return r;
+}
+
+static char slash_pattern[64] = "a+", slash_text[64] = "banana";
+static void build_slashes(cui_ctx *ui, void *u) { (void)u; cui_regex_tester(ui, "rx", slash_pattern, sizeof slash_pattern, slash_text, sizeof slash_text); }
+
+/** What a component sets on its field must reach the field, not the last thing inside it. */
+static void test_field_trailing_parts(void) {
+    printf("fields in components: the suffix and the clear button stay at the end, at their own size\n");
+    cui_ctx *ui = new_ctx(800, 600);
+    run(ui, build_slashes, NULL, 3);
+    cui_rect r = inner_rect(ui, "rx", "pattern");
+    CHECK(r.w > 400);
+    /* the outermost ink on the middle line of the field, but for its border: the two slashes */
+    const cui_draw_data *d = cui_get_draw_data(ui);
+    float first = r.x + r.w, last = r.x, mid = r.y + r.h / 2;
+    for (int i = 0; i < d->vertex_count; i++) {
+        float x = d->vertices[i].x, y = d->vertices[i].y;
+        if (y < mid - 9 || y > mid + 9 || x < r.x + 4 || x > r.x + r.w - 4) continue;
+        first = x < first ? x : first;
+        last = x > last ? x : last;
+    }
+    CHECK(first - r.x < 20);
+    CHECK(r.x + r.w - last < 20);
+    cui_destroy(ui);
+
+    /* the clear button of a filter with text is a small one: the rest is the field's */
+    tx_ctx c;
+    memset(&c, 0, sizeof c);
+    ui = new_ctx(800, 600);
+    run(ui, build_tx, &c, 3);
+    r = inner_rect(ui, "tests", "filter");
+    CHECK(r.w > 150);
+    click(ui, build_tx, &c, r.x + 40, r.y + r.h / 2);
+    type(ui, build_tx, &c, "a");
+    run(ui, build_tx, &c, 2);
+    move(ui, build_tx, &c, r.x + r.w - 19, r.y + r.h / 2);
+    run(ui, build_tx, &c, 2);
+    CHECK(cui_get_cursor(ui) != CUI_CURSOR_TEXT);
+    move(ui, build_tx, &c, r.x + r.w - 60, r.y + r.h / 2);
+    run(ui, build_tx, &c, 2);
+    CHECK(cui_get_cursor(ui) == CUI_CURSOR_TEXT);
+    cui_destroy(ui);
+}
+
 static void test_test_explorer(void) {
     printf("test explorer: counts, select, keys, fold, run one, run all, activate\n");
     tx_ctx c;
@@ -2759,6 +2809,7 @@ int main(void) {
     test_regex();
     test_regex_noncapture();
     test_regex_regressions();
+    test_field_trailing_parts();
     test_regex_tester();
     test_url();
     test_test_explorer();
