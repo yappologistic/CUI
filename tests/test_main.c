@@ -2373,6 +2373,35 @@ static void test_range_slider_context_menu(void) {
     cui_destroy(ui);
 }
 
+typedef struct { float w; cui_rect area; } wide_menu_ctx;
+static void build_wide_menu(cui_ctx *ui, void *user) {
+    wide_menu_ctx *c = user;
+    cui_button(ui, "Area", .width = CUI_PX(c->w));
+    c->area = cui_last_rect(ui);
+    cui_context_menu(ui, "menu") cui_menu_item(ui, "Copy");
+}
+
+/** A context menu opens at the pointer, as wide as its items, whatever was clicked. */
+static void test_context_menu_width(void) {
+    printf("context menu: no wider for a wide component\n");
+    float w[2];
+    for (int k = 0; k < 2; k++) {
+        cui_ctx *ui = new_ctx();
+        wide_menu_ctx c = { k ? 600.0f : 100.0f, { 0 } };
+        run(ui, build_wide_menu, &c, 3);
+        cui_input_mouse_move(ui, c.area.x + 50, c.area.y + c.area.h / 2);
+        run(ui, build_wide_menu, &c, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, true);
+        run(ui, build_wide_menu, &c, 1);
+        cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, false);
+        run(ui, build_wide_menu, &c, 30);
+        w[k] = rect_of(ui, cui_make_id(ui, "menu") ^ 0xC7Cu).w;
+        cui_destroy(ui);
+    }
+    CHECK(w[0] > 100);
+    CHECK_NEAR(w[1], w[0], 0.5);
+}
+
 /** Draw the scrub alone to drive its native edit-and-commit path. */
 static void build_scrub_commit(cui_ctx *ui, void *user) {
     cui_scrub(ui, "Level", user, 0, 100);
@@ -15192,6 +15221,7 @@ int main(void) {
     test_money_capacity();
     test_range_slider_keyboard();
     test_range_slider_context_menu();
+    test_context_menu_width();
     test_swipe();
     test_scroll_swipe();
     test_multi_disabled_keys();
