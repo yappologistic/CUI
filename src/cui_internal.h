@@ -502,6 +502,7 @@ typedef struct cui_popup {
     cui_id id;
     cui_id parent_layer;       /* layer that submitted the popup */
     cui_id anchor;
+    cui_id trigger;            /* control that toggles the popup, when it is not the anchor */
     cui_rect anchor_rect;
     bool open;
     bool at_mouse;

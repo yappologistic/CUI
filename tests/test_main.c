@@ -2016,6 +2016,61 @@ static void test_toggle_group_arrows(void) {
     cui_destroy(ui);
 }
 
+typedef struct { int result; cui_id id; bool press; } split_menu_ctx;
+static void build_split_menu(cui_ctx *ui, void *u) {
+    split_menu_ctx *s = u;
+    static const char *items[] = { "Draft", "Publish" };
+    cui_set_click_on_press(ui, s->press);
+    cui_column(ui, .pad = 20) {
+        int r = cui_split_button(ui, "Save", items, 2);
+        if (r >= 0) s->result = r;
+        s->id = cui_last_id(ui);
+    }
+}
+
+/** Whether the settled menu is there: its first item answers the pointer below the button. */
+static bool split_menu_open(cui_ctx *ui, split_menu_ctx *s) {
+    cui_rect r = rect_of(ui, s->id);
+    run(ui, build_split_menu, s, 30);
+    cui_input_mouse_move(ui, r.x + r.w - 10, r.y + r.h + 26);
+    run(ui, build_split_menu, s, 2);
+    return cui_wants_mouse(ui);
+}
+
+/** The chevron toggles the menu, however the press and the release fall into frames. */
+static void test_split_button_menu_toggle(void) {
+    printf("split button: the chevron closes its open menu\n");
+    for (int mode = 0; mode < 3; mode++) {   /* a frame per event, one frame for both, click on press */
+        cui_ctx *ui = new_ctx();
+        split_menu_ctx s = { .result = -1, .press = mode == 2 };
+        run(ui, build_split_menu, &s, 3);
+        cui_rect r = rect_of(ui, s.id);
+        float x = r.x + r.w - 10, y = r.y + r.h / 2;
+        CHECK(!split_menu_open(ui, &s));
+        for (int click = 0; click < 4; click++) {
+            cui_input_mouse_move(ui, x, y);
+            run(ui, build_split_menu, &s, 1);
+            cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+            if (mode != 1) run(ui, build_split_menu, &s, 4);
+            cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+            run(ui, build_split_menu, &s, 1);
+            CHECK(split_menu_open(ui, &s) == (click % 2 == 0));
+        }
+        CHECK(s.result == -1);
+        /* the main half is outside the menu: a press there closes it and still counts */
+        click_at(ui, build_split_menu, &s, x, y);
+        CHECK(split_menu_open(ui, &s));
+        click_at(ui, build_split_menu, &s, r.x + 20, y);
+        CHECK(!split_menu_open(ui, &s) && s.result == 0);
+        /* so is empty space */
+        click_at(ui, build_split_menu, &s, x, y);
+        CHECK(split_menu_open(ui, &s));
+        click_at(ui, build_split_menu, &s, r.x + r.w + 200, y + 200);
+        CHECK(!split_menu_open(ui, &s));
+        cui_destroy(ui);
+    }
+}
+
 static void test_more_actions(void) {
     printf("actions: split button, toggle group, confirm, status, reactions, speed dial\n");
     cui_ctx *ui = new_ctx();
@@ -15184,6 +15239,7 @@ int main(void) {
     test_canvas_rail_wheel();
     test_number_edit_commit();
     test_searchable_select_reopen();
+    test_split_button_menu_toggle();
     test_more_actions();
     test_toggle_group_arrows();
     test_dial_scope();
