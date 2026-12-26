@@ -342,8 +342,9 @@ static void cui__table_close_row(cui_ctx *ui, struct cui_table_build *t) {
 }
 
 void cui__sort_header_click(cui_table_sort *sort, int column, bool descending_first) {
-    if (sort->column == column) sort->descending = !sort->descending;
-    else { sort->column = column; sort->descending = descending_first; }
+    if (sort->column != column) { sort->column = column; sort->descending = descending_first; }
+    else if (sort->clearable && sort->descending != descending_first) { sort->column = -1; sort->descending = false; }
+    else sort->descending = !sort->descending;
 }
 
 /** Paint the ring inside the cell so the scrolling table does not clip it. */
