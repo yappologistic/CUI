@@ -1200,27 +1200,210 @@ cui_canvas_result cui_canvas_ex(cui_ctx *ui, const char *id_str, cui_size w, cui
 /* Scroll areas                                                             */
 /* ------------------------------------------------------------------------ */
 
+/* Quintic ease-out glide modeled on cpui's inertia solver: monotonic with
+ * no overshoot for start in [0, 2.5], chains velocity smoothly across bursts. */
+static float cui__glide_ease(float t, float v) {
+    if (t <= 0.0f) return 0.0f;
+    if (t >= 1.0f) return 1.0f;
+    return t * (v + t * t * ((10.0f - 6.0f * v) + t * ((8.0f * v - 15.0f) + t * (6.0f - 3.0f * v))));
+}
+
+static float cui__glide_slope(float t, float v) {
+    if (t < 0.0f) t = 0.0f;
+    if (t > 1.0f) t = 1.0f;
+    return v + t * t * (3.0f * (10.0f - 6.0f * v) + t * (4.0f * (8.0f * v - 15.0f) + t * 5.0f * (6.0f - 3.0f * v)));
+}
+
+static float cui__glide_left(const cui__scroll_glide *g) {
+    if (!g->active || g->duration <= 0.0f) return 0.0f;
+    return g->distance * (1.0f - cui__glide_ease(g->elapsed / g->duration, g->start));
+}
+
+static float cui__glide_speed(const cui__scroll_glide *g) {
+    if (!g->active || g->duration <= 0.0f) return 0.0f;
+    return g->distance * cui__glide_slope(g->elapsed / g->duration, g->start) / g->duration;
+}
+
+static void cui__glide_stop(cui__scroll_glide *g) {
+    g->active = false;
+    g->distance = g->duration = g->elapsed = g->since = 0.0f;
+    g->expected_target = 0.0f;
+}
+
+static void cui__glide_notch(cui__scroll_glide *g, float *pos, float *target, float delta, double now, float age, float dt, float motion) {
+    const float GLIDE_DUR = 0.125f;
+    const float GLIDE_START = 2.5f;
+    const float GLIDE_RUN = 0.40f;
+    const float GLIDE_RESUME = 0.5f;
+    const float GLIDE_TAIL = 0.15f;
+    if (delta == 0.0f) return;
+    if (motion <= 0.0f) motion = 1.0f;
+    int8_t dir = delta > 0.0f ? 1 : -1;
+    float since = (age > 0.0f && age < dt) ? age : (age > 0.0f ? dt : 0.0f);
+    double at = now - (double)since;
+    bool has_pause = g->has_notch && g->last_dir == dir && (at - g->last_at) >= 0.0 && (at - g->last_at) <= (double)GLIDE_RUN;
+    float pause = has_pause ? (float)(at - g->last_at) / motion : 0.0f;
+    g->has_notch = true;
+    g->last_dir = dir;
+    g->last_at = at;
+
+    float left = 0.0f;
+    float ran = has_pause ? pause : 0.0f;
+    bool have_speed = has_pause;
+    float speed = 0.0f;
+    if (g->active && g->distance * delta > 0.0f) {
+        float before = cui__glide_left(g);
+        float adv = g->since > 0.0f ? g->since : dt;
+        float step = (adv - since) / motion;
+        if (step > 0.0f) {
+            g->elapsed += step;
+            if (g->elapsed > g->duration) g->elapsed = g->duration;
+        }
+        *pos += before - cui__glide_left(g);
+        if (g->elapsed < g->duration) {
+            left = cui__glide_left(g);
+            ran = g->elapsed;
+            speed = cui__glide_speed(g);
+            have_speed = true;
+        }
+    }
+    float dist = left + delta;
+    float dur = GLIDE_DUR + ran;
+    if (has_pause) {
+        float longest = 2.0f * pause;
+        if (longest < GLIDE_TAIL) longest = GLIDE_TAIL;
+        if (dur > longest) dur = longest;
+    }
+    float start = GLIDE_START;
+    if (have_speed && fabsf(dist) > 1e-4f) {
+        start = speed * dur / dist;
+        if (start < GLIDE_RESUME) start = GLIDE_RESUME;
+        if (start > GLIDE_START) start = GLIDE_START;
+    }
+    g->distance = dist;
+    g->duration = dur;
+    g->elapsed = 0.0f;
+    g->since = since;
+    g->start = start;
+    g->active = true;
+    *target = *pos + dist;
+    g->expected_target = *target;
+}
+
+static void cui__glide_clamp(cui__scroll_glide *g, float *pos, float *target, float max_v) {
+    float clamped = cui__clampf(*target, 0.0f, max_v);
+    if (fabsf(clamped - *target) > 0.001f) {
+        float new_dist = clamped - *pos;
+        if (!g->active || new_dist * g->distance <= 0.0f || fabsf(new_dist) < 0.01f) {
+            *pos = *target = clamped;
+            cui__glide_stop(g);
+        } else {
+            float rem_frac = g->duration > 0.0f ? (1.0f - cui__glide_ease(g->elapsed / g->duration, g->start)) : 0.0f;
+            if (rem_frac <= 1e-4f) {
+                *pos = *target = clamped;
+                cui__glide_stop(g);
+            } else {
+                *target = clamped;
+                g->distance = new_dist / rem_frac;
+                g->expected_target = clamped;
+            }
+        }
+    } else {
+        *target = clamped;
+    }
+}
+
+static void cui__glide_advance(cui_ctx *ui, cui__scroll_glide *g, float *pos, float target) {
+    if (!g->active) {
+        if (ui->reduced_motion || ui->theme.motion <= 0.0f || ui->frame <= 1) *pos = target;
+        else cui__tween(ui, pos, target, 0.14f);
+        return;
+    }
+    if (ui->reduced_motion || ui->theme.motion <= 0.0f || ui->frame <= 1) {
+        *pos = target;
+        cui__glide_stop(g);
+        return;
+    }
+    if (fabsf(target - g->expected_target) > 0.5f) {
+        cui__glide_stop(g);
+        cui__tween(ui, pos, target, 0.14f);
+        return;
+    }
+    float before = cui__glide_left(g);
+    float step = (g->since > 0.0f ? g->since : ui->step) / ui->theme.motion;
+    g->since = 0.0f;
+    g->elapsed += step;
+    if (g->elapsed >= g->duration) {
+        *pos = target;
+        cui__glide_stop(g);
+    } else {
+        *pos += before - cui__glide_left(g);
+        ui->animating = true;
+    }
+}
+
 /** Open a scroll area and consume only the wheel axes the area can use. */
 int cui__scroll_begin_ex(cui_ctx *ui, cui_id id, const cui_box *box, bool horizontal) {
     cui_scroll_state *st = cui_state(ui, id, sizeof *st);
     cui_rect pr = cui__prev_rect(ui, id);
     float max_y = CUI_MAX(0, st->content_h - st->view_h);
     float max_x = CUI_MAX(0, st->content_w - st->view_w);
-    if (ui->scroll_target == id && (ui->scroll_dy != 0 || ui->scroll_dx != 0)) {
-        float line = 44;
-        float dy = ui->scroll_dy, dx = ui->scroll_dx;
-        bool sideways = (ui->mods & CUI_MOD_SHIFT) && horizontal && dx == 0;
-        if (sideways) { dx = dy; dy = 0; }
-        if (dy != 0 && max_y > 0) {
-            st->ty -= dy * line;
+    if (ui->scroll_target == id && (ui->scroll_dy != 0 || ui->scroll_dx != 0 || ui->scroll_in.px_dy != 0 || ui->scroll_in.px_dx != 0 || ui->scroll_in.notch_dy != 0 || ui->scroll_in.notch_dx != 0)) {
+        float line = 44.0f;
+        float px_dy = ui->scroll_in.px_dy, px_dx = ui->scroll_in.px_dx;
+        float notch_dy = ui->scroll_in.notch_dy, notch_dx = ui->scroll_in.notch_dx;
+        bool shift = (ui->mods & CUI_MOD_SHIFT) != 0;
+        bool sideways_px = shift && horizontal && px_dx == 0.0f && px_dy != 0.0f;
+        if (sideways_px) { px_dx = px_dy; px_dy = 0.0f; }
+        bool sideways_n = shift && horizontal && notch_dx == 0.0f && notch_dy != 0.0f;
+        if (sideways_n) { notch_dx = notch_dy; notch_dy = 0.0f; }
+        if (px_dy != 0.0f && max_y > 0.0f) {
+            float old_y = st->y;
+            cui__glide_stop(&st->glide_y);
+            st->y = st->ty = cui__clampf(st->y - px_dy, 0.0f, max_y);
             st->last_activity = ui->time;
-            ui->scroll_dy = 0;
+            ui->scroll_in.px_dy = 0.0f;
+            ui->scroll_dy = ui->scroll_in.notch_dy;
+            if (st->y != old_y) { ui->scroll_in.lock_id[0] = id; ui->scroll_in.lock_time[0] = ui->time; }
         }
-        if (dx != 0 && horizontal && max_x > 0) {
-            st->tx -= dx * line;
+        if (notch_dy != 0.0f && max_y > 0.0f) {
+            if (ui->reduced_motion || ui->theme.motion <= 0.0f) {
+                cui__glide_stop(&st->glide_y);
+                st->ty = st->y = cui__clampf(st->ty - notch_dy * line, 0.0f, max_y);
+            } else {
+                cui__glide_notch(&st->glide_y, &st->y, &st->ty, -notch_dy * line, ui->time, ui->scroll_in.age, ui->step, ui->theme.motion);
+            }
             st->last_activity = ui->time;
-            if (sideways) ui->scroll_dy = 0;
-            else ui->scroll_dx = 0;
+            ui->scroll_in.notch_dy = 0.0f;
+            ui->scroll_dy = ui->scroll_in.px_dy / line;
+            if ((notch_dy > 0.0f && st->y > 0.01f) || (notch_dy < 0.0f && st->y < max_y - 0.01f) || st->glide_y.active) {
+                ui->scroll_in.lock_id[0] = id;
+                ui->scroll_in.lock_time[0] = ui->time;
+            }
+        }
+        if (px_dx != 0.0f && horizontal && max_x > 0.0f) {
+            float old_x = st->x;
+            cui__glide_stop(&st->glide_x);
+            st->x = st->tx = cui__clampf(st->x - px_dx, 0.0f, max_x);
+            st->last_activity = ui->time;
+            if (sideways_px) { ui->scroll_in.px_dy = 0.0f; ui->scroll_dy = ui->scroll_in.notch_dy; }
+            else { ui->scroll_in.px_dx = 0.0f; ui->scroll_dx = ui->scroll_in.notch_dx; }
+            if (st->x != old_x) { ui->scroll_in.lock_id[1] = id; ui->scroll_in.lock_time[1] = ui->time; }
+        }
+        if (notch_dx != 0.0f && horizontal && max_x > 0.0f) {
+            if (ui->reduced_motion || ui->theme.motion <= 0.0f) {
+                cui__glide_stop(&st->glide_x);
+                st->tx = st->x = cui__clampf(st->tx - notch_dx * line, 0.0f, max_x);
+            } else {
+                cui__glide_notch(&st->glide_x, &st->x, &st->tx, -notch_dx * line, ui->time, ui->scroll_in.age, ui->step, ui->theme.motion);
+            }
+            st->last_activity = ui->time;
+            if (sideways_n) { ui->scroll_in.notch_dy = 0.0f; ui->scroll_dy = ui->scroll_in.px_dy / line; }
+            else { ui->scroll_in.notch_dx = 0.0f; ui->scroll_dx = ui->scroll_in.px_dx / line; }
+            if ((notch_dx > 0.0f && st->x > 0.01f) || (notch_dx < 0.0f && st->x < max_x - 0.01f) || st->glide_x.active) {
+                ui->scroll_in.lock_id[1] = id;
+                ui->scroll_in.lock_time[1] = ui->time;
+            }
         }
     }
     /* scrollbar dragging */
@@ -1237,17 +1420,20 @@ int cui__scroll_begin_ex(cui_ctx *ui, cui_id id, const cui_box *box, bool horizo
         }
         if (st->drag_y && ui->mdown[0]) {
             float ny = (ui->my - pr.y - 3 - st->drag_grab) / (track > 1 ? track : 1) * max_y;
+            cui__glide_stop(&st->glide_y);
             st->ty = st->y = cui__clampf(ny, 0, max_y);
             st->last_activity = ui->time;
         }
     }
     if (!ui->mdown[0]) st->drag_y = false;
-    st->ty = cui__clampf(st->ty, 0, max_y);
-    st->tx = cui__clampf(st->tx, 0, max_x);
-    cui__tween(ui, &st->y, st->ty, 0.14f);
-    cui__tween(ui, &st->x, st->tx, 0.14f);
-    if (fabsf(st->y - st->ty) < 0.25f) st->y = st->ty;
-    if (fabsf(st->x - st->tx) < 0.25f) st->x = st->tx;
+    cui__glide_clamp(&st->glide_y, &st->y, &st->ty, max_y);
+    cui__glide_clamp(&st->glide_x, &st->x, &st->tx, max_x);
+    cui__glide_advance(ui, &st->glide_y, &st->y, st->ty);
+    cui__glide_advance(ui, &st->glide_x, &st->x, st->tx);
+    st->y = cui__clampf(st->y, 0, max_y);
+    st->x = cui__clampf(st->x, 0, max_x);
+    if (fabsf(st->y - st->ty) < 0.25f) { st->y = st->ty; cui__glide_stop(&st->glide_y); }
+    if (fabsf(st->x - st->tx) < 0.25f) { st->x = st->tx; cui__glide_stop(&st->glide_x); }
     bool recent = st->last_activity > 0 && ui->time - st->last_activity < 0.9;
     bool show = recent || st->hover_bar || st->drag_y;
     if (recent) cui__wakeup_after(ui, (float)(0.9 - (ui->time - st->last_activity)) + 0.01f);

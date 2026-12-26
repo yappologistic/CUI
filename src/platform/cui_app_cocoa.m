@@ -161,9 +161,10 @@ static cui_key cui__mac_key(NSEvent *e) {
 - (void)otherMouseUp:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_MIDDLE, false); }
 
 - (void)scrollWheel:(NSEvent *)e {
+    [self mouseAt:e];
     float dx = (float)e.scrollingDeltaX, dy = (float)e.scrollingDeltaY;
-    if (e.hasPreciseScrollingDeltas) { dx /= 44.0f; dy /= 44.0f; }
-    cui_input_scroll(self.app->ui, dx, dy);
+    if (e.hasPreciseScrollingDeltas) cui_input_scroll_precise(self.app->ui, dx, dy);
+    else cui_input_scroll(self.app->ui, dx, dy);
 }
 
 - (void)cursorUpdate:(NSEvent *)e { (void)e; }

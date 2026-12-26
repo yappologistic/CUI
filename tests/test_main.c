@@ -14512,6 +14512,293 @@ static void test_sw_scroll_blit(void) {
     }
 }
 
+/* ---- quintic scroll glide, precise 1:1 scroll, and nested gesture lock ---- */
+static void build_glide_box(cui_ctx *ui, void *u) {
+    (void)u;
+    cui_scroll(ui, .id = "gs", .width = CUI_PX(200), .height = CUI_PX(120)) {
+        for (int i = 0; i < 40; i++) {
+            cui_push_id_int(ui, i);
+            cui_box(ui, .id = "row", .width = CUI_FILL, .height = CUI_PX(24)) { cui_label(ui, "Line"); }
+            cui_pop_id(ui);
+        }
+    }
+}
+static float glide_row0_y(cui_ctx *ui) {
+    cui_push_id_int(ui, 0);
+    cui_rect r = cui_get_rect(ui, cui_make_id(ui, "row"));
+    cui_pop_id(ui);
+    return r.y;
+}
+static int glide_box_rows = 40;
+static void build_glide_box_dyn(cui_ctx *ui, void *u) {
+    (void)u;
+    cui_scroll(ui, .id = "gs", .width = CUI_PX(240), .height = CUI_PX(120)) {
+        for (int i = 0; i < glide_box_rows; i++) {
+            cui_push_id_int(ui, i);
+            cui_box(ui, .id = "row", .width = CUI_FILL, .height = CUI_PX(24)) { cui_label(ui, "row"); }
+            cui_pop_id(ui);
+        }
+    }
+}
+static void test_scroll_glide_and_precise(void) {
+    printf("scroll: quintic glide monotonicity, velocity chaining, precise 1:1, clamp, reduced motion\n");
+    cui_ctx *ui = cui_create(NULL);
+    cui_set_viewport(ui, 300, 200, 1);
+    run(ui, build_glide_box, NULL, 2);
+    float y0 = glide_row0_y(ui);
+
+    /* Single wheel notch: monotonic, zero overshoot, settles exactly at y0 - 44 */
+    cui_input_mouse_move(ui, 50, 50);
+    cui_input_scroll(ui, 0, -1.0f);
+    float prev_off = 0.0f;
+    for (int f = 0; f < 15; f++) {
+        run(ui, build_glide_box, NULL, 1);
+        float off = y0 - glide_row0_y(ui);
+        CHECK(off >= prev_off - 0.01f);
+        CHECK(off <= 44.01f);
+        prev_off = off;
+    }
+    CHECK(fabsf((y0 - glide_row0_y(ui)) - 44.0f) < 0.01f);
+
+    /* Velocity chaining across burst notches: smooth monotonic advance to 132 px */
+    cui_input_scroll(ui, 0, -1.0f);
+    run(ui, build_glide_box, NULL, 1);
+    float mid1 = y0 - glide_row0_y(ui);
+    CHECK(mid1 > 44.0f && mid1 < 88.0f);
+    cui_input_scroll(ui, 0, -1.0f);
+    run(ui, build_glide_box, NULL, 1);
+    float mid2 = y0 - glide_row0_y(ui);
+    CHECK(mid2 > mid1 && mid2 <= 132.01f);
+    for (int f = 0; f < 25; f++) {
+        run(ui, build_glide_box, NULL, 1);
+        CHECK((y0 - glide_row0_y(ui)) <= 132.01f);
+    }
+    CHECK(fabsf((y0 - glide_row0_y(ui)) - 132.0f) < 0.01f);
+
+    /* Precise scroll: immediate 1:1 and cancels active glide */
+    cui_input_scroll(ui, 0, -2.0f);
+    run(ui, build_glide_box, NULL, 1);
+    float before_p = y0 - glide_row0_y(ui);
+    cui_input_scroll_precise(ui, 0, -17.0f);
+    run(ui, build_glide_box, NULL, 1);
+    float after_p = y0 - glide_row0_y(ui);
+    CHECK(fabsf(after_p - (before_p + 17.0f)) < 0.01f);
+    /* Verify glide was cancelled: next idle frame does not keep moving */
+    run(ui, build_glide_box, NULL, 1);
+    CHECK(fabsf((y0 - glide_row0_y(ui)) - after_p) < 0.01f);
+
+    /* Clamping stops glide cleanly at max offset (40*24 - 120 = 840) */
+    cui_input_scroll(ui, 0, -1000.0f);
+    for (int f = 0; f < 15; f++) {
+        run(ui, build_glide_box, NULL, 1);
+        CHECK((y0 - glide_row0_y(ui)) <= 840.01f);
+    }
+    CHECK(fabsf((y0 - glide_row0_y(ui)) - 840.0f) < 0.01f);
+    cui_input_scroll(ui, 0, -10.0f);
+    run(ui, build_glide_box, NULL, 1);
+    CHECK(fabsf((y0 - glide_row0_y(ui)) - 840.0f) < 0.01f);
+
+    /* Reduced motion jumps straight to target */
+    cui_set_reduced_motion(ui, true);
+    cui_input_scroll(ui, 0, 1.0f);
+    run(ui, build_glide_box, NULL, 1);
+    CHECK(fabsf((y0 - glide_row0_y(ui)) - (840.0f - 44.0f)) < 0.01f);
+
+    /* Mixed precise + notched scroll on the same frame does not double-count */
+    cui_input_scroll(ui, 0, 1.0f);
+    cui_input_scroll_precise(ui, 0, -22.0f);
+    run(ui, build_glide_box, NULL, 1);
+    CHECK(fabsf((y0 - glide_row0_y(ui)) - (840.0f - 88.0f + 22.0f)) < 0.01f);
+
+    /* Theme motion multiplier slows glide duration consistently */
+    cui_set_reduced_motion(ui, false);
+    float old_motion = cui_theme_get(ui)->motion;
+    cui_theme_get(ui)->motion = 2.0f;
+    float base_off = y0 - glide_row0_y(ui);
+    cui_input_scroll(ui, 0, 1.0f);
+    run(ui, build_glide_box, NULL, 8);   /* 8/60 = 0.133s > 0.125s, < 0.250s */
+    float slow_off = base_off - (y0 - glide_row0_y(ui));
+    CHECK(slow_off > 10.0f && slow_off < 43.5f);
+    run(ui, build_glide_box, NULL, 12);
+    CHECK(fabsf((base_off - (y0 - glide_row0_y(ui))) - 44.0f) < 0.01f);
+    cui_theme_get(ui)->motion = old_motion;
+
+    /* Clamping an in-progress glide rebases without jumping (shrink max_y mid-glide) */
+    {
+        cui_ctx *ui2 = cui_create(NULL);
+        cui_set_viewport(ui2, 300, 200, 1);
+        glide_box_rows = 40;
+        run(ui2, build_glide_box_dyn, NULL, 2);
+        float dy0 = glide_row0_y(ui2);
+        cui_input_mouse_move(ui2, 50, 50);
+        cui_input_scroll(ui2, 0, -10.0f);   /* target = 440 */
+        run(ui2, build_glide_box_dyn, NULL, 2);   /* ~262px, well below 408 so 1-frame content_h update sees mid-glide clamp */
+        float mid_pos = dy0 - glide_row0_y(ui2);
+        CHECK(mid_pos > 150.0f && mid_pos < 360.0f);
+        glide_box_rows = 22;   /* max_y = 22*24 - 120 = 408, below target 440 */
+        float prev = mid_pos, max_jump = 0.0f;
+        for (int f = 0; f < 15; f++) {
+            run(ui2, build_glide_box_dyn, NULL, 1);
+            float cur = dy0 - glide_row0_y(ui2);
+            CHECK(cur >= prev - 0.01f && cur <= 408.01f);
+            if (f >= 2 && (cur - prev) > max_jump) max_jump = cur - prev;
+            prev = cur;
+        }
+        CHECK(max_jump < 20.0f);   /* smooth glide tail, no jump onto 408 */
+        CHECK(fabsf((dy0 - glide_row0_y(ui2)) - 408.0f) < 0.01f);
+        glide_box_rows = 40;
+        cui_destroy(ui2);
+    }
+
+    /* Custom widget using cui_wheel_take receives precise scroll cleanly without double-counting */
+    cui_id wid = 0x51A7E001u;
+    cui_vec2 got = { 0, 0 };
+    bool took = false;
+    cui_begin_frame(ui, 1.0f / 60.0f);
+    cui_wheel_region(ui, wid, (cui_rect){ 0, 0, 300, 200 });
+    cui_end_frame(ui);
+    cui_input_scroll_precise(ui, 11.0f, -22.0f);
+    cui_begin_frame(ui, 1.0f / 60.0f);
+    cui_wheel_region(ui, wid, (cui_rect){ 0, 0, 300, 200 });
+    took = cui_wheel_take(ui, wid, &got);
+    cui_end_frame(ui);
+    CHECK(took);
+    CHECK(fabsf(got.x - 0.25f) < 0.001f);
+    CHECK(fabsf(got.y + 0.5f) < 0.001f);
+    cui_destroy(ui);
+}
+
+static void build_nested_code_scroll(cui_ctx *ui, void *u) {
+    (void)u;
+    cui_scroll(ui, .id = "main_sc", .width = CUI_PX(240), .height = CUI_PX(150)) {
+        cui_box(ui, .id = "outer_mark", .width = CUI_FILL, .height = CUI_PX(20)) { cui_label(ui, "Header"); }
+        cui_scroll(ui, .id = "code_sc", .width = CUI_FILL, .height = CUI_PX(60), .horizontal = true) {
+            cui_box(ui, .id = "inner_mark", .width = CUI_PX(800), .height = CUI_PX(60)) { cui_label(ui, "Long code line"); }
+        }
+        for (int i = 0; i < 30; i++) {
+            cui_push_id_int(ui, i);
+            cui_box(ui, .width = CUI_FILL, .height = CUI_PX(24)) { cui_label(ui, "Row"); }
+            cui_pop_id(ui);
+        }
+    }
+}
+static void build_two_areas_and_wheel_region(cui_ctx *ui, void *u) {
+    cui_vec2 *got = u;
+    cui_row(ui, .gap = 10) {
+        cui_scroll(ui, .id = "area_a", .width = CUI_PX(120), .height = CUI_PX(120)) {
+            cui_box(ui, .id = "a_mark", .width = CUI_FILL, .height = CUI_PX(20)) { cui_label(ui, "A"); }
+            cui_id wid = 0x51A7E099u;
+            if (got) {
+                cui_vec2 d = { 0, 0 };
+                if (cui_wheel_take(ui, wid, &d)) *got = d;
+            }
+            cui_canvas(ui, "wr_canvas", CUI_FILL, CUI_PX(50), paint_moved_wheel, &wid, sizeof wid);
+            for (int i = 0; i < 20; i++) {
+                cui_push_id_int(ui, i);
+                cui_box(ui, .width = CUI_FILL, .height = CUI_PX(20)) { cui_label(ui, "R"); }
+                cui_pop_id(ui);
+            }
+        }
+        cui_scroll(ui, .id = "area_b", .width = CUI_PX(120), .height = CUI_PX(120)) {
+            cui_box(ui, .id = "b_mark", .width = CUI_FILL, .height = CUI_PX(20)) { cui_label(ui, "B"); }
+            cui_scroll(ui, .id = "b_horiz", .width = CUI_FILL, .height = CUI_PX(50), .horizontal = true) {
+                cui_box(ui, .id = "bh_mark", .width = CUI_PX(400), .height = CUI_PX(40)) { cui_label(ui, "H"); }
+            }
+            for (int i = 0; i < 20; i++) {
+                cui_push_id_int(ui, i);
+                cui_box(ui, .width = CUI_FILL, .height = CUI_PX(20)) { cui_label(ui, "R"); }
+                cui_pop_id(ui);
+            }
+        }
+    }
+}
+
+static void test_scroll_redraw_and_nested_lock(void) {
+    printf("scroll: off-frame redraw persistence, sub-pixel accumulation, nested boundary/lock routing\n");
+    cui_ctx *ui = cui_create(NULL);
+    cui_set_viewport(ui, 300, 200, 1);
+    run(ui, build_glide_box, NULL, 2);
+
+    /* Off-frame cui_request_redraw survives until cui_begin_frame consumes it */
+    CHECK(!cui_needs_redraw(ui));
+    cui_request_redraw(ui);
+    CHECK(cui_needs_redraw(ui));
+    cui_begin_frame(ui, 1.0f / 60.0f);
+    build_glide_box(ui, NULL);
+    cui_end_frame(ui);
+    CHECK(!cui_needs_redraw(ui));
+
+    /* Slow sub-pixel touchpad accumulation: 4 x -0.25px advances by 1.0px with zero loss */
+    float y0 = glide_row0_y(ui);
+    cui_input_mouse_move(ui, 50, 50);
+    for (int f = 0; f < 4; f++) {
+        cui_input_scroll_precise(ui, 0.0f, -0.25f);
+        run(ui, build_glide_box, NULL, 1);
+    }
+    CHECK(fabsf((y0 - glide_row0_y(ui)) - 1.0f) < 0.01f);
+
+    /* Nested Code-tab style scroll: outer vertical + inner horizontal overflowing */
+    run(ui, build_nested_code_scroll, NULL, 2);
+    float oy0 = cui_get_rect(ui, cui_make_id(ui, "outer_mark")).y;
+    float ix0 = cui_get_rect(ui, cui_make_id(ui, "inner_mark")).x;
+    /* Hover directly over code_sc while at x == 0 */
+    cui_input_mouse_move(ui, 80, 45);
+    /* Slight rightward drift (+dx pushes left, blocked at x == 0) + vertical scroll down */
+    cui_input_scroll_precise(ui, 4.0f, -3.0f);
+    run(ui, build_nested_code_scroll, NULL, 1);
+    float oy1 = cui_get_rect(ui, cui_make_id(ui, "outer_mark")).y;
+    float ix1 = cui_get_rect(ui, cui_make_id(ui, "inner_mark")).x;
+    CHECK(oy1 < oy0 - 2.5f);
+    CHECK(fabsf(ix1 - ix0) < 0.01f);
+
+    /* Within 0.30s gesture lock, moderate sideways drift keeps scrolling outer main_sc vertically */
+    cui_input_scroll_precise(ui, -5.0f, -4.0f);
+    run(ui, build_nested_code_scroll, NULL, 1);
+    float oy2 = cui_get_rect(ui, cui_make_id(ui, "outer_mark")).y;
+    float ix2 = cui_get_rect(ui, cui_make_id(ui, "inner_mark")).x;
+    CHECK(oy2 < oy1 - 3.5f);
+    CHECK(fabsf(ix2 - ix0) < 0.01f);
+
+    /* After >0.30s idle, horizontal scroll over code_sc scrolls code_sc horizontally */
+    run(ui, build_nested_code_scroll, NULL, 25);
+    cui_input_scroll_precise(ui, -24.0f, 0.0f);
+    run(ui, build_nested_code_scroll, NULL, 1);
+    float ix3 = cui_get_rect(ui, cui_make_id(ui, "inner_mark")).x;
+    CHECK(ix3 < ix0 - 20.0f);
+    cui_destroy(ui);
+
+    /* Lock bias must not leak to another area; wheel regions stay eligible on +1/-1 and stop outer lock */
+    ui = cui_create(NULL);
+    cui_set_viewport(ui, 300, 200, 1);
+    cui_vec2 wgot = { 0, 0 };
+    run(ui, build_two_areas_and_wheel_region, &wgot, 2);
+    float ay0 = cui_get_rect(ui, cui_make_id(ui, "a_mark")).y;
+    float by0 = cui_get_rect(ui, cui_make_id(ui, "b_mark")).y;
+    float bhx0 = cui_get_rect(ui, cui_make_id(ui, "bh_mark")).x;
+    /* Establish vertical lock on area_a below the wheel region */
+    cui_input_mouse_move(ui, 50, 95);
+    cui_input_scroll_precise(ui, 0.0f, -10.0f);
+    run(ui, build_two_areas_and_wheel_region, &wgot, 1);
+    CHECK(cui_get_rect(ui, cui_make_id(ui, "a_mark")).y < ay0 - 5.0f);
+    /* Move into wheel region while area_a lock is active: wheel region must intercept both -1 and +1 */
+    wgot = (cui_vec2){ 0, 0 };
+    cui_input_mouse_move(ui, 50, 30);
+    cui_input_scroll(ui, 0.0f, -1.0f);
+    run(ui, build_two_areas_and_wheel_region, &wgot, 1);
+    CHECK(fabsf(wgot.y + 1.0f) < 0.01f);
+    wgot = (cui_vec2){ 0, 0 };
+    cui_input_scroll(ui, 0.0f, 1.0f);
+    run(ui, build_two_areas_and_wheel_region, &wgot, 1);
+    CHECK(fabsf(wgot.y - 1.0f) < 0.01f);
+    /* Move to unrelated area_b's horizontal scroller while area_a vertical lock is active */
+    cui_input_mouse_move(ui, 180, 45);
+    cui_input_scroll_precise(ui, -5.0f, -4.0f);
+    run(ui, build_two_areas_and_wheel_region, &wgot, 1);
+    CHECK(cui_get_rect(ui, cui_make_id(ui, "bh_mark")).x < bhx0 - 4.0f);
+    CHECK(fabsf(cui_get_rect(ui, cui_make_id(ui, "b_mark")).y - by0) < 0.01f);
+    cui_destroy(ui);
+}
+
 /* ---- software renderer: empty textures and updates that hang over an edge ---- */
 typedef struct { cui_texture empty, quad; } swtex_ctx;
 static void build_swtex(cui_ctx *ui, void *u) {
@@ -15277,6 +15564,8 @@ int main(void) {
     test_atlas_wide_glyph();
     test_sw_incremental();
     test_sw_scroll_blit();
+    test_scroll_glide_and_precise();
+    test_scroll_redraw_and_nested_lock();
     test_sw_texture_edges();
     test_emoji_release();
     test_planning();
