@@ -3034,6 +3034,101 @@ static void test_color_picker_model_update(void) {
     cui_destroy(ui);
 }
 
+/** Types over the whole hex field, which takes focus with a click on it. */
+static void type_hex(cui_ctx *ui, picker_focus_case *p, const char *text) {
+    cui_vec2 at = center(rect_of(ui, p->id ^ 0x4E8F1u));
+    click_at(ui, build_picker_focus, p, at.x, at.y);
+    run(ui, build_picker_focus, p, 1);
+    for (const char *c = text; *c; c++) {
+        char one[2] = { *c, 0 };
+        cui_input_text(ui, one);
+        run(ui, build_picker_focus, p, 1);
+    }
+}
+static bool rgb_is(cui_color c, uint32_t rgb, int alpha) {
+    return c.r == (rgb >> 16) && c.g == ((rgb >> 8) & 255) && c.b == (rgb & 255) && c.a == alpha;
+}
+
+/** The hex field: live with six digits, three on Enter or blur, and nothing else gets through. */
+static void test_color_picker_hex(void) {
+    printf("color picker: type a hex value\n");
+    cui_ctx *ui = new_ctx();
+    picker_focus_case p = { .color = true, .rgb = { 0x77, 0x47, 0xff, 100 } };
+    run(ui, build_picker_focus, &p, 3);
+    cui_id field = p.id ^ 0x4E8F1u;
+    key(ui, build_picker_focus, &p, CUI_KEY_TAB, 0);
+    key(ui, build_picker_focus, &p, CUI_KEY_ENTER, 0);
+    run(ui, build_picker_focus, &p, 60);
+    CHECK(rect_of(ui, field).w > 150);
+    CHECK(rgb_is(p.rgb, 0x7747ff, 100));
+
+    type_hex(ui, &p, "#00ff");   /* neither of the forms yet, also not on the way through three digits */
+    CHECK(rgb_is(p.rgb, 0x7747ff, 100));
+    cui_input_text(ui, "80");
+    run(ui, build_picker_focus, &p, 1);
+    CHECK(rgb_is(p.rgb, 0x00ff80, 100));   /* at once, with the caller's alpha */
+    type_hex(ui, &p, "");
+    type_hex(ui, &p, "ABCDEF");
+    key(ui, build_picker_focus, &p, CUI_KEY_ENTER, 0);
+    CHECK(rgb_is(p.rgb, 0xabcdef, 100));   /* no #, upper case */
+
+    /* the square follows: a click in its top right corner gives the typed color's hue, saturated */
+    type_hex(ui, &p, "");
+    cui_push_id_int(ui, (int)(p.id ^ 0xC010Eu));
+    cui_rect sv = rect_of(ui, cui_make_id(ui, "#sv")), hue = rect_of(ui, cui_make_id(ui, "#hue"));
+    cui_pop_id(ui);
+    click_at(ui, build_picker_focus, &p, sv.x + sv.w - 0.5f, sv.y + 0.5f);
+    CHECK(p.rgb.r < 3 && p.rgb.g > 120 && p.rgb.g < 135 && p.rgb.b > 252);
+
+    type_hex(ui, &p, "#1a2");
+    CHECK(p.rgb.g > 120 && p.rgb.r < 3);
+    key(ui, build_picker_focus, &p, CUI_KEY_ENTER, 0);
+    CHECK(rgb_is(p.rgb, 0x11aa22, 100));   /* three digits on Enter */
+    CHECK(cui_focused_id(ui) == field);
+    /* the field keeps the focus after Enter and takes another color */
+    run(ui, build_picker_focus, &p, 1);
+    cui_input_text(ui, "#102030");
+    run(ui, build_picker_focus, &p, 1);
+    CHECK(rgb_is(p.rgb, 0x102030, 100));
+
+    static const char *const bad[] = { "red", "#12345", "#gg0000", "#1234567", "" };
+    for (int i = 0; i < 5; i++) {
+        type_hex(ui, &p, bad[i]);
+        if (!*bad[i]) key(ui, build_picker_focus, &p, CUI_KEY_BACKSPACE, 0);
+        if (i == 3) { CHECK(rgb_is(p.rgb, 0x123456, 100)); p.rgb = (cui_color){ 0x10, 0x20, 0x30, 100 }; }   /* the seventh digit ends the match */
+        key(ui, build_picker_focus, &p, CUI_KEY_ENTER, 0);
+        CHECK(rgb_is(p.rgb, 0x102030, 100));
+    }
+
+    /* a preset or the hue bar wins over a short draft; a press outside applies it; Escape drops it */
+    type_hex(ui, &p, "#fff");
+    click_at(ui, build_picker_focus, &p, hue.x + hue.w / 3, hue.y + hue.h / 2);
+    CHECK(p.rgb.g > p.rgb.r && p.rgb.g > p.rgb.b && p.rgb.r < 255);
+    type_hex(ui, &p, "#fa0");
+    click_at(ui, build_picker_focus, &p, 600, 500);
+    CHECK(rgb_is(p.rgb, 0xffaa00, 100));
+    run(ui, build_picker_focus, &p, 60);
+    click_at(ui, build_picker_focus, &p, rect_of(ui, p.id).x + 10, rect_of(ui, p.id).y + 10);
+    run(ui, build_picker_focus, &p, 60);
+    type_hex(ui, &p, "#123");
+    key(ui, build_picker_focus, &p, CUI_KEY_ESCAPE, 0);
+    run(ui, build_picker_focus, &p, 60);
+    CHECK(rgb_is(p.rgb, 0xffaa00, 100));
+
+    /* Tab from the trigger reaches the field with its text selected */
+    cui_focus_id(ui, p.id);
+    run(ui, build_picker_focus, &p, 1);
+    key(ui, build_picker_focus, &p, CUI_KEY_ENTER, 0);
+    run(ui, build_picker_focus, &p, 60);
+    key(ui, build_picker_focus, &p, CUI_KEY_TAB, 0);
+    run(ui, build_picker_focus, &p, 2);
+    CHECK(cui_focused_id(ui) == field);
+    cui_input_text(ui, " #0562ef ");   /* pasted with spaces */
+    run(ui, build_picker_focus, &p, 1);
+    CHECK(rgb_is(p.rgb, 0x0562ef, 100));
+    cui_destroy(ui);
+}
+
 typedef struct { bool wheel; int index; float value; } picker_paint_case;
 
 /** Build one focusable picker with visible content at its center. */
@@ -15229,6 +15324,7 @@ int main(void) {
     test_ruler_bound();
     test_picker_focus_ring();
     test_color_picker_model_update();
+    test_color_picker_hex();
     test_picker_focus_keeps_content();
     test_hover_zero_start();
     test_hover_hold();

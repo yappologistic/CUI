@@ -1475,7 +1475,32 @@ bool cui_date_picker_ex(cui_ctx *ui, const char *id_str, cui_date *value, const 
 /* Color picker                                                             */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { float h, s, v; bool init; cui_color last; char hex[16]; } cui__color_state;
+typedef struct {
+    float h, s, v;
+    bool init;
+    cui_color last;
+    char hex[16];              /* the text in the hex field: the color, or a draft while it has focus */
+    bool editing, pending;     /* the field has focus; its draft is not the color yet */
+    bool entered;              /* the field got focus and the mouse button is still down */
+} cui__color_state;
+
+/** Read RRGGBB, or RGB when shorthand is allowed, after an optional #. Keeps the opacity of c. */
+static bool cui__color_read_hex(const char *s, bool shorthand, cui_color *c) {
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == '#') s++;
+    int d[6], n = 0;
+    for (; n < 6; n++, s++) {
+        if (*s >= '0' && *s <= '9') d[n] = *s - '0';
+        else if (*s >= 'a' && *s <= 'f') d[n] = *s - 'a' + 10;
+        else if (*s >= 'A' && *s <= 'F') d[n] = *s - 'A' + 10;
+        else break;
+    }
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s || !(n == 6 || (n == 3 && shorthand))) return false;
+    if (n == 3) *c = cui__rgba(d[0] * 17, d[1] * 17, d[2] * 17, c->a);
+    else *c = cui__rgba(d[0] * 16 + d[1], d[2] * 16 + d[3], d[4] * 16 + d[5], c->a);
+    return true;
+}
 
 static void cui__rgb_to_hsv(cui_color c, float *h, float *s, float *v) {
     float r = c.r / 255.0f, g = c.g / 255.0f, b = c.b / 255.0f;
@@ -1556,9 +1581,10 @@ void cui__color_picker_open(cui_ctx *ui, cui_id id, cui_color value) {
 /** Draw the color trigger and reconcile its HSV controls with the caller's RGB. */
 bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
     cui_id id = cui_make_id(ui, id_str);
-    cui_id pid = id ^ 0xC010Eu;
+    cui_id pid = id ^ 0xC010Eu, fid = id ^ 0x4E8F1u;
     cui__color_state *st = cui_state(ui, id, sizeof *st);
     cui_color old = *value;
+    bool escape = cui_key_pressed(ui, CUI_KEY_ESCAPE), focused = false, picked = false;   /* the popup takes the key */
     if (!st->init || old.r != st->last.r || old.g != st->last.g || old.b != st->last.b) {
         cui__rgb_to_hsv(old, &st->h, &st->s, &st->v);
         st->init = true;
@@ -1608,6 +1634,7 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
         if ((sr.active || hr.active) && ui->mdown[0]) {
             *value = cui__hsv(st->h, st->s, st->v);
             value->a = old.a;
+            picked = true;
         }
         int svn = cui__leaf(ui, svid, CUI_FILL, CUI_PX(150));
         cui__mark_interactive(ui, svn, 0);
@@ -1637,11 +1664,46 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
             if (same) { ui->nodes[c].border = 2; ui->nodes[c].border_color = CUI_C(ui, SURFACE_RAISED); ui->nodes[c].elevation = CUI_ELEVATION_RESTING; }
             cui__mark_interactive(ui, c, 0);
             if (cr.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
-            if (cr.clicked) { pc.a = old.a; *value = pc; cui__rgb_to_hsv(pc, &st->h, &st->s, &st->v); }
+            if (cr.clicked) { pc.a = old.a; *value = pc; cui__rgb_to_hsv(pc, &st->h, &st->s, &st->v); picked = true; }
         }
         cui__close(ui);
+        /* the color as text. Six digits apply while they are typed; three do on Enter or when the
+         * field loses focus, as they may be the first half of six */
+        if (!st->editing) snprintf(st->hex, sizeof st->hex, "#%02X%02X%02X", value->r, value->g, value->b);
+        cui_input_opts io;
+        memset(&io, 0, sizeof io);
+        io.size = CUI_SIZE_SM;
+        io.placeholder = "#RRGGBB";
+        ui->tf_override = true; ui->tf_font = CUI_FONT_MONO; ui->tf_size = cui__fs(ui, ui->theme.text_sm);
+        int fl = cui__text_field(ui, fid, st->hex, sizeof st->hex, &io, false, 0, NULL);
+        int fn = ui->nodes[cui__current(ui)].last;
+        if (fn >= 0) ui->nodes[fn].direction = CUI_DIRECTION_LTR;
+        focused = ui->focus == fid;
+        /* entering the field selects the color, so that typing or pasting replaces it; a drag selects its own part */
+        if (fl & CUI_FOCUSED) st->entered = true;
+        if (st->entered && !ui->mdown[0]) {
+            cui_edit_state *edit = cui_state(ui, fid, sizeof *edit);
+            if (focused && edit->cursor == edit->anchor) { ui->tf_select_all = fid; cui_request_redraw(ui); }
+            st->entered = false;
+        }
+        if (fl & CUI_CHANGED) {
+            st->pending = !cui__color_read_hex(st->hex, false, value);
+            if (!st->pending) cui__rgb_to_hsv(*value, &st->h, &st->s, &st->v);
+        }
+        if (fl & CUI_SUBMITTED) { ui->tf_select_all = fid; focused = false; }   /* ends the draft, though the focus stays */
         cui__popup_end(ui);
+        ui->last_id = id;
     }
+    if (st->editing && !focused) {
+        if (st->pending && !escape && !picked && cui__color_read_hex(st->hex, true, value)) cui__rgb_to_hsv(*value, &st->h, &st->s, &st->v);
+        snprintf(st->hex, sizeof st->hex, "#%02X%02X%02X", value->r, value->g, value->b);
+        cui_edit_state *edit = cui_state(ui, fid, sizeof *edit);
+        edit->cursor = edit->anchor = (int)strlen(st->hex);
+        edit->scroll_x = 0;
+        st->pending = false;
+        cui_request_redraw(ui);   /* the field was built with the draft: show the color next frame, even when idle */
+    }
+    st->editing = ui->focus == fid;
     st->last = *value;
     return memcmp(&old, value, sizeof old) != 0;
 }
