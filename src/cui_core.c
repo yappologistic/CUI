@@ -557,6 +557,7 @@ void cui_input_mouse_leave(cui_ctx *ui) {
     if (cui__input_handled(ui, &event)) return;
     ui->mouse_inside = false;
     ui->mx = ui->my = -1e6f;
+    ui->scroll_in.lock_id[0] = ui->scroll_in.lock_id[1] = 0;
     cui__poke(ui);
 }
 
@@ -581,6 +582,7 @@ void cui_input_mouse_button(cui_ctx *ui, cui_mouse_button b, bool down) {
     if (cui__input_handled(ui, &event)) return;
     cui__poke(ui);
     if (down && !ui->mdown[b]) {
+        ui->scroll_in.lock_id[0] = ui->scroll_in.lock_id[1] = 0;
         ui->mpressed[b] = true;
         if (b == CUI_MOUSE_LEFT) {
             ui->press_x = ui->mx; ui->press_y = ui->my;
@@ -612,7 +614,25 @@ void cui_input_scroll(cui_ctx *ui, float dx, float dy) {
     if (cui__input_handled(ui, &event)) return;
     ui->scroll_dx += dx;
     ui->scroll_dy += dy;
+    ui->scroll_in.notch_dx += dx;
+    ui->scroll_in.notch_dy += dy;
     cui__poke(ui);
+}
+
+void cui_input_scroll_precise(cui_ctx *ui, float dx_px, float dy_px) {
+    const cui_input_event event = { .kind = CUI_INPUT_SCROLL, .delta = { dx_px / 44.0f, dy_px / 44.0f } };
+    if (cui__input_handled(ui, &event)) return;
+    ui->scroll_dx += dx_px / 44.0f;
+    ui->scroll_dy += dy_px / 44.0f;
+    ui->scroll_in.px_dx += dx_px;
+    ui->scroll_in.px_dy += dy_px;
+    cui__poke(ui);
+}
+
+void cui__input_scroll_age(cui_ctx *ui, float age_sec) {
+    if (!ui || !isfinite(age_sec) || age_sec <= 0.0f) return;
+    if (age_sec > 0.05f) age_sec = 0.05f;
+    if (age_sec > ui->scroll_in.age) ui->scroll_in.age = age_sec;
 }
 
 /* ---- multi-touch ---- */
@@ -795,9 +815,13 @@ bool cui_mouse_clicked(cui_ctx *ui, cui_mouse_button b) { return (int)b >= 0 && 
 bool cui_wheel_take(cui_ctx *ui, cui_id id, cui_vec2 *delta) {
     /* a disabled canvas takes nothing, also on the frame it turns disabled, when the wheel was
      * aimed by the previous frame's region */
-    if (!id || cui_is_disabled(ui) || ui->scroll_target != id || (ui->scroll_dx == 0 && ui->scroll_dy == 0)) return false;
-    if (delta) { delta->x = ui->scroll_dx; delta->y = ui->scroll_dy; }
+    float dx = ui->scroll_dx;
+    float dy = ui->scroll_dy;
+    if (!id || cui_is_disabled(ui) || ui->scroll_target != id || (dx == 0 && dy == 0)) return false;
+    if (delta) { delta->x = dx; delta->y = dy; }
     ui->scroll_dx = ui->scroll_dy = 0;   /* consumed */
+    ui->scroll_in.px_dx = ui->scroll_in.px_dy = 0;
+    ui->scroll_in.notch_dx = ui->scroll_in.notch_dy = 0;
     return true;
 }
 bool cui_wants_keyboard(cui_ctx *ui) { return ui->edit != NULL || (ui->in_frame && ui->edit_prev); }
@@ -840,6 +864,8 @@ float cui__take_vertical_wheel(cui_ctx *ui, cui_id id) {
     if (ui->scroll_target == id) {
         float delta = ui->scroll_dy;
         ui->scroll_dy = 0;
+        ui->scroll_in.px_dy = 0;
+        ui->scroll_in.notch_dy = 0;
         return delta;
     }
     cui__vertical_wheel *vertical = cui__state_lazy(ui, id ^ CUI__VERTICAL_WHEEL_STATE, sizeof *vertical, false);
@@ -847,6 +873,23 @@ float cui__take_vertical_wheel(cui_ctx *ui, cui_id id) {
     float delta = vertical->delta;
     vertical->delta = 0;
     return delta;
+}
+
+static bool cui__scroll_can_move(const cui_hit *h, const cui_scroll_state *ss, bool horiz, float delta) {
+    if (h->flags & CUI_HIT_WHEEL_REGION) {
+        if (horiz) return (h->flags & CUI_NF_SCROLL_X) && (ss->content_w - ss->view_w) > 0.5f;
+        return (h->flags & CUI_NF_SCROLL_Y) && (ss->content_h - ss->view_h) > 0.5f;
+    }
+    if (horiz) {
+        if (!(h->flags & CUI_NF_SCROLL_X)) return false;
+        float max_x = ss->content_w - ss->view_w;
+        if (max_x <= 0.5f) return false;
+        return (delta > 0.0f && ss->x > 0.01f) || (delta < 0.0f && ss->x < max_x - 0.01f);
+    }
+    if (!(h->flags & CUI_NF_SCROLL_Y)) return false;
+    float max_y = ss->content_h - ss->view_h;
+    if (max_y <= 0.5f) return false;
+    return (delta > 0.0f && ss->y > 0.01f) || (delta < 0.0f && ss->y < max_y - 0.01f);
 }
 
 /** Resolve pointer hits against the previous layout, and choose the deepest compatible wheel target
@@ -858,12 +901,51 @@ static void cui__compute_hot(cui_ctx *ui) {
     /* the wheel goes to the innermost scroll area that can move that way, so a
      * sideways strip (tabs, a board) inside a page does not swallow the page scroll */
     bool shift = (ui->mods & CUI_MOD_SHIFT) != 0;
+    float tot_dx = ui->scroll_dx;
+    float tot_dy = ui->scroll_dy;
+    bool lock_y = ui->scroll_in.lock_id[0] != 0 && ui->time >= ui->scroll_in.lock_time[0] && (ui->time - ui->scroll_in.lock_time[0]) < 0.30;
+    bool lock_x = ui->scroll_in.lock_id[1] != 0 && ui->time >= ui->scroll_in.lock_time[1] && (ui->time - ui->scroll_in.lock_time[1]) < 0.30;
     /* by the larger axis: a trackpad's vertical swipe drifts a little sideways, and that drift
      * must not hand the swipe to a code block or other sideways strip under the pointer */
-    bool want_x = (ui->scroll_dx != 0 && fabsf(ui->scroll_dx) >= fabsf(ui->scroll_dy)) || (shift && ui->scroll_dy != 0);
-    bool want_y = ui->scroll_dy != 0 && !want_x;
-    uint32_t wheel = !shift && ui->scroll_dy != 0
-        ? (ui->scroll_dy > 0 ? CUI_HIT_WHEEL_UP : CUI_HIT_WHEEL_DOWN) : 0;
+    bool orig_want_x = (tot_dx != 0.0f && fabsf(tot_dx) >= fabsf(tot_dy)) || (shift && tot_dy != 0.0f);
+    bool orig_want_y = tot_dy != 0.0f && !orig_want_x;
+    bool want_x = orig_want_x;
+    bool want_y = orig_want_y;
+    int lock_axis = -1;
+    if (!shift && lock_y && tot_dy != 0.0f && fabsf(tot_dx) < fabsf(tot_dy) * 2.0f) lock_axis = 0;
+    else if (!shift && lock_x && tot_dx != 0.0f && fabsf(tot_dy) < fabsf(tot_dx) * 2.0f) lock_axis = 1;
+    else if (orig_want_y && lock_y) lock_axis = 0;
+    else if (orig_want_x && lock_x) lock_axis = 1;
+    float eff_dx = (shift && tot_dx == 0.0f) ? tot_dy : tot_dx;
+    float eff_dy = shift ? 0.0f : tot_dy;
+    uint32_t wheel = !shift && tot_dy != 0
+        ? (tot_dy > 0 ? CUI_HIT_WHEEL_UP : CUI_HIT_WHEEL_DOWN) : 0;
+    if (lock_axis >= 0) {
+        bool cand_x = (lock_axis == 1);
+        cui_id locked_id = ui->scroll_in.lock_id[lock_axis];
+        float eff_d = cand_x ? eff_dx : eff_dy;
+        for (int i = ui->prev_hit_count - 1; i >= 0; i--) {
+            cui_hit *h = &ui->prev_hits[i];
+            if (!cui__rect_contains(h->rect, ui->mx, ui->my)) continue;
+            if (!cand_x && (h->flags & wheel)) break;
+            if ((h->flags & CUI_HIT_WHEEL_REGION) && h->id != locked_id &&
+                cui__scroll_can_move(h, cui_state(ui, h->id, sizeof(cui_scroll_state)), cand_x, eff_d))
+                break;
+            if (h->id == locked_id && (h->flags & (CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y))) {
+                cui_scroll_state *ss = cui_state(ui, h->id, sizeof *ss);
+                if (cui__scroll_can_move(h, ss, cand_x, eff_d)) {
+                    ui->scroll_target = locked_id;
+                    fits = true;
+                    ui->scroll_in.lock_time[lock_axis] = ui->time;
+                    want_x = cand_x;
+                    want_y = !cand_x;
+                }
+                break;
+            }
+            if (h->flags & CUI_NF_BLOCKER) break;
+        }
+    }
+    cui_id fallback_other = 0, fallback_overflow = 0, fallback_any = 0;
     for (int i = ui->prev_hit_count - 1; i >= 0; i--) {
         cui_hit *h = &ui->prev_hits[i];
         if (!cui__rect_contains(h->rect, ui->mx, ui->my)) continue;
@@ -871,8 +953,10 @@ static void cui__compute_hot(cui_ctx *ui) {
             if (want_x) {
                 /* The enclosing scroll view builds first and must see only X. */
                 cui__vertical_wheel *vertical = cui_state(ui, h->id ^ CUI__VERTICAL_WHEEL_STATE, sizeof *vertical);
-                *vertical = (cui__vertical_wheel){ ui->frame, ui->scroll_dy };
+                *vertical = (cui__vertical_wheel){ ui->frame, tot_dy };
                 ui->scroll_dy = 0;
+                ui->scroll_in.px_dy = 0;
+                ui->scroll_in.notch_dy = 0;
                 wheel = 0;
             } else {
                 ui->scroll_target = h->id;
@@ -881,10 +965,23 @@ static void cui__compute_hot(cui_ctx *ui) {
         }
         if ((h->flags & (CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y)) && !fits) {
             cui_scroll_state *ss = cui_state(ui, h->id, sizeof *ss);
-            bool can = (want_x && (h->flags & CUI_NF_SCROLL_X) && ss->content_w > ss->view_w + 0.5f) ||
-                       (want_y && (h->flags & CUI_NF_SCROLL_Y) && ss->content_h > ss->view_h + 0.5f);
-            if (!ui->scroll_target || can) ui->scroll_target = h->id;
-            fits = can || (!want_x && !want_y);
+            bool can_primary = (want_x && cui__scroll_can_move(h, ss, true, eff_dx)) ||
+                               (want_y && cui__scroll_can_move(h, ss, false, eff_dy));
+            bool can_other = (!want_x && eff_dx != 0.0f && cui__scroll_can_move(h, ss, true, eff_dx)) ||
+                             (!want_y && eff_dy != 0.0f && cui__scroll_can_move(h, ss, false, eff_dy));
+            bool has_overflow = (want_x && (h->flags & CUI_NF_SCROLL_X) && ss->content_w > ss->view_w + 0.5f) ||
+                                (want_y && (h->flags & CUI_NF_SCROLL_Y) && ss->content_h > ss->view_h + 0.5f);
+            if (can_primary) {
+                ui->scroll_target = h->id;
+                fits = true;
+            } else if (!want_x && !want_y) {
+                if (!ui->scroll_target) ui->scroll_target = h->id;
+                fits = true;
+            } else {
+                if (can_other && !fallback_other) fallback_other = h->id;
+                if (has_overflow && !fallback_overflow) fallback_overflow = h->id;
+                if (!fallback_any) fallback_any = h->id;
+            }
         }
         if (!found_hot && (h->flags & (CUI_NF_INTERACTIVE | CUI_NF_BLOCKER | CUI_NF_HIT_OPAQUE))) {
             if (h->flags & CUI_NF_INTERACTIVE) ui->hot = h->id;
@@ -894,6 +991,8 @@ static void cui__compute_hot(cui_ctx *ui) {
         if (h->flags & CUI_NF_BLOCKER) break;
         if (found_hot && fits) break;
     }
+    if (!fits)
+        ui->scroll_target = fallback_other ? fallback_other : (fallback_overflow ? fallback_overflow : fallback_any);
 }
 
 /* A popup has its own layer but stays in the Tab scope of its modal. A closed popup leaves
@@ -1228,6 +1327,9 @@ void cui_end_frame(cui_ctx *ui) {
     for (int i = 0; i < 3; i++) { ui->mpressed[i] = false; ui->mreleased[i] = false; }
     for (int i = 0; i < CUI_TOUCH_MAX; i++) { ui->tpressed[i] = false; ui->treleased[i] = false; }
     ui->scroll_dx = ui->scroll_dy = 0;
+    ui->scroll_in.px_dx = ui->scroll_in.px_dy = 0;
+    ui->scroll_in.notch_dx = ui->scroll_in.notch_dy = 0;
+    ui->scroll_in.age = 0;
     memset(ui->kpressed, 0, sizeof ui->kpressed);
     ui->wanted_frame = cui_needs_redraw(ui);
     ui->text_in_len = 0;

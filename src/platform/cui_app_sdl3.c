@@ -432,7 +432,10 @@ static void cui__sdl3_event(cui_app *app, SDL_Event *e) {
         cui_input_mouse_button(ui, b, e->type == SDL_EVENT_MOUSE_BUTTON_DOWN);
         break;
     }
-    case SDL_EVENT_MOUSE_WHEEL: cui_input_scroll(ui, -e->wheel.x, e->wheel.y); break;
+    case SDL_EVENT_MOUSE_WHEEL:
+        cui_input_mouse_move(ui, e->wheel.mouse_x / k, e->wheel.mouse_y / k);
+        cui_input_scroll(ui, -e->wheel.x, e->wheel.y);
+        break;
     case SDL_EVENT_KEY_DOWN: case SDL_EVENT_KEY_UP: {
         cui_key key = cui__sdl3_key(e->key.key);
         cui_input_key(ui, key, e->type == SDL_EVENT_KEY_DOWN, cui__sdl3_mods(e->key.mod));

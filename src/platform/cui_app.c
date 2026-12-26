@@ -438,7 +438,8 @@ bool cui_app_frame(cui_app *app) {
     if (!app->running) return false;
     cui_ctx *ui = app->ui;
     double timeout;
-    if (app->desc.continuous || cui_needs_redraw(ui) || !app->presented_once) {
+    bool plat_active = app->plat_wants_frame && app->plat_wants_frame(app);
+    if (app->desc.continuous || cui_needs_redraw(ui) || plat_active || !app->presented_once) {
         /* Animation frames come at the display's rate. With vsync the swap waits for it; the
          * software renderer, and drivers that ignore the swap interval (software GL, settings
          * that force vsync off), are paced by the clock instead of drawing frames nobody sees. */

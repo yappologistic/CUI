@@ -1143,7 +1143,7 @@ void cui__paint_wheel_hit(cui_ctx *ui, cui_id id, cui_rect r) {
     cui_scroll_state *ss = cui_state(ui, id, sizeof *ss);
     ss->view_w = r.w; ss->view_h = r.h;
     ss->content_w = r.w + 1e6f; ss->content_h = r.h + 1e6f;
-    cui__add_hit(ui, id, cui__rect_intersect(cui__xform_rect(ui, r), cp), CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y);
+    cui__add_hit(ui, id, cui__rect_intersect(cui__xform_rect(ui, r), cp), (uint32_t)CUI_NF_SCROLL_X | (uint32_t)CUI_NF_SCROLL_Y | (uint32_t)CUI_HIT_WHEEL_REGION);
     /* the transform it was drawn with, for cui__wheel_point while the wheel is handled next frame */
     cui_xform x = ui->dl.xform_stack[ui->dl.xform_depth - 1];
     cui_xform *wx = cui_state(ui, id ^ CUI__WHEEL_XFORM, sizeof *wx);

@@ -166,7 +166,10 @@ typedef struct cui__wl {
     float px, py;                   /* on the surface it is over, points */
     uint32_t enter_serial, input_serial;
     float scroll[2], scroll120[2];  /* this frame of pointer events: horizontal, vertical */
-    bool scroll_any, scroll_has120[2];
+    uint32_t scroll_source;
+    bool scroll_any, scroll_has120[2], scroll_has_source;
+    double last_wheel_time;
+    bool has_wheel_time;
     struct wl_cursor_theme *cursor_theme;
     int cursor_theme_scale;
     struct wl_surface *cursor_surface;
@@ -602,12 +605,28 @@ static void cui__wl_pointer_button(void *data, struct wl_pointer *p, uint32_t se
 /* A wheel notch is 10 units on the axis, or 120 where the compositor counts in 120ths; a
  * touchpad sends fractions of that. CUI counts lines, up and left positive. */
 static void cui__wl_scroll_flush(cui__wl *w) {
-    if (!w->scroll_any) return;
-    float dx = w->scroll_has120[0] ? w->scroll120[0] / 120.0f : w->scroll[0] / 10.0f;
-    float dy = w->scroll_has120[1] ? w->scroll120[1] / 120.0f : w->scroll[1] / 10.0f;
-    if (w->over == CUI__WL_OVER_CONTENT && (dx != 0 || dy != 0)) cui_input_scroll(w->app->ui, -dx, -dy);
+    if (!w->scroll_any) {
+        w->scroll_has_source = false;
+        return;
+    }
+    bool precise = w->scroll_has_source &&
+                   (w->scroll_source == WL_POINTER_AXIS_SOURCE_FINGER ||
+                    w->scroll_source == WL_POINTER_AXIS_SOURCE_CONTINUOUS);
+    if (precise && !w->scroll_has120[0] && !w->scroll_has120[1]) {
+        if (w->over == CUI__WL_OVER_CONTENT && (w->scroll[0] != 0 || w->scroll[1] != 0))
+            cui_input_scroll_precise(w->app->ui, -w->scroll[0], -w->scroll[1]);
+    } else {
+        float dx = w->scroll_has120[0] ? w->scroll120[0] / 120.0f : w->scroll[0] / 10.0f;
+        float dy = w->scroll_has120[1] ? w->scroll120[1] / 120.0f : w->scroll[1] / 10.0f;
+        if (w->over == CUI__WL_OVER_CONTENT && (dx != 0 || dy != 0)) {
+            w->last_wheel_time = cui__plat_now();
+            w->has_wheel_time = true;
+            cui_input_scroll(w->app->ui, -dx, -dy);
+        }
+    }
     w->scroll[0] = w->scroll[1] = w->scroll120[0] = w->scroll120[1] = 0;
     w->scroll_has120[0] = w->scroll_has120[1] = w->scroll_any = false;
+    w->scroll_has_source = false;
 }
 
 static void cui__wl_pointer_axis(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis, wl_fixed_t value) {
@@ -621,7 +640,12 @@ static void cui__wl_pointer_axis(void *data, struct wl_pointer *p, uint32_t time
 }
 
 static void cui__wl_pointer_frame(void *data, struct wl_pointer *p) { (void)p; ((cui__wl *)data)->events++; cui__wl_scroll_flush(data); }
-static void cui__wl_pointer_axis_source(void *data, struct wl_pointer *p, uint32_t source) { (void)data; (void)p; (void)source; }
+static void cui__wl_pointer_axis_source(void *data, struct wl_pointer *p, uint32_t source) {
+    cui__wl *w = data;
+    (void)p;
+    w->scroll_source = source;
+    w->scroll_has_source = true;
+}
 static void cui__wl_pointer_axis_stop(void *data, struct wl_pointer *p, uint32_t time, uint32_t axis) { (void)data; (void)p; (void)time; (void)axis; }
 static void cui__wl_pointer_axis_discrete(void *data, struct wl_pointer *p, uint32_t axis, int32_t discrete) { (void)data; (void)p; (void)axis; (void)discrete; }
 #ifdef WL_POINTER_AXIS_VALUE120_SINCE_VERSION
@@ -1250,6 +1274,10 @@ void cui__plat_wait(cui_app *app, double timeout) {
         app->running = false;
     }
     if (w->sw_retry) { w->sw_retry = false; app->force_present = true; }
+    if (w->has_wheel_time) {
+        cui__input_scroll_age(app->ui, (float)(cui__plat_now() - w->last_wheel_time));
+        w->has_wheel_time = false;
+    }
 }
 
 /* ---- window ---- */

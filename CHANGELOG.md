@@ -2,6 +2,17 @@
 
 What changed in CUI, newest first. Every component mentioned here runs live in the docs.
 
+## Unreleased
+
+### Added
+
+- `cui_input_scroll_precise(ui, dx_px, dy_px)` delivers logical-point scroll deltas directly (1:1, without glide), cancelling any active wheel glide on the scrolled area. The macOS and Wayland backends route trackpad and high-resolution scroll events through it. See [Input reference](docs/integration.md#input-reference).
+- Windows Precision Touchpad panning and inertia via Direct Manipulation (using a pure-C COM ABI without extra SDK headers) and high-resolution fractional `WM_MOUSEWHEEL`/`WM_MOUSEHWHEEL` routing through `cui_input_scroll_precise`.
+
+### Changed
+
+- Notched mouse-wheel scrolling uses a monotonic quintic ease-out glide that chains velocity across bursts without overshoot, and stops cleanly at scroll bounds or under reduced motion. Nested scroll areas keep a 0.30 s axis and target lock during a gesture so slight sideways drift stays on the active scroller. The macOS and SDL3 backends also update the pointer position before delivering wheel events.
+
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
 A board for mind maps and whiteboards: boxes placed freely on a canvas, joined by lines that can be labelled and styled. App windows can go fullscreen, ask before they close and be woken from another thread; on Microsoft Windows they can also draw their own title bar and show the system's backdrop materials. There is a native Wayland window and an SDL3 backend, tables fold rows into groups, and trace viewers and flame graphs tell the time under the pointer. Software rendering is faster, above all when scrolling, and many fixes concern focus, pickers, overlays and charts. "Changed" lists what an app may have to adjust.

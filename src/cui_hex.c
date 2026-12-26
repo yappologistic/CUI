@@ -177,7 +177,7 @@ static void cui__paint_hex(cui_ctx *ui, cui_node *n, void *data) {
         ss->view_w = r.w; ss->view_h = r.h;
         ss->content_w = r.w;
         ss->content_h = p->max_top > 0 ? r.h + 1e6f : r.h;
-        cui__paint_add_hit(ui, p->sid, cui__rect_intersect(r, cp), CUI_NF_SCROLL_Y);
+        cui__paint_add_hit(ui, p->sid, cui__rect_intersect(r, cp), (uint32_t)CUI_NF_SCROLL_Y | (uint32_t)CUI_HIT_WHEEL_REGION);
     }
     if (p->empty) {
         const char *msg = "No data";

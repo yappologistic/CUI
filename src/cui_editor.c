@@ -430,7 +430,7 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         ss->view_w = r.w; ss->view_h = r.h;
         ss->content_w = r.w + p->max_sx;
         ss->content_h = p->max_sy > 0 ? r.h + 1e6f : r.h;
-        cui__paint_add_hit(ui, p->sid, cui__rect_intersect(r, cp), CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y);
+        cui__paint_add_hit(ui, p->sid, cui__rect_intersect(r, cp), (uint32_t)CUI_NF_SCROLL_X | (uint32_t)CUI_NF_SCROLL_Y | (uint32_t)CUI_HIT_WHEEL_REGION);
     }
     if (r.h > p->view_h + 0.5f) cui_request_redraw(ui);   /* laid out taller than last frame: more lines next frame */
     bool unshaped = ui->text_unshaped;

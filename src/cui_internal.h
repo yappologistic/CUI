@@ -223,6 +223,7 @@ typedef struct cui_draw_list {
 void cui__draw_reset(cui_ctx *ui);
 int cui__draw_split(cui_ctx *ui);
 void cui__push_xform(cui_ctx *ui, float scale, float ox, float oy, float alpha, float tx, float ty);
+void cui__input_scroll_age(cui_ctx *ui, float age_sec);
 void cui__pop_xform(cui_ctx *ui);
 void cui__draw_glyph_quad(cui_ctx *ui, float x0, float y0, float x1, float y1,
                           float u0, float v0, float u1, float v1, cui_color c);
@@ -375,6 +376,15 @@ typedef struct cui_node {
 /* placement values beyond cui_placement for floating roots */
 enum { CUI__PLACE_FULL = 100, CUI__PLACE_CENTER = 101, CUI__PLACE_POINT = 102 };
 
+typedef struct cui__scroll_glide {
+    float distance, duration, elapsed, start, since;
+    float expected_target;
+    double last_at;
+    int8_t last_dir;
+    bool has_notch;
+    bool active;
+} cui__scroll_glide;
+
 typedef struct cui_scroll_state {
     float x, y;                 /* current offset */
     float tx, ty;               /* target offset */
@@ -390,6 +400,7 @@ typedef struct cui_scroll_state {
     float prev_scroll_x, prev_scroll_y;
     cui_rect prev_rect;
     bool has_prev;
+    cui__scroll_glide glide_y, glide_x;
 } cui_scroll_state;
 
 int cui__node_new(cui_ctx *ui, cui_id id);
@@ -469,7 +480,7 @@ typedef struct { cui_id id, layer; cui__focus_scope scope; bool component_input;
 
 /* Hit-only flags for controls whose wheel range is separate from layout scroll.
  * They share cui_hit.flags with the CUI_NF_* node flags, so they sit above all of them. */
-enum { CUI_HIT_WHEEL_UP = 1 << 20, CUI_HIT_WHEEL_DOWN = 1 << 21 };
+enum { CUI_HIT_WHEEL_UP = 1 << 20, CUI_HIT_WHEEL_DOWN = 1 << 21, CUI_HIT_WHEEL_REGION = 1 << 22 };
 typedef char cui__hit_flags_above_node_flags[(unsigned)CUI_HIT_WHEEL_UP > (unsigned)CUI_NF_OVERLAY ? 1 : -1];
 
 /* A vertical delta reserved for one hit while the normal route handles X. */
@@ -644,6 +655,13 @@ struct cui_ctx {
         float first_x, first_y, last_x, last_y;
     } pending_clicks;               /* input collected before the frame clock advances */
     float scroll_dx, scroll_dy;
+    struct {
+        float px_dx, px_dy;
+        float notch_dx, notch_dy;
+        float age;
+        cui_id lock_id[2];          /* 0 = vertical (Y), 1 = horizontal (X) */
+        double lock_time[2];
+    } scroll_in;
     /* multi-touch; fingers land in slot 0..CUI_TOUCH_MAX-1 as the platform
      * reports them, and the per-frame pressed/released flags reset each frame */
     bool tdown[CUI_TOUCH_MAX], tpressed[CUI_TOUCH_MAX], treleased[CUI_TOUCH_MAX];

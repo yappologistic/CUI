@@ -15,6 +15,8 @@
 #include <shellapi.h>
 #include <imm.h>
 #include <dwmapi.h>
+#include <objbase.h>
+#include <math.h>
 #include "cui_win32_composition.h"
 
 #ifndef WM_DPICHANGED
@@ -63,6 +65,131 @@ typedef HANDLE (WINAPI *PFN_CreateWaitableTimerExW)(LPSECURITY_ATTRIBUTES, LPCWS
 
 enum { CUI__WIN32_CORNER_DIP = 8, CUI__WIN32_MAX_CORNER = 64 };
 
+/* Minimal pure-C COM ABI for Windows Direct Manipulation (Precision Touchpad pan/inertia).
+ * Mirrors SDK directmanipulation.h without requiring its header or COBJMACROS. */
+#define CUI__DM_POINTERHITTEST 0x0250
+#define CUI__PT_TOUCHPAD 5
+#define CUI__DM_RUNNING 3
+#define CUI__DM_INERTIA 4
+#define CUI__DM_READY 5
+#define CUI__DM_CFG (0x1 | 0x2 | 0x4 | 0x20 | 0x100 | 0x200)
+#define CUI__DM_OPT_MANUALUPDATE 0x2
+#define CUI__DM_SIDE 1000.0f
+#define CUI__DM_PATIENCE 1.0
+
+typedef BOOL (WINAPI *CUI__PFN_GetPointerType)(UINT32 pointerId, DWORD *pointerType);
+typedef struct cui__dm_manager cui__dm_manager;
+typedef struct cui__dm_updates cui__dm_updates;
+typedef struct cui__dm_viewport cui__dm_viewport;
+typedef struct cui__dm_content cui__dm_content;
+typedef struct cui__dm_handler cui__dm_handler;
+
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *self, REFIID id, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void *self);
+    ULONG (STDMETHODCALLTYPE *Release)(void *self);
+    HRESULT (STDMETHODCALLTYPE *Activate)(cui__dm_manager *self, HWND hwnd);
+    HRESULT (STDMETHODCALLTYPE *Deactivate)(cui__dm_manager *self, HWND hwnd);
+    void *RegisterHitTestTarget;
+    void *ProcessInput;
+    HRESULT (STDMETHODCALLTYPE *GetUpdateManager)(cui__dm_manager *self, REFIID riid, void **out);
+    HRESULT (STDMETHODCALLTYPE *CreateViewport)(cui__dm_manager *self, void *frame_info, HWND hwnd, REFIID riid, void **out);
+    void *CreateContent;
+} cui__dm_manager_vtbl;
+struct cui__dm_manager { cui__dm_manager_vtbl *vtbl; };
+
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *self, REFIID id, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void *self);
+    ULONG (STDMETHODCALLTYPE *Release)(void *self);
+    void *RegisterWaitHandleCallback;
+    void *UnregisterWaitHandleCallback;
+    HRESULT (STDMETHODCALLTYPE *Update)(cui__dm_updates *self, void *frame_info);
+} cui__dm_updates_vtbl;
+struct cui__dm_updates { cui__dm_updates_vtbl *vtbl; };
+
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *self, REFIID id, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void *self);
+    ULONG (STDMETHODCALLTYPE *Release)(void *self);
+    HRESULT (STDMETHODCALLTYPE *Enable)(cui__dm_viewport *self);
+    void *Disable;
+    HRESULT (STDMETHODCALLTYPE *SetContact)(cui__dm_viewport *self, UINT32 pointer_id);
+    void *ReleaseContact;
+    void *ReleaseAllContacts;
+    HRESULT (STDMETHODCALLTYPE *GetStatus)(cui__dm_viewport *self, DWORD *status);
+    void *GetTag;
+    void *SetTag;
+    void *GetViewportRect;
+    HRESULT (STDMETHODCALLTYPE *SetViewportRect)(cui__dm_viewport *self, const RECT *rect);
+    HRESULT (STDMETHODCALLTYPE *ZoomToRect)(cui__dm_viewport *self, float l, float t, float r, float b, BOOL animate);
+    void *SetViewportTransform;
+    void *SyncDisplayTransform;
+    HRESULT (STDMETHODCALLTYPE *GetPrimaryContent)(cui__dm_viewport *self, REFIID riid, void **object);
+    void *AddContent;
+    void *RemoveContent;
+    HRESULT (STDMETHODCALLTYPE *SetViewportOptions)(cui__dm_viewport *self, DWORD opts);
+    void *AddConfiguration;
+    void *RemoveConfiguration;
+    HRESULT (STDMETHODCALLTYPE *ActivateConfiguration)(cui__dm_viewport *self, DWORD cfg);
+    void *SetManualGesture;
+    void *SetChaining;
+    HRESULT (STDMETHODCALLTYPE *AddEventHandler)(cui__dm_viewport *self, HWND hwnd, cui__dm_handler *handler, DWORD *cookie);
+    HRESULT (STDMETHODCALLTYPE *RemoveEventHandler)(cui__dm_viewport *self, DWORD cookie);
+    void *SetInputMode;
+    void *SetUpdateMode;
+    HRESULT (STDMETHODCALLTYPE *Stop)(cui__dm_viewport *self);
+    HRESULT (STDMETHODCALLTYPE *Abandon)(cui__dm_viewport *self);
+} cui__dm_viewport_vtbl;
+struct cui__dm_viewport { cui__dm_viewport_vtbl *vtbl; };
+
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(void *self, REFIID id, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(void *self);
+    ULONG (STDMETHODCALLTYPE *Release)(void *self);
+    void *GetContentRect;
+    void *SetContentRect;
+    void *GetViewport;
+    void *GetTag;
+    void *SetTag;
+    void *GetOutputTransform;
+    HRESULT (STDMETHODCALLTYPE *GetContentTransform)(cui__dm_content *self, float *matrix, DWORD count);
+    void *SyncContentTransform;
+} cui__dm_content_vtbl;
+struct cui__dm_content { cui__dm_content_vtbl *vtbl; };
+
+typedef struct {
+    HRESULT (STDMETHODCALLTYPE *QueryInterface)(cui__dm_handler *self, REFIID id, void **out);
+    ULONG (STDMETHODCALLTYPE *AddRef)(cui__dm_handler *self);
+    ULONG (STDMETHODCALLTYPE *Release)(cui__dm_handler *self);
+    HRESULT (STDMETHODCALLTYPE *OnViewportStatusChanged)(cui__dm_handler *self, cui__dm_viewport *vp, DWORD cur, DWORD prev);
+    HRESULT (STDMETHODCALLTYPE *OnViewportUpdated)(cui__dm_handler *self, cui__dm_viewport *vp);
+    HRESULT (STDMETHODCALLTYPE *OnContentUpdated)(cui__dm_handler *self, cui__dm_viewport *vp, cui__dm_content *content);
+} cui__dm_handler_vtbl;
+
+typedef struct cui__win32_tp {
+    HWND hwnd;
+    cui__dm_manager *manager;
+    cui__dm_updates *updates;
+    cui__dm_viewport *viewport;
+    cui__dm_handler *handler;
+    DWORD cookie;
+    bool has_cookie, activated, com_init, running;
+    float from_x, from_y;
+    float pan_x, pan_y;
+    bool away, resetting;
+    int vp_w, vp_h;
+    float rem_x, rem_y;
+    double last_poll;
+    double touched_at;
+} cui__win32_tp;
+
+struct cui__dm_handler {
+    cui__dm_handler_vtbl *vtbl;
+    LONG refs;
+    cui__win32_tp *tp;
+};
+
 typedef struct {
     HWND hwnd;
     cui__win32_comp *composition;
@@ -105,12 +232,299 @@ typedef struct {
     } full;
     HANDLE timer;          /* timed waits: high resolution where Windows has it (10 1803 and later) */
     int frame_dark;        /* the theme the system's frame was last set to: 1 dark, 0 light, -1 not yet */
+    cui__win32_tp *touchpad;
+    double last_wheel_time;
+    bool has_wheel_time;
 } cui__win32;
 
 static HMODULE cui__opengl32;
 static PFN_GetDpiForWindow cui__GetDpiForWindow;
 static PFN_AdjustWindowRectExForDpi cui__AdjustWindowRectExForDpi;
 static PFN_GetSystemMetricsForDpi cui__GetSystemMetricsForDpi;
+static CUI__PFN_GetPointerType cui__GetPointerType;
+
+static const GUID cui__iid_iunknown     = {0x00000000,0x0000,0x0000,{0xC0,0x00,0x00,0x00,0x00,0x00,0x00,0x46}};
+static const GUID cui__clsid_dm_manager = {0x54E211B6,0x3650,0x4F75,{0x83,0x34,0xFA,0x35,0x95,0x98,0xE1,0xC5}};
+static const GUID cui__iid_dm_manager   = {0xFBF5D3B4,0x70C7,0x4163,{0x93,0x22,0x5A,0x6F,0x66,0x0D,0x6F,0xBC}};
+static const GUID cui__iid_dm_viewport  = {0x28b85a3d,0x60a0,0x48bd,{0x9b,0xa1,0x5c,0xe8,0xd9,0xea,0x3a,0x6d}};
+static const GUID cui__iid_dm_handler   = {0x952121DA,0xD69F,0x45F9,{0xB0,0xF9,0xF2,0x39,0x44,0x32,0x1A,0x6D}};
+static const GUID cui__iid_dm_updates   = {0xB0AE62FD,0xBE34,0x46E7,{0x9C,0xAA,0xD3,0x61,0xFA,0xCB,0xB9,0xCC}};
+static const GUID cui__iid_dm_content   = {0xB89962CB,0x3D89,0x442B,{0xBB,0x58,0x50,0x98,0xFA,0x0F,0x9F,0x16}};
+
+static HRESULT STDMETHODCALLTYPE cui__dm_query(cui__dm_handler *self, REFIID id, void **out) {
+    if (!out) return E_POINTER;
+    *out = NULL;
+    if (IsEqualGUID(id, &cui__iid_iunknown) || IsEqualGUID(id, &cui__iid_dm_handler)) {
+        *out = self;
+        InterlockedIncrement(&self->refs);
+        return S_OK;
+    }
+    return E_NOINTERFACE;
+}
+static ULONG STDMETHODCALLTYPE cui__dm_addref(cui__dm_handler *self) { return (ULONG)InterlockedIncrement(&self->refs); }
+static ULONG STDMETHODCALLTYPE cui__dm_release(cui__dm_handler *self) {
+    ULONG refs = (ULONG)InterlockedDecrement(&self->refs);
+    if (refs == 0) free(self);
+    return refs;
+}
+static void cui__win32_tp_sync_origin(cui__win32_tp *tp) {
+    if (!tp || !tp->viewport) return;
+    cui__dm_content *content = NULL;
+    if (SUCCEEDED(tp->viewport->vtbl->GetPrimaryContent(tp->viewport, &cui__iid_dm_content, (void **)&content)) && content) {
+        float m[6] = {0};
+        if (SUCCEEDED(content->vtbl->GetContentTransform(content, m, 6))) {
+            tp->from_x = m[4];
+            tp->from_y = m[5];
+            tp->away = fabsf(m[4]) > 1e-4f || fabsf(m[5]) > 1e-4f;
+        }
+        content->vtbl->Release(content);
+    }
+}
+static HRESULT STDMETHODCALLTYPE cui__dm_status(cui__dm_handler *self, cui__dm_viewport *vp, DWORD cur, DWORD prev) {
+    (void)prev;
+    cui__win32_tp *tp = self->tp;
+    if (!tp) return S_OK;
+    if (cur == CUI__DM_RUNNING) {
+        /* Do NOT clear tp->resetting here: ZoomToRect transitions READY -> RUNNING -> READY. */
+        tp->running = true;
+        tp->touched_at = cui__plat_now();
+    } else if (cur == CUI__DM_READY) {
+        if (tp->resetting) {
+            cui__win32_tp_sync_origin(tp);
+            tp->resetting = false;
+            tp->running = false;
+        } else if (!tp->away) {
+            tp->running = false;
+        } else if (vp) {
+            tp->resetting = true;
+            float rw = tp->vp_w > 0 ? (float)tp->vp_w : CUI__DM_SIDE;
+            float rh = tp->vp_h > 0 ? (float)tp->vp_h : CUI__DM_SIDE;
+            if (FAILED(vp->vtbl->ZoomToRect(vp, 0.0f, 0.0f, rw, rh, FALSE))) {
+                cui__win32_tp_sync_origin(tp);
+                tp->resetting = false;
+                tp->running = false;
+            }
+        }
+    }
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE cui__dm_vp_updated(cui__dm_handler *self, cui__dm_viewport *vp) {
+    (void)self; (void)vp;
+    return S_OK;
+}
+static HRESULT STDMETHODCALLTYPE cui__dm_content_updated(cui__dm_handler *self, cui__dm_viewport *vp, cui__dm_content *content) {
+    (void)vp;
+    cui__win32_tp *tp = self->tp;
+    if (!tp || !content) return S_OK;
+    float m[6] = {0};
+    if (SUCCEEDED(content->vtbl->GetContentTransform(content, m, 6))) {
+        float x = m[4], y = m[5];
+        tp->away = fabsf(x) > 1e-4f || fabsf(y) > 1e-4f;
+        if (tp->resetting) {
+            tp->from_x = x;
+            tp->from_y = y;
+        } else if (x != tp->from_x || y != tp->from_y) {
+            tp->pan_x += x - tp->from_x;
+            tp->pan_y += y - tp->from_y;
+            tp->from_x = x;
+            tp->from_y = y;
+            tp->touched_at = cui__plat_now();
+        }
+    }
+    return S_OK;
+}
+static cui__dm_handler_vtbl cui__dm_vtbl = {
+    cui__dm_query, cui__dm_addref, cui__dm_release,
+    cui__dm_status, cui__dm_vp_updated, cui__dm_content_updated
+};
+
+static void cui__win32_tp_destroy(cui__win32_tp *tp) {
+    if (!tp) return;
+    if (tp->handler) tp->handler->tp = NULL;
+    if (tp->viewport) {
+        tp->viewport->vtbl->Stop(tp->viewport);
+        if (tp->has_cookie) {
+            tp->viewport->vtbl->RemoveEventHandler(tp->viewport, tp->cookie);
+            tp->has_cookie = false;
+        }
+        tp->viewport->vtbl->Abandon(tp->viewport);
+    }
+    if (tp->activated && tp->manager && tp->hwnd) {
+        tp->manager->vtbl->Deactivate(tp->manager, tp->hwnd);
+        tp->activated = false;
+    }
+    if (tp->viewport) { tp->viewport->vtbl->Release(tp->viewport); tp->viewport = NULL; }
+    if (tp->updates) { tp->updates->vtbl->Release(tp->updates); tp->updates = NULL; }
+    if (tp->manager) { tp->manager->vtbl->Release(tp->manager); tp->manager = NULL; }
+    if (tp->handler) { tp->handler->vtbl->Release(tp->handler); tp->handler = NULL; }
+    bool com = tp->com_init;
+    free(tp);
+    if (com) CoUninitialize();
+}
+
+static void cui__win32_tp_resize(cui__win32_tp *tp, int w, int h) {
+    int nw = w > 1000 ? w : 1000;
+    int nh = h > 1000 ? h : 1000;
+    if (!tp || !tp->viewport || (nw == tp->vp_w && nh == tp->vp_h)) return;
+    RECT r = { 0, 0, nw, nh };
+    if (SUCCEEDED(tp->viewport->vtbl->SetViewportRect(tp->viewport, &r))) {
+        tp->vp_w = nw;
+        tp->vp_h = nh;
+    }
+}
+
+static cui__win32_tp *cui__win32_tp_attach(HWND hwnd, int w, int h) {
+    if (!hwnd) return NULL;
+    if (!cui__GetPointerType) {
+        HMODULE u32 = GetModuleHandleW(L"user32.dll");
+        if (u32) cui__GetPointerType = (CUI__PFN_GetPointerType)(void *)GetProcAddress(u32, "GetPointerType");
+    }
+    if (!cui__GetPointerType) return NULL;
+    cui__win32_tp *tp = (cui__win32_tp *)calloc(1, sizeof *tp);
+    if (!tp) return NULL;
+    tp->hwnd = hwnd;
+    tp->touched_at = cui__plat_now();
+    HRESULT init = CoInitializeEx(NULL, COINIT_APARTMENTTHREADED);
+    if (SUCCEEDED(init)) tp->com_init = true;
+    else if (init != RPC_E_CHANGED_MODE) { free(tp); return NULL; }
+    HRESULT hr = CoCreateInstance(&cui__clsid_dm_manager, NULL, CLSCTX_INPROC_SERVER, &cui__iid_dm_manager, (void **)&tp->manager);
+    if (SUCCEEDED(hr)) hr = tp->manager->vtbl->GetUpdateManager(tp->manager, &cui__iid_dm_updates, (void **)&tp->updates);
+    if (SUCCEEDED(hr)) hr = tp->manager->vtbl->CreateViewport(tp->manager, NULL, hwnd, &cui__iid_dm_viewport, (void **)&tp->viewport);
+    if (SUCCEEDED(hr)) hr = tp->viewport->vtbl->ActivateConfiguration(tp->viewport, CUI__DM_CFG);
+    if (SUCCEEDED(hr)) hr = tp->viewport->vtbl->SetViewportOptions(tp->viewport, CUI__DM_OPT_MANUALUPDATE);
+    if (SUCCEEDED(hr)) {
+        tp->handler = (cui__dm_handler *)calloc(1, sizeof *tp->handler);
+        if (!tp->handler) hr = E_OUTOFMEMORY;
+        else {
+            tp->handler->vtbl = &cui__dm_vtbl;
+            tp->handler->refs = 1;
+            tp->handler->tp = tp;
+            hr = tp->viewport->vtbl->AddEventHandler(tp->viewport, hwnd, tp->handler, &tp->cookie);
+            if (SUCCEEDED(hr)) tp->has_cookie = true;
+        }
+    }
+    if (SUCCEEDED(hr)) {
+        int nw = w > 1000 ? w : 1000;
+        int nh = h > 1000 ? h : 1000;
+        RECT r = { 0, 0, nw, nh };
+        hr = tp->viewport->vtbl->SetViewportRect(tp->viewport, &r);
+        if (SUCCEEDED(hr)) { tp->vp_w = nw; tp->vp_h = nh; }
+    }
+    if (SUCCEEDED(hr)) {
+        hr = tp->manager->vtbl->Activate(tp->manager, hwnd);
+        if (SUCCEEDED(hr)) tp->activated = true;
+    }
+    if (SUCCEEDED(hr)) hr = tp->viewport->vtbl->Enable(tp->viewport);
+    if (FAILED(hr)) { cui__win32_tp_destroy(tp); return NULL; }
+    return tp;
+}
+
+static bool cui__win32_tp_contact(cui__win32_tp *tp, UINT32 pointer_id) {
+    if (!tp || !tp->viewport) return false;
+    if (FAILED(tp->viewport->vtbl->SetContact(tp->viewport, pointer_id))) return false;
+    tp->resetting = false;
+    tp->rem_x = 0.0f;
+    tp->rem_y = 0.0f;
+    tp->last_poll = 0.0;
+    cui__win32_tp_sync_origin(tp);
+    tp->touched_at = cui__plat_now();
+    tp->running = true;
+    return true;
+}
+
+static void cui__win32_tp_stop(cui__win32_tp *tp) {
+    if (!tp || !tp->viewport) return;
+    bool active = tp->running || tp->away || tp->resetting ||
+                  tp->pan_x != 0.0f || tp->pan_y != 0.0f ||
+                  tp->rem_x != 0.0f || tp->rem_y != 0.0f;
+    if (!active) return;
+    tp->viewport->vtbl->Stop(tp->viewport);
+    tp->pan_x = 0.0f;
+    tp->pan_y = 0.0f;
+    tp->rem_x = 0.0f;
+    tp->rem_y = 0.0f;
+    tp->last_poll = 0.0;
+    cui__win32_tp_sync_origin(tp);
+    if (tp->away && !tp->resetting) {
+        tp->resetting = true;
+        float rw = tp->vp_w > 0 ? (float)tp->vp_w : CUI__DM_SIDE;
+        float rh = tp->vp_h > 0 ? (float)tp->vp_h : CUI__DM_SIDE;
+        if (FAILED(tp->viewport->vtbl->ZoomToRect(tp->viewport, 0.0f, 0.0f, rw, rh, FALSE)))
+            tp->resetting = false;
+        cui__win32_tp_sync_origin(tp);
+        if (!tp->away) tp->resetting = false;
+    }
+    tp->pan_x = 0.0f;
+    tp->pan_y = 0.0f;
+    tp->running = false;
+}
+
+static void cui__win32_tp_update(cui__win32_tp *tp) {
+    if (tp && tp->running && tp->updates)
+        tp->updates->vtbl->Update(tp->updates, NULL);
+}
+
+static bool cui__win32_tp_take(cui__win32_tp *tp, float *out_px, float *out_py) {
+    if (!tp) return false;
+    double now = cui__plat_now();
+    if (tp->running && tp->viewport) {
+        DWORD status = CUI__DM_READY;
+        HRESULT hr = tp->viewport->vtbl->GetStatus(tp->viewport, &status);
+        bool moving = SUCCEEDED(hr) && (status == CUI__DM_RUNNING || status == CUI__DM_INERTIA);
+        if (moving || tp->pan_x != 0.0f || tp->pan_y != 0.0f) {
+            tp->touched_at = now;
+        } else if ((now - tp->touched_at) > CUI__DM_PATIENCE) {
+            tp->running = false;
+            tp->resetting = false;
+        }
+    }
+    float raw_x = tp->pan_x, raw_y = tp->pan_y;
+    tp->pan_x = 0.0f;
+    tp->pan_y = 0.0f;
+    if (raw_x == 0.0f && raw_y == 0.0f && tp->rem_x == 0.0f && tp->rem_y == 0.0f) {
+        tp->last_poll = 0.0;
+        if (out_px) *out_px = 0.0f;
+        if (out_py) *out_py = 0.0f;
+        return false;
+    }
+    float dt = 1.0f / 60.0f;
+    if ((tp->rem_x != 0.0f || tp->rem_y != 0.0f) && tp->last_poll > 0.0 && now > tp->last_poll) {
+        double elapsed = now - tp->last_poll;
+        if (elapsed < 0.05) {
+            dt = (float)elapsed;
+            if (dt < 0.002f) dt = 0.002f;
+        }
+    }
+    tp->last_poll = now;
+    tp->rem_x += raw_x;
+    tp->rem_y += raw_y;
+    /* Mass-conserving 20ms resampler: smooths 140Hz-vs-90Hz HID beat and DM's
+     * RUNNING->INERTIA 1-frame stall while preserving 100% of total displacement. */
+    float alpha = 1.0f - expf(-dt / 0.020f);
+    float px = tp->rem_x * alpha;
+    float py = tp->rem_y * alpha;
+    tp->rem_x -= px;
+    tp->rem_y -= py;
+    if (raw_x == 0.0f && fabsf(tp->rem_x) < 0.25f) { px += tp->rem_x; tp->rem_x = 0.0f; }
+    if (raw_y == 0.0f && fabsf(tp->rem_y) < 0.25f) { py += tp->rem_y; tp->rem_y = 0.0f; }
+    if (out_px) *out_px = px;
+    if (out_py) *out_py = py;
+    return px != 0.0f || py != 0.0f;
+}
+
+static void cui__win32_sync_pointer(cui_ctx *ui, HWND hwnd, float scale) {
+    if (!ui || ui->mouse_inside || !hwnd || scale <= 0.0f) return;
+    POINT pt;
+    RECT rc;
+    if (GetCursorPos(&pt) && ScreenToClient(hwnd, &pt) && GetClientRect(hwnd, &rc) && PtInRect(&rc, pt))
+        cui_input_mouse_move(ui, (float)pt.x / scale, (float)pt.y / scale);
+}
+
+static DWORD cui__win32_wait_mask(void) {
+    DWORD mask = QS_KEY | QS_MOUSE | QS_POSTMESSAGE | QS_TIMER | QS_PAINT | QS_SENDMESSAGE | QS_HOTKEY | QS_ALLPOSTMESSAGE;
+    if (cui__GetPointerType) mask |= 0x0800u /* QS_TOUCH */ | 0x1000u /* QS_POINTER */;
+    return mask;
+}
 
 static cui__win32 *cui__w(cui_app *app) { return app->plat; }
 static void cui__win32_alpha_dib_release(cui__win32 *w);
@@ -120,6 +534,7 @@ static bool cui__win32_present_layered(cui_app *app, const void *bgra, int width
 static bool cui__win32_set_backdrop_frame(cui_app *app, bool layered, bool material);
 static void *cui__win32_sw_surface(cui_app *app, int width, int height, int *stride);
 static bool cui__win32_sw_surface_holds(cui_app *app, int width, int height);
+static bool cui__win32_wants_frame(cui_app *app);
 
 double cui__plat_now(void) {
     static LARGE_INTEGER freq;
@@ -835,6 +1250,7 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         if (w) {
             w->width = LOWORD(lp);
             w->height = HIWORD(lp);
+            if (w->width > 0 && w->height > 0 && w->touchpad) cui__win32_tp_resize(w->touchpad, w->width, w->height);
             if (wp == SIZE_MINIMIZED && app->title_bar) cui_input_mouse_leave(ui);   /* minimized under the pointer, from the app's minimize button */
             cui_request_redraw(ui);
             if (!app->in_frame && w->in_size_move && w->width > 0 && w->height > 0) cui__app_live_frame(app);
@@ -903,6 +1319,7 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
     case WM_LBUTTONDOWN: case WM_RBUTTONDOWN: case WM_MBUTTONDOWN:
     case WM_LBUTTONUP: case WM_RBUTTONUP: case WM_MBUTTONUP: {
         bool down = msg == WM_LBUTTONDOWN || msg == WM_RBUTTONDOWN || msg == WM_MBUTTONDOWN;
+        if (down && w && w->touchpad) cui__win32_tp_stop(w->touchpad);
         cui_mouse_button b = (msg == WM_LBUTTONDOWN || msg == WM_LBUTTONUP) ? CUI_MOUSE_LEFT
                            : (msg == WM_RBUTTONDOWN || msg == WM_RBUTTONUP) ? CUI_MOUSE_RIGHT : CUI_MOUSE_MIDDLE;
         cui_input_mouse_move(ui, (float)GET_X_LPARAM(lp) / s, (float)GET_Y_LPARAM(lp) / s);
@@ -911,9 +1328,19 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         else if (!(wp & (MK_LBUTTON | MK_RBUTTON | MK_MBUTTON))) ReleaseCapture();
         return 0;
     }
-    case WM_MOUSEWHEEL:
-        cui_input_scroll(ui, 0, (float)GET_WHEEL_DELTA_WPARAM(wp) / (float)WHEEL_DELTA);
+    case WM_MOUSEWHEEL: {
+        cui__win32_sync_pointer(ui, hwnd, s);
+        if (w && w->touchpad) cui__win32_tp_stop(w->touchpad);
+        short raw = GET_WHEEL_DELTA_WPARAM(wp);
+        bool frac = raw != 0 && ((int)raw % WHEEL_DELTA) != 0;
+        if (frac) {
+            cui_input_scroll_precise(ui, 0, ((float)raw / (float)WHEEL_DELTA) * 44.0f);
+        } else {
+            if (w) { w->last_wheel_time = cui__plat_now(); w->has_wheel_time = true; }
+            cui_input_scroll(ui, 0, (float)raw / (float)WHEEL_DELTA);
+        }
         return 0;
+    }
     case WM_DROPFILES: {
         HDROP drop = (HDROP)wp;
         UINT n = DragQueryFileW(drop, 0xFFFFFFFF, NULL, 0);
@@ -938,9 +1365,31 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         SetForegroundWindow(hwnd);
         return 0;
     }
-    case WM_MOUSEHWHEEL:
-        cui_input_scroll(ui, -(float)GET_WHEEL_DELTA_WPARAM(wp) / (float)WHEEL_DELTA, 0);
+    case CUI__DM_POINTERHITTEST: {
+        cui__win32_sync_pointer(ui, hwnd, s);
+        if (w && w->touchpad && cui__GetPointerType) {
+            UINT32 pid = (UINT32)LOWORD(wp);
+            DWORD ptype = 0;
+            if (cui__GetPointerType(pid, &ptype) && ptype == CUI__PT_TOUCHPAD &&
+                cui__win32_tp_contact(w->touchpad, pid)) {
+                cui_request_redraw(ui);
+            }
+        }
+        return DefWindowProcW(hwnd, msg, wp, lp);
+    }
+    case WM_MOUSEHWHEEL: {
+        cui__win32_sync_pointer(ui, hwnd, s);
+        if (w && w->touchpad) cui__win32_tp_stop(w->touchpad);
+        short raw = GET_WHEEL_DELTA_WPARAM(wp);
+        bool frac = raw != 0 && ((int)raw % WHEEL_DELTA) != 0;
+        if (frac) {
+            cui_input_scroll_precise(ui, -((float)raw / (float)WHEEL_DELTA) * 44.0f, 0);
+        } else {
+            if (w) { w->last_wheel_time = cui__plat_now(); w->has_wheel_time = true; }
+            cui_input_scroll(ui, -(float)raw / (float)WHEEL_DELTA, 0);
+        }
         return 0;
+    }
     case WM_KEYDOWN: case WM_SYSKEYDOWN: case WM_KEYUP: case WM_SYSKEYUP: {
         bool down = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
         cui_key k = cui__win32_key(wp);
@@ -976,9 +1425,12 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         bool focused = msg == WM_SETFOCUS;
         if (focused) {
             if (w) cui__win32_place_ime(w);
-        } else if (w && w->sys_caret_h) {
-            DestroyCaret();
-            w->sys_caret_h = 0;
+        } else {
+            if (w && w->touchpad) cui__win32_tp_stop(w->touchpad);
+            if (w && w->sys_caret_h) {
+                DestroyCaret();
+                w->sys_caret_h = 0;
+            }
         }
         cui_input_focus(ui, focused);
         if (app->title_bar && cui__win32_software_glass(app)) {
@@ -1122,6 +1574,8 @@ bool cui__plat_init(cui_app *app) {
     app->backdrop.apply = cui__win32_set_backdrop;
     app->set_custom_title_bar = cui__win32_set_custom_title_bar;
     app->sw_surface = cui__win32_sw_surface;
+    app->plat_wants_frame = cui__win32_wants_frame;
+    w->touchpad = cui__win32_tp_attach(w->hwnd, w->width, w->height);
     return true;
 }
 
@@ -1147,6 +1601,8 @@ void cui__plat_shutdown(cui_app *app) {
     if (!w) return;
     SetWindowLongPtrW(w->hwnd, GWLP_USERDATA, 0);   /* teardown can pump dispatcher messages */
     if (w->glrc) { wglMakeCurrent(NULL, NULL); wglDeleteContext(w->glrc); }
+    cui__win32_tp_destroy(w->touchpad);
+    w->touchpad = NULL;
     cui__win32_comp_destroy(w->composition);
     cui__win32_alpha_dib_release(w);
     free(w->scratch);
@@ -1514,13 +1970,19 @@ void cui__plat_wake(cui_app *app) {
     PostMessageW(cui__w(app)->hwnd, WM_NULL, 0, 0);
 }
 
+static bool cui__win32_wants_frame(cui_app *app) {
+    cui__win32 *w = app ? cui__w(app) : NULL;
+    return w && w->touchpad &&
+           (w->touchpad->running || w->touchpad->rem_x != 0.0f || w->touchpad->rem_y != 0.0f);
+}
+
 void cui__plat_wait(cui_app *app, double timeout) {
     cui__win32_sync_frame_theme(app);
+    cui__win32 *w = cui__w(app);
     if (timeout != 0) {
         /* QS_ALLINPUT without QS_RAWINPUT: CUI does not register for raw input, and Wine
          * leaves that bit set, which made every wait return at once */
-        DWORD mask = QS_KEY | QS_MOUSE | QS_POSTMESSAGE | QS_TIMER | QS_PAINT | QS_SENDMESSAGE | QS_HOTKEY | QS_ALLPOSTMESSAGE;
-        cui__win32 *w = cui__w(app);
+        DWORD mask = cui__win32_wait_mask();
         if (timeout > 0 && !w->timer) {
             /* a plain timed wait rounds up to the 15.6 ms system tick, which turns 60 Hz pacing into 30 to 50 */
             PFN_CreateWaitableTimerExW cwt = (PFN_CreateWaitableTimerExW)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateWaitableTimerExW");
@@ -1539,6 +2001,25 @@ void cui__plat_wait(cui_app *app, double timeout) {
         if (msg.message == WM_QUIT) { app->running = false; break; }
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
+    }
+    if (app->running && w && w->touchpad) {
+        if (w->touchpad->running) {
+            cui__win32_tp_update(w->touchpad);
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) { app->running = false; break; }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+        float px = 0.0f, py = 0.0f;
+        if (app->running && cui__win32_tp_take(w->touchpad, &px, &py)) {
+            float sc = w->scale > 0.0f ? w->scale : 1.0f;
+            cui_input_scroll_precise(app->ui, px / sc, py / sc);
+        }
+    }
+    if (w->has_wheel_time) {
+        cui__input_scroll_age(app->ui, (float)(cui__plat_now() - w->last_wheel_time));
+        w->has_wheel_time = false;
     }
 }
 
