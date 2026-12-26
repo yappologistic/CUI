@@ -1062,6 +1062,7 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
         cui__close(ui);
     }
     ui->last_id = id;
+    ui->last_node = outer >= 0 ? outer : box;   /* not its suffix, button or message: components size the field by it */
     ui->text_unshaped = unshaped;
     return flags;
 }
