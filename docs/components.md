@@ -292,16 +292,16 @@ Returns true on a frame the value changes. During typing, only a complete finite
 
 ## Color picker
 
-A swatch that opens a saturation and brightness square, a hue bar and preset swatches.
+A swatch that opens a saturation and brightness square, a hue bar, preset swatches and a field for the hex value.
 
 ```c
 static cui_color brand = { 0x77, 0x47, 0xff, 255 };
 cui_color_picker(ui, "brand", &brand);
 ```
 
-Returns true on a frame the color changes, which during a drag is every frame the pointer moves it. `brand` is your `cui_color`, four bytes of red, green, blue and alpha. `CUI_RGB(0x7747ff)` builds the same opaque color from a hex number anywhere an expression goes; a `static` needs the braces, because MSVC's C compiler doesn't accept `CUI_RGB` there. The field shows a swatch and the color as `#RRGGBB`. The panel that opens is 240 points wide and holds the square for saturation and brightness, the hue bar and eight preset swatches. There is no alpha control and no field to type a hex value into, and a color picked here is always opaque. A color you change from code shows in the swatch at once, and the panel picks it up the next time it opens.
+Returns true on a frame the color changes, which during a drag is every frame the pointer moves it. `brand` is your `cui_color`, four bytes of red, green, blue and alpha. `CUI_RGB(0x7747ff)` builds the same opaque color from a hex number anywhere an expression goes; a `static` needs the braces, because MSVC's C compiler doesn't accept `CUI_RGB` there. The field shows a swatch and the color as `#RRGGBB`. The panel that opens is 240 points wide and holds the square for saturation and brightness, the hue bar, eight preset swatches and a field with the hex value. Type or paste a color there, as `#7747ff`, `7747FF` or the short `#74f`: six digits apply while you type, three apply on Enter or when the field loses focus, and anything else goes back to the current color. There is no alpha control: the color keeps the alpha it has. A color you change from code shows in the swatch at once, and the panel picks it up the next time it opens.
 
-Keyboard: Enter or Space on the swatch opens the picker and Esc closes it. Inside, the color is picked with the pointer: the square, the hue bar and the presets take no keyboard focus yet.
+Keyboard: Enter or Space on the swatch opens the picker and Esc closes it. Tab goes to the hex field, whose text is then selected. The square, the hue bar and the presets are for the pointer and take no keyboard focus yet.
 
 ## Tabs
 
