@@ -61,7 +61,7 @@ int main(void) {
 
 ## A table sorted by its headers
 
-The table does not own or reorder your data. A click on a sortable header writes the column and the direction into your `cui_table_sort`, and you sort. A click on another column sorts by it low to high, or high to low where that column sets `descending_first`; a click on the sorted column reverses it.
+The table does not own or reorder your data. A click on a sortable header writes the column and the direction into your `cui_table_sort`, and you sort. A click on another column sorts by it low to high, or high to low where that column sets `descending_first`; a click on the sorted column reverses it. With `clearable` set in `cui_table_sort`, a third click clears the sorting instead: `column` becomes -1, and you show the rows in their own order. Sort a copy or an index then, so that order is not lost.
 
 ```c
 #include <cui/cui.h>

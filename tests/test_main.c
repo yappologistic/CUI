@@ -4235,6 +4235,41 @@ static void test_sort_descending_first(void) {
     cui_destroy(ui);
 }
 
+/** With clearable, a header's clicks go through both directions, then clear the sorting. */
+static void test_sort_clearable(void) {
+    printf("table, data grid, tree table: a third click clears the sorting\n");
+    for (int which = 0; which < 3; which++) {
+        cui_ctx *ui = new_ctx();
+        desc_first_case c = { .which = which, .sort = { .column = -1, .clearable = true } };
+        run(ui, build_desc_first, &c, 3);
+        cui_rect b = c.bounds;
+        float pad = which == 0 ? 8 : 0, y = b.y + 19;
+        float name_x = b.x + pad + 60, second_x = b.x + pad + 150 + 50;
+        for (int round = 0; round < 2; round++) {
+            click_at(ui, build_desc_first, &c, name_x, y);
+            CHECK(c.sort.column == 0 && !c.sort.descending);
+            click_at(ui, build_desc_first, &c, name_x, y);
+            CHECK(c.sort.column == 0 && c.sort.descending);
+            click_at(ui, build_desc_first, &c, name_x, y);
+            CHECK(c.sort.column == -1 && !c.sort.descending);
+        }
+        /* a column that starts high to low clears after low to high */
+        click_at(ui, build_desc_first, &c, second_x, y);
+        CHECK(c.sort.column == 1 && c.sort.descending);
+        click_at(ui, build_desc_first, &c, second_x, y);
+        CHECK(c.sort.column == 1 && !c.sort.descending);
+        click_at(ui, build_desc_first, &c, second_x, y);
+        CHECK(c.sort.column == -1 && !c.sort.descending);
+        /* another column starts over, whatever the direction of the last one */
+        click_at(ui, build_desc_first, &c, second_x, y);
+        click_at(ui, build_desc_first, &c, name_x, y);
+        CHECK(c.sort.column == 0 && !c.sort.descending);
+        CHECK(c.sort.clearable);
+        if (which == 2) CHECK(c.sort_changes == 11);   /* clearing is a change too */
+        cui_destroy(ui);
+    }
+}
+
 /** Draw one filter field whose only value is easy to select from the popup. */
 static void build_filter_handoff(cui_ctx *ui, void *user) {
     static const char *const options[] = { "Engine" };
@@ -15250,6 +15285,7 @@ int main(void) {
     test_table_group_row();
     test_data_plain();
     test_sort_descending_first();
+    test_sort_clearable();
     test_filter_handoff();
     test_tree_table();
     test_tree_table_drag();

@@ -1174,7 +1174,11 @@ typedef struct cui_table_column {
     bool descending_first;     /* the first click sorts high to low, as counts, sizes and dates are read */
 } cui_table_column;
 
-typedef struct cui_table_sort { int column; bool descending; } cui_table_sort;
+typedef struct cui_table_sort {
+    int column;                /* the sorted column, -1 for none */
+    bool descending;
+    bool clearable;            /* a click on a header goes through both directions, then sets column to -1: show the rows unsorted */
+} cui_table_sort;
 
 typedef struct cui_table_opts {
     int _;
