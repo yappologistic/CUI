@@ -4359,6 +4359,38 @@ static void test_data_grid(void) {
     cui_destroy(ui);
 }
 
+static void build_presence(cui_ctx *ui, void *user) {
+    static const cui_presence_user who[] = { { .name = "Ada" }, { .name = "Ben" }, { .name = "Cleo" }, { .name = "Dan" }, { .name = "Eve" } };
+    (void)user;
+    cui_column(ui, .pad = 20) cui_presence(ui, "here", who, 5, 3, 30);
+}
+
+/** The avatars spread under a resting pointer and stay so, over "+2" and over an avatar. */
+static void test_presence_spread(void) {
+    printf("presence: spreads under the pointer and stays\n");
+    for (int k = 0; k < 2; k++) {
+        cui_ctx *ui = new_ctx();
+        run(ui, build_presence, NULL, 3);
+        cui_id id = cui_make_id(ui, "here");
+        cui_rect rest = rect_of(ui, id);
+        cui_input_mouse_move(ui, k ? rest.x + 12 : rest.x + rest.w - 10, rest.y + rest.h / 2);
+        run(ui, build_presence, NULL, 90);
+        float wide = rect_of(ui, id).w, lo = wide, hi = wide;
+        for (int f = 0; f < 90; f++) {
+            run(ui, build_presence, NULL, 1);
+            float w = rect_of(ui, id).w;
+            lo = fminf(lo, w);
+            hi = fmaxf(hi, w);
+        }
+        CHECK(lo > rest.w + 20);
+        CHECK_NEAR(hi, lo, 0.5);
+        cui_input_mouse_move(ui, rest.x + 20, rest.y + 200);   /* and close up again behind it */
+        run(ui, build_presence, NULL, 120);
+        CHECK_NEAR(rect_of(ui, id).w, rest.w, 0.5);
+        cui_destroy(ui);
+    }
+}
+
 /* tree table and path bar ---------------------------------------------------- */
 
 typedef struct {
@@ -15239,6 +15271,7 @@ int main(void) {
     test_confirm_popover_keyboard();
     test_checklist();
     test_data_grid();
+    test_presence_spread();
     test_json_tokens();
     test_json_max_nodes();
     test_json_selection();
