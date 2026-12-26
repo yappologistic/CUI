@@ -55,7 +55,7 @@ int main(void) {
         .custom_title_bar = title_bar && !strcmp(title_bar, "1"),
     }, requested, 191);
     if (!app) return 1;
-    bool win32 = !strcmp(cui_app_backend(app), "win32");
+    bool captions = !strcmp(cui_app_backend(app), "win32") || !strcmp(cui_app_backend(app), "cocoa");   /* can switch */
     bool caption_unavailable = false;
     float opacity = 191;
     while (cui_app_frame(app)) {
@@ -65,7 +65,7 @@ int main(void) {
         if (custom) cui_title_bar(ui, "title", .title = "CUI backdrop") {}
         bool dark = cui_get_theme_mode(ui) == CUI_THEME_DARK;
         bool toggle_theme = cui_key_pressed(ui, CUI_KEY_D);
-        bool toggle_caption = win32 && cui_key_pressed(ui, CUI_KEY_T);
+        bool toggle_caption = captions && cui_key_pressed(ui, CUI_KEY_T);
         int next = -1;   /* no selection this frame */
         if (cui_key_pressed(ui, CUI_KEY_1)) next = CUI_BACKDROP_WINDOW;
         if (cui_key_pressed(ui, CUI_KEY_2)) next = CUI_BACKDROP_SIDEBAR;
@@ -99,7 +99,7 @@ int main(void) {
                     next = CUI_BACKDROP_NONE;
                 if (cui_button(ui, "Dark theme", .selected = dark, .tooltip = "Toggle light or dark theme", .shortcut = "D"))
                     toggle_theme = true;
-                if (win32 && cui_button(ui, "Custom title bar", .selected = custom, .tooltip = "Toggle native or custom title bar", .shortcut = "T"))
+                if (captions && cui_button(ui, "Custom title bar", .selected = custom, .tooltip = "Toggle native or custom title bar", .shortcut = "T"))
                     toggle_caption = true;
             }
             cui_textf(ui, "Current: %s (press 1-7)", backdrop_name(current));

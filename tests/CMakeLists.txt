@@ -85,6 +85,13 @@ if(CUI_WITH_APP)
     target_link_libraries(cui_test_window_state PRIVATE cui::cui)
     add_test(NAME cui_test_window_state COMMAND cui_test_window_state)
 
+    if(CUI_BACKEND STREQUAL "cocoa")
+        add_executable(cui_test_title_bar_cocoa test_title_bar_cocoa.m)
+        set_source_files_properties(test_title_bar_cocoa.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
+        target_link_libraries(cui_test_title_bar_cocoa PRIVATE cui::cui)
+        add_test(NAME cui_test_title_bar_cocoa COMMAND cui_test_title_bar_cocoa)
+        set_tests_properties(cui_test_title_bar_cocoa PROPERTIES TIMEOUT 30)
+    endif()
     if(CUI_BACKEND STREQUAL "win32")
         add_test(NAME cui_test_window_state_custom_title_bar COMMAND cui_test_window_state --custom-title-bar)
 

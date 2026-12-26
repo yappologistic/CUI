@@ -700,6 +700,8 @@ static void cui__resolve_direction(cui_ctx *ui, int i, bool inherited) {
     if (d == CUI_DIRECTION_AUTO) d = cui__first_strong(ui, i);
 #endif
     n->rtl = d == CUI_DIRECTION_RTL || (!d && inherited);
+    n->pad[n->rtl ? 1 : 3] += n->room_left;   /* cui__place mirrors the padding too */
+    n->room_left = 0;
     /* Cell content alignment needs the resolved direction, including AUTO. */
     if (!(n->flags & CUI_NF_TEXT) && n->text_align != CUI_TEXT_START) {
         if (n->text_align == CUI_TEXT_CENTER) n->justify = CUI_JUSTIFY_CENTER;
