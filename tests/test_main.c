@@ -3476,6 +3476,14 @@ static void build_fold_gap(cui_ctx *ui, void *arg) {
         a->col_id = cui_make_id(ui, "col");
     }
 }
+static void build_fold_pair(cui_ctx *ui, void *arg) {
+    fold_gap_ctx *a = arg;
+    cui_column(ui, .gap = 20, .width = CUI_FILL, .height = CUI_PX(400), .justify = CUI_JUSTIFY_BETWEEN) {
+        cui_banner(ui, "First", &a->open);
+        cui_banner(ui, "Second", &a->open);
+        a->after_id = cui_make_id(ui, "Second") ^ 0xBA22u;
+    }
+}
 static float fold_gap_pos(cui_ctx *ui, fold_gap_ctx *a) {
     return a->justify ? rect_of(ui, a->after_id).y : rect_of(ui, a->col_id).h;
 }
@@ -3516,6 +3524,21 @@ static void test_fold_gap(void) {
         }
         cui_destroy(ui);
     }
+    /* two that close together stay at both ends until they are gone */
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 500, 500, 1);
+    cui_set_reduced_motion(ui, false);
+    fold_gap_ctx a;
+    memset(&a, 0, sizeof a);
+    a.open = true;
+    run(ui, build_fold_pair, &a, 5);
+    a.open = false;
+    for (int f = 0; f < 20; f++) {
+        run(ui, build_fold_pair, &a, 1);
+        cui_rect r = rect_of(ui, a.after_id);
+        CHECK_NEAR(r.y + r.h, 400, 0.1);
+    }
+    cui_destroy(ui);
 }
 
 static void test_checklist(void) {

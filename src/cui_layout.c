@@ -271,7 +271,8 @@ static int cui__line_count(cui_ctx *ui, int c) {
 static float cui__column_gaps(cui_ctx *ui, cui_node *n) {
     float k = -1;
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) k += 1 - ui->nodes[c].folded;
-    return CUI_MAX(k, 0.0f);
+    /* never quite none, so that "between" keeps them apart until they are gone */
+    return CUI_MAX(k, n->first != n->last ? 0.001f : 0.0f);
 }
 
 /* Pass 1: content widths, bottom up. */
@@ -538,7 +539,6 @@ static void cui__measure_h(cui_ctx *ui, int i) {
         n->text_lines = lines;
         pref = minc = cui__text_line_px(n) * (float)lines;
     } else {
-        int count = 0;
         float sum = 0, sum_min = 0, mx = 0, mx_min = 0;
         if (n->dir == CUI_GRID || cui__multiline(ui, n)) {
             bool grid = n->dir == CUI_GRID;
@@ -568,7 +568,6 @@ static void cui__measure_h(cui_ctx *ui, int i) {
                 sum += cp; sum_min += cm;
                 if (cp > mx) mx = cp;
                 if (cm > mx_min) mx_min = cm;
-                count++;
             }
             float gaps = n->gap * cui__column_gaps(ui, n);
             if (n->dir == CUI_COLUMN) { pref = sum + gaps; minc = sum_min + gaps; }
