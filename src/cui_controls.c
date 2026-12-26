@@ -838,6 +838,8 @@ bool cui_nav_item_ex(cui_ctx *ui, const char *label, const cui_nav_opts *o) {
     if (o->selected) g->has_selected = true;
     if (o->selected && cui__has_prev_rect(ui, id) && cui__has_prev_rect(ui, g->first_id)) {
         cui_rect me = cui__prev_rect(ui, id), f0 = cui__prev_rect(ui, g->first_id);
+        /* the highlight is drawn with the first item, so it follows a new target in the next frame: ask for one */
+        if (!g->init || g->target_dy != me.y - f0.y || g->target_h != me.h) ui->animating = true;
         g->target_dy = me.y - f0.y;
         g->target_h = me.h;
         g->has_target = true;
