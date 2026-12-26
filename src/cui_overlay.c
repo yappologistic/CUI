@@ -1465,6 +1465,7 @@ bool cui_date_picker_ex(cui_ctx *ui, const char *id_str, cui_date *value, const 
     ui->last_id = id;
     bool changed = false;
     if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 0, 12, 0, false)) {
+        ui->nodes[cui__current(ui)].min_w = 0;   /* as wide as the calendar, not the field: the days keep their size */
         if (cui_calendar(ui, "#cal", value)) { changed = true; cui__popup_set(ui, pid, false); }
         cui__popup_end(ui);
     }

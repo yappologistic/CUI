@@ -13372,6 +13372,31 @@ static void test_date_picker_reopens_on_days(void) {
     cui_destroy(ui);
 }
 
+typedef struct { cui_date d; float w; cui_id field; } dwidth_ctx;
+static void build_dwidth(cui_ctx *ui, void *u) {
+    dwidth_ctx *c = u;
+    cui_column(ui, .pad = 10) { cui_date_picker(ui, "dp", &c->d, .width = CUI_PX(c->w)); c->field = cui_last_id(ui); }
+}
+/** The popup hugs the calendar: a wide field leaves no blank strip beside the days. */
+static void test_date_picker_popup_width(void) {
+    printf("date picker: the popup is as wide as the calendar\n");
+    float popup[2];
+    for (int k = 0; k < 2; k++) {
+        cui_ctx *ui = new_ctx();
+        dwidth_ctx c = { { 2026, 11, 14 }, k ? 500.0f : 200.0f, 0 };
+        run(ui, build_dwidth, &c, 3);
+        cui_id id = c.field;   /* the open popup's controls become the last id */
+        cui_rect field = rect_of(ui, id);
+        CHECK_NEAR(field.w, c.w, 0.5);
+        click_at(ui, build_dwidth, &c, field.x + 20, field.y + field.h / 2);
+        run(ui, build_dwidth, &c, 30);
+        popup[k] = rect_of(ui, id ^ 0xDA7Eu).w;
+        cui_destroy(ui);
+    }
+    CHECK(popup[0] > 200);
+    CHECK_NEAR(popup[1], popup[0], 0.5);
+}
+
 /* ---- month calendar ---- */
 typedef struct { cui_date month, sel; const cui_month_event *ev; int n; cui_month_result r; cui_rect gr; float w; } mc_ctx;
 static void build_mc(cui_ctx *ui, void *u) {
@@ -15215,6 +15240,7 @@ int main(void) {
     test_sql_colors();
     test_calendar_years();
     test_date_picker_reopens_on_days();
+    test_date_picker_popup_width();
     test_pickers();
     test_multi_search_space(false);
     test_multi_search_space(true);
