@@ -21,7 +21,7 @@ Every container accepts the same options (`cui_box` struct):
 | `gap` | Space between children, and between wrapped lines |
 | `wrap` | Rows only: children that do not fit move to a new line (see below) |
 | `columns`, `min_column_width` | Grids only: the column count, or as many columns as fit (see below) |
-| `align` | Cross axis alignment of children: `CUI_ALIGN_START`, `CENTER`, `END`, `STRETCH` |
+| `align` | Cross axis alignment of children: `CUI_ALIGN_START`, `CENTER`, `END`, `STRETCH`, and `BASELINE` in rows |
 | `justify` | Main axis distribution: `CUI_JUSTIFY_START`, `CENTER`, `END`, `BETWEEN`, `AROUND` |
 | `bg`, `border`, `border_color`, `radius`, `radius_tl`... | Painting |
 | `elevation` | `CUI_ELEVATION_RESTING`, `RAISED`, `FLOATING` shadows from the theme |
@@ -164,6 +164,23 @@ cui_row(ui, .justify = CUI_JUSTIFY_CENTER) {
     cui_column(ui, .width = CUI_FILL, .max_width = 920, .pad_x = 40, .gap = 20) { ... }
 }
 ```
+
+## Baselines
+
+`CUI_ALIGN_BASELINE` stands the text of a row on one line, whatever its size and whatever it is in:
+
+```c
+cui_row(ui, .gap = 8, .align = CUI_ALIGN_BASELINE) {
+    cui_text(ui, "Total", .size = 13, .color = CUI_COLOR_TEXT_MUTED);
+    cui_text(ui, "$1,240", .size = 32);
+    cui_button(ui, "Pay");
+}
+```
+
+- A box, button or field takes part with its first text: in a column the first line, in a wrapping row or a grid something from the first line. A field with a `label` takes part with the label. A [readout](components-more.md#readout) takes part with its value.
+- What has no text, such as an icon or an image, stands on the line with its bottom edge.
+- The row is as tall as what is above and below the line together. In a wrapping row each line has a baseline of its own.
+- In columns, grids and stacks it is the same as `CUI_ALIGN_START`.
 
 ## Spacing helpers
 

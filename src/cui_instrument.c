@@ -645,7 +645,11 @@ void cui_readout_ex(cui_ctx *ui, const char *label, const char *value, const cui
     }
     int row = cui__node_new(ui, 0);
     ui->nodes[row].dir = CUI_ROW; ui->nodes[row].gap = CUI_MAX(4.0f, vs * 0.18f);
-    ui->nodes[row].align = CUI_ALIGN_END;   /* the unit sits on the value's baseline */
+    ui->nodes[row].align = CUI_ALIGN_BASELINE;   /* the unit sits on the value's baseline */
+    ui->nodes[row].leads = true;                 /* and readouts side by side line up by their values, not their labels */
+    /* the space under the value is that of the middle size, so the details line up as well */
+    float mid = cui__fs(ui, 28);
+    ui->nodes[row].h = CUI_PX(cui__text_baseline(ui, CUI_FONT_MONO, vs, vs * 1.05f) + mid * 1.05f - cui__text_baseline(ui, CUI_FONT_MONO, mid, mid * 1.05f));
     cui__open(ui, row);
     cui_color vc = o->accent ? cui__emphasis(ui) : o->tone ? cui__tone_color(ui, o->tone) : CUI_C(ui, FOREGROUND);
     int v = cui__text_node(ui, value ? value : "", -1, CUI_FONT_MONO, vs, vc, false);
@@ -655,10 +659,6 @@ void cui_readout_ex(cui_ctx *ui, const char *label, const char *value, const cui
         float us = CUI_MAX(fx, vs * 0.42f);
         int u = cui__text_node(ui, o->unit, -1, CUI_FONT_MONO, us, CUI_C(ui, TEXT_SECONDARY), false);
         ui->nodes[u].line_height = 1.05f;
-        /* lift the unit so its baseline meets the value's, not its descender */
-        ui->nodes[u].pad[2] = (cui__font_line_height(ui, CUI_FONT_MONO, vs) * 1.05f - cui__font_ascent(ui, CUI_FONT_MONO, vs))
-                            - (cui__font_line_height(ui, CUI_FONT_MONO, us) * 1.05f - cui__font_ascent(ui, CUI_FONT_MONO, us));
-        if (ui->nodes[u].pad[2] < 0) ui->nodes[u].pad[2] = 0;
     }
     cui__close(ui);
     if (o->detail && *o->detail) {

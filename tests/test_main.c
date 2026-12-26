@@ -3390,6 +3390,123 @@ static void test_hover_hold(void) {
     cui_destroy(ui);
 }
 
+/* Rows aligned to a baseline: the feet of the letters stand on one line, whatever they are in. */
+enum { BL_TEXT, BL_LARGE, BL_LINES, BL_BUTTON, BL_BUTTON_LG, BL_INPUT, BL_AREA, BL_BADGE, BL_ROLL, BL_COUNTER, BL_WORDS, BL_LABELED,
+       BL_CENTER, BL_END, BL_BETWEEN, BL_STACK, BL_ROW, BL_ROW_END, BL_WRAPPED, BL_GRID, BL_READOUT, BL_KINDS };
+typedef struct { int kind; cui_align align; bool wrap; } baseline_ctx;
+static void baseline_item(cui_ctx *ui, int kind) {
+    static char buf[8] = "H", area[8] = "H";
+    static const char *const words[] = { "H" };
+    switch (kind) {
+    case BL_TEXT: cui_text(ui, "H", .size = 12); break;
+    case BL_LARGE: cui_text(ui, "H", .size = 44); break;
+    case BL_LINES: cui_text(ui, "H\n\n", .size = 18); break;
+    case BL_BUTTON: cui_button(ui, "H"); break;
+    case BL_BUTTON_LG: cui_button(ui, "H", .size = CUI_SIZE_LG); break;
+    case BL_INPUT: cui_input(ui, "input", buf, sizeof buf, .width = CUI_PX(100)); break;
+    case BL_AREA: cui_textarea(ui, "area", area, sizeof area, .width = CUI_PX(100)); break;
+    case BL_BADGE: cui_badge(ui, "H"); break;
+    case BL_ROLL: cui_number_roll(ui, "roll", "4", .size = 30); break;
+    case BL_COUNTER: cui_counter(ui, "counter", 4); break;
+    case BL_WORDS: cui_word_rotate(ui, "words", words, 1, 5, .size = 26); break;
+    case BL_LABELED: cui_column(ui, .gap = 6) { cui_text(ui, "H"); cui_box(ui, .width = CUI_PX(20), .height = CUI_PX(50)) {} } break;
+    case BL_CENTER: cui_column(ui, .height = CUI_PX(90), .pad = 7, .justify = CUI_JUSTIFY_CENTER) cui_text(ui, "H"); break;
+    case BL_END: cui_column(ui, .height = CUI_PX(80), .justify = CUI_JUSTIFY_END) cui_text(ui, "H"); break;
+    case BL_BETWEEN: cui_column(ui, .height = CUI_PX(80), .gap = 5, .justify = CUI_JUSTIFY_BETWEEN) { cui_gap(ui, 9); cui_text(ui, "H"); } break;
+    case BL_STACK: cui_box(ui, .dir = CUI_STACK, .height = CUI_PX(70), .justify = CUI_JUSTIFY_CENTER) cui_text(ui, "H"); break;
+    case BL_ROW: cui_row(ui, .align = CUI_ALIGN_BASELINE) { cui_text(ui, "H", .size = 13); cui_text(ui, "H", .size = 34); } break;
+    case BL_ROW_END: cui_row(ui, .align = CUI_ALIGN_END) { cui_box(ui, .width = CUI_PX(4), .height = CUI_PX(60)) {} cui_text(ui, "H"); } break;
+    case BL_WRAPPED: cui_row(ui, .width = CUI_PX(40), .gap = 4, .wrap = true) {
+        cui_box(ui, .width = CUI_PX(4), .height = CUI_PX(40)) {}
+        cui_text(ui, "H");
+        cui_box(ui, .width = CUI_PX(40), .height = CUI_PX(20)) {}
+    } break;
+    case BL_GRID: cui_box(ui, .dir = CUI_GRID, .columns = 1, .width = CUI_PX(30)) { cui_text(ui, "H"); cui_box(ui, .height = CUI_PX(20)) {} } break;
+    case BL_READOUT: cui_readout(ui, "", "4", .size = CUI_SIZE_LG, .detail = " "); break;
+    }
+}
+static cui_id g_baseline_ids[4];
+static void build_baseline(cui_ctx *ui, void *arg) {
+    baseline_ctx *a = arg;
+    cui_row(ui) cui_row(ui, .id = "row", .gap = 10, .align = a->align, .wrap = a->wrap, .width = a->wrap ? CUI_PX(170) : CUI_FIT) {
+        cui_box(ui, .id = "ref") cui_text(ui, "H", .size = 20);
+        cui_box(ui, .id = "item") baseline_item(ui, a->kind);
+        if (a->wrap) {
+            cui_box(ui, .id = "ref2", .width = CUI_PX(140)) cui_text(ui, "H", .size = 28);
+            cui_box(ui, .id = "item2", .width = CUI_PX(20)) baseline_item(ui, BL_TEXT);
+        }
+    }
+    static const char *const ids[] = { "ref", "item", "ref2", "item2" };
+    for (int k = 0; k < 4; k++) g_baseline_ids[k] = cui_make_id(ui, ids[k]);
+}
+/* the lowest pixel row with the ink of a letter in a rectangle */
+static int feet(cui_ctx *ui, cui_rect r) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    int w = dd->width_px, h = dd->height_px, bottom = -1;
+    float s = (float)w / 400;
+    unsigned char *px = malloc((size_t)w * h * 4);
+    cui_sw_render(g_sw, dd, px, w, h, w * 4, CUI_SW_RGBA);
+    for (int y = (int)(r.y * s); y < (r.y + r.h) * s && y < h; y++)
+        for (int x = (int)(r.x * s); x < (r.x + r.w) * s && x < w; x++) if (px[(y * w + x) * 4 + 1] < 110) bottom = y;
+    free(px);
+    return bottom;
+}
+static void test_baseline(void) {
+    printf("layout: rows aligned to a baseline\n");
+    for (int scale = 1; scale <= 2; scale++) {
+        for (int k = 0; k < BL_KINDS * 2; k++) {
+            cui_ctx *ui = new_ctx();
+            cui_set_viewport(ui, 400, 300, (float)scale);
+            baseline_ctx a = { k % BL_KINDS, CUI_ALIGN_BASELINE, k >= BL_KINDS };
+            run(ui, build_baseline, &a, 3);
+            cui_rect r[4];
+            for (int j = 0; j < 4; j++) r[j] = rect_of(ui, g_baseline_ids[j]);
+            int ref = feet(ui, r[0]), item = feet(ui, r[1]);
+            CHECK(ref > 0);
+            if (item != ref) printf("  kind %d, scale %d: %d, not %d\n", k, scale, item, ref);
+            CHECK(item == ref);
+            if (a.wrap) {
+                CHECK(feet(ui, r[3]) == feet(ui, r[2]));
+                CHECK(r[2].y >= r[0].y + r[0].h && r[2].y >= r[1].y + r[1].h);   /* the next line starts below all of the first */
+            }
+            cui_destroy(ui);
+        }
+    }
+}
+/* the height of such a row, things without text, and the option anywhere else */
+static cui_id g_bl_row, g_bl_a, g_bl_b;
+static void build_baseline_boxes(cui_ctx *ui, void *arg) {
+    baseline_ctx *a = arg;
+    cui_box(ui, .dir = a->wrap ? CUI_COLUMN : CUI_ROW, .align = CUI_ALIGN_START) {
+        cui_box(ui, .id = "row", .dir = a->wrap ? CUI_COLUMN : CUI_ROW, .align = a->align, .pad = 5) {
+            cui_box(ui, .id = "a", .pad_bottom = 40) { if (a->kind == 0) cui_text(ui, "H", .size = 12); else cui_box(ui, .width = CUI_PX(9), .height = CUI_PX(9)) {} }
+            cui_box(ui, .id = "b", .pad_top = 30) cui_text(ui, "H", .size = 12);
+        }
+        g_bl_row = cui_make_id(ui, "row"); g_bl_a = cui_make_id(ui, "a"); g_bl_b = cui_make_id(ui, "b");
+    }
+}
+static void test_baseline_boxes(void) {
+    printf("layout: the height of a row aligned to a baseline\n");
+    cui_ctx *ui = new_ctx();
+    baseline_ctx a = { 0, CUI_ALIGN_BASELINE, false };
+    run(ui, build_baseline_boxes, &a, 2);
+    cui_rect row = rect_of(ui, g_bl_row), ra = rect_of(ui, g_bl_a), rb = rect_of(ui, g_bl_b);
+    CHECK_NEAR(rb.y, row.y + 5, 0.01);
+    CHECK_NEAR(ra.y, rb.y + 30, 0.01);
+    CHECK_NEAR(row.h, 5 + 30 + ra.h + 5, 0.01);   /* 30 above and 40 below: taller than either child */
+    a.kind = 1;                                   /* no text: the bottom edge stands on the line */
+    run(ui, build_baseline_boxes, &a, 2);
+    ra = rect_of(ui, g_bl_a); rb = rect_of(ui, g_bl_b);
+    CHECK(ra.y + ra.h > rb.y + 30 && ra.y + ra.h < rb.y + rb.h);
+    a.wrap = true;                                /* in a column it is the start */
+    run(ui, build_baseline_boxes, &a, 2);
+    ra = rect_of(ui, g_bl_a); rb = rect_of(ui, g_bl_b);
+    CHECK_NEAR(ra.x, rb.x, 0.01);
+    CHECK_NEAR(rb.y, ra.y + ra.h, 0.01);
+    CHECK(ra.w < 20);
+    cui_destroy(ui);
+}
+
 static void test_disclosure(void) {
     printf("disclosure: hover card, confirm popover, expandables, toc, banner, checklist\n");
     cui_ctx *ui = new_ctx();
@@ -15233,6 +15350,8 @@ int main(void) {
     test_hover_zero_start();
     test_hover_hold();
     test_disclosure();
+    test_baseline();
+    test_baseline_boxes();
     test_expandable_focus();
     test_palette_close();
     test_palette_query();

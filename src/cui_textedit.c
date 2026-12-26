@@ -1006,6 +1006,7 @@ int cui__text_field(cui_ctx *ui, cui_id id, char *buf, size_t cap, const cui_inp
     }
     an_->paint = multiline && !disabled ? cui__paint_scrollable_edit : cui__paint_edit;
     an_->paint_data = p;
+    cui__line_node(ui, ar, font, size, line_h);
     if (p->focused) cui__wakeup_after(ui, 0.53f);
 
     if (o->suffix) {
