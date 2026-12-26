@@ -6671,6 +6671,7 @@ static void test_chrome(void) {
 
 typedef struct {
     bool custom, maximized, resizable, sidebar, dialog;
+    cui_rect system_buttons;   /* with a width: the system draws them, as on macOS */
     int pressed[4], tool;
     cui_id tool_id, body_id;
 } tbar_ctx;
@@ -6679,6 +6680,8 @@ static bool tbar_window_frame(void *u, cui_window_frame *f) {
     if (!t->custom) return false;
     f->maximized = t->maximized;
     f->resizable = t->resizable;
+    f->system_buttons = t->system_buttons.w > 0;
+    f->system_buttons_rect = t->system_buttons;
     return true;
 }
 static void tbar_window_button(void *u, cui_window_button b) { ((tbar_ctx *)u)->pressed[b]++; }
@@ -6719,6 +6722,42 @@ static cui_ctx *tbar_ctx_new(tbar_ctx *t) {
     cui_set_platform(ui, &(cui_platform_iface){ .user = t, .set_clipboard = clip_set, .get_clipboard = clip_get,
                                                 .window_frame = tbar_window_frame, .window_button = tbar_window_button });
     return ui;
+}
+
+/* The system's window buttons over the content: no others, and the segment under them starts after them. */
+static void test_title_bar_system_buttons(void) {
+    printf("title bar: the system's window buttons\n");
+    tbar_ctx t = { .custom = true, .resizable = true, .system_buttons = { 13, 12, 54, 16 } };
+    cui_ctx *ui = tbar_ctx_new(&t);
+    run(ui, build_tbar, &t, 3);
+    cui_rect main = rect_of(ui, cui_make_id(ui, "main")), tool = rect_of(ui, t.tool_id);
+    CHECK(rect_of(ui, scoped_id(ui, "main", "#close")).w == 0 && rect_of(ui, scoped_id(ui, "main", "#minimize")).w == 0);
+    CHECK(main.x == 160 && tool.x > main.x);
+    float beside = tool.x;   /* the main segment is not under them, so nothing moves */
+    t.system_buttons.w = 0; t.custom = false;
+    run(ui, build_tbar, &t, 3);
+    CHECK(rect_of(ui, t.tool_id).x == beside);
+    cui_destroy(ui);
+
+    /* alone in the window it is, from the first frame on */
+    float width = 400;
+    t = (tbar_ctx){ .custom = true, .system_buttons = { 13, 12, 54, 16 } };
+    ui = tbar_ctx_new(&t);
+    for (int f = 0; f < 3; f++) {
+        run(ui, build_tbar_narrow, &width, 1);
+        CHECK(rect_of(ui, cui_make_id(ui, "main")).w == 400);
+        CHECK(cui_title_bar_hit_test(ui, 85, 20) == CUI_TITLE_BAR_CAPTION);
+    }
+    float room = rect_of(ui, scoped_id(ui, "main", "wide")).x;
+    t.system_buttons = (cui_rect){ 0 };   /* fullscreen on a system without them: the same bar, no room */
+    run(ui, build_tbar_narrow, &width, 2);
+    CHECK_NEAR(room - rect_of(ui, scoped_id(ui, "main", "wide")).x, 13 + 54 + 6, 0.01);
+    /* a segment narrower than the buttons does not overflow */
+    t.system_buttons = (cui_rect){ 13, 12, 54, 16 };
+    width = 48;
+    run(ui, build_tbar_narrow, &width, 3);
+    CHECK(rect_of(ui, cui_make_id(ui, "main")).w == 48);
+    cui_destroy(ui);
 }
 
 static void test_title_bar(void) {
@@ -15351,6 +15390,7 @@ int main(void) {
     test_reorder_shrink();
     test_chrome();
     test_title_bar();
+    test_title_bar_system_buttons();
     test_dock();
     test_virtual_list();
     test_split_minimums();

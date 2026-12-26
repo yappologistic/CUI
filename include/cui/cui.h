@@ -352,6 +352,10 @@ CUI_API bool cui_file_drag_active(cui_ctx *ui);   /* files are being dragged ove
 typedef struct cui_window_frame {
     bool maximized;
     bool resizable;            /* false: no maximize button (a fixed-size window) */
+    /* The system draws its own window buttons over the content, as on macOS: cui_title_bar draws
+     * none, and the segment under them leaves their place free. */
+    bool system_buttons;
+    cui_rect system_buttons_rect;   /* where they are, in window points; empty while they are hidden (fullscreen) */
 } cui_window_frame;
 /* The window buttons of cui_title_bar, as cui_platform_iface.window_button receives them. */
 typedef enum cui_window_button {
@@ -3638,7 +3642,9 @@ CUI_API void cui_status_bar_progress_ex(cui_ctx *ui, float value, const cui_stat
  * double click there maximizes or restores it, as on the system's title bar. The bar is 40 points
  * high: give the controls in it CUI_SIZE_SM. Like the other bars it has no fill of its own and a
  * hairline under it. The title and the window buttons dim while the window is in the background.
- * Where the system draws the title bar (macOS, X11, Wayland, SDL2, GLFW, an app without custom_title_bar)
+ * On macOS the system's own window buttons stay, at the left end of the bar, which leaves room for
+ * them, and a double click does what the user chose in the system's settings.
+ * Where the system draws the title bar (X11, Wayland, SDL2, GLFW, an app without custom_title_bar)
  * it is the same bar without window buttons, so one layout serves both.
  *
  * A sidebar can reach up into the title bar: put a segment with .no_window_buttons at the top of

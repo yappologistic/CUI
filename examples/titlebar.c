@@ -15,7 +15,6 @@ typedef struct {
     char query[96];
     int page;
     bool sidebar;
-    bool own_frame;   /* the app's bars move the window: Windows with custom_title_bar */
 } app_state;
 
 static const char *const pages[] = { "Home", "Inbox", "Starred" };
@@ -28,7 +27,7 @@ static void sidebar_button(cui_ctx *ui, app_state *d) {
 }
 
 static void sidebar(cui_ctx *ui, app_state *d) {
-    cui_column(ui, .width = CUI_PX(220), .height = CUI_FILL, .bg = CUI_COLOR_SURFACE_MUTED) {
+    cui_column(ui, .width = CUI_PX(240), .height = CUI_FILL, .bg = CUI_COLOR_SURFACE_MUTED) {
         cui_title_bar(ui, "side", .icon = CUI_ICON_SQUARE_TERMINAL, .title = "Workspace", .no_window_buttons = true, .no_border = true) {
             cui_spacer(ui);
             sidebar_button(ui, d);
@@ -62,8 +61,8 @@ static void frame(cui_ctx *ui, void *user) {
             }
             cui_column(ui, .pad = 24, .gap = 8) {
                 cui_text(ui, pages[d->page], .size = 22, .font = CUI_FONT_MEDIUM);
-                const char *hint = d->own_frame ? "Drag the empty part of either title bar segment to move the window."
-                                                : "The system draws the title bar here, and these bars show without window buttons.";
+                const char *hint = cui_app_custom_title_bar(NULL) ? "Drag the empty part of either title bar segment to move the window."
+                                                                 : "The system draws the title bar here, and these bars show without window buttons.";
                 cui_text(ui, d->query[0] ? d->query : hint, .color = CUI_COLOR_TEXT_MUTED);
             }
         }
@@ -80,6 +79,5 @@ int main(int argc, char **argv) {
     app_state d;
     memset(&d, 0, sizeof d);
     d.sidebar = true;
-    d.own_frame = desc.custom_title_bar && strcmp(cui_app_backend(NULL), "win32") == 0;
     return cui_app_run(&desc, frame, &d);
 }

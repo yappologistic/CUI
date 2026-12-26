@@ -109,8 +109,9 @@ typedef struct cui_app_desc {
      * Default: none, the system picks the place. */
     const cui_window_placement *placement;
     /* The app draws the title bar with cui_title_bar: the system's title bar goes, and the
-     * window keeps its border, shadow and resizing. On Windows; elsewhere the system's title
-     * bar stays and cui_title_bar is a bar without window buttons.
+     * window keeps its border, shadow and resizing. On Windows and macOS, where the system's
+     * window buttons stay; elsewhere the system's title bar stays and cui_title_bar is a bar
+     * without window buttons.
      * Default: the system's title bar. */
     bool custom_title_bar;
     /* Load the CJK font the system has and make it a fallback of the text roles, as
@@ -179,7 +180,8 @@ CUI_API void cui_app_set_title(cui_app *app, const char *title);
  * the client size changes during a frame, that frame is not presented. Returns
  * true on success, false if unsupported or if the current window cannot draw
  * the requested caption (for example, a layered Win32 window has no native
- * caption). Win32 only. */
+ * caption, and a macOS window does not switch on its way into or out of
+ * fullscreen). Win32 and macOS only. */
 CUI_API bool cui_app_set_custom_title_bar(cui_app *app, bool custom);
 /* True if the app draws its own title bar. */
 CUI_API bool cui_app_custom_title_bar(cui_app *app);

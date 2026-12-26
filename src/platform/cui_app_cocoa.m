@@ -28,8 +28,18 @@
 @property (nonatomic, assign) BOOL wantsFull;     /* where the animation goes, or where to go after it */
 @property (nonatomic, assign) int failures;       /* times in a row AppKit did not carry out a fullscreen change */
 - (void)noteNormal;
+- (void)placeButtons;
 - (BOOL)zoomed;
 - (BOOL)isFull;
+@end
+
+@interface CUIWindow : NSWindow
+@end
+@implementation CUIWindow
+- (void)layoutIfNeeded {
+    [super layoutIfNeeded];
+    if ([self.delegate isKindOfClass:[CUIPlat class]]) [(CUIPlat *)self.delegate placeButtons];
+}
 @end
 
 static void *cui__mac_libgl;
@@ -103,6 +113,7 @@ static cui_key cui__mac_key(NSEvent *e) {
 @property (nonatomic, assign) cui_app *app;
 @property (nonatomic, strong) NSTrackingArea *tracking;
 @property (nonatomic, assign) NSRect caret;   /* the focused text field's caret in view points, for the input method */
+@property (nonatomic, assign) BOOL captionDown;   /* the second press of a double click on the app's title bar */
 @end
 
 @implementation CUIView
@@ -110,6 +121,20 @@ static cui_key cui__mac_key(NSEvent *e) {
 - (BOOL)acceptsFirstResponder { return YES; }
 - (BOOL)acceptsFirstMouse:(NSEvent *)e { (void)e; return YES; }
 - (BOOL)wantsUpdateLayer { return YES; }
+- (BOOL)mouseDownCanMoveWindow { return NO; }   /* under a hidden title bar AppKit would drag the window by the controls too */
+
+/* On the empty part of the app's own title bar, which moves the window. */
+- (BOOL)onCaption:(NSEvent *)e {
+    if (!self.app->title_bar || cui__plat_is_fullscreen(self.app)) return NO;
+    NSPoint p = [self convertPoint:e.locationInWindow fromView:nil];
+    return cui_title_bar_hit_test(self.app->ui, (float)p.x, (float)p.y) == CUI_TITLE_BAR_CAPTION;
+}
+/* What the user chose for a double click on a title bar: zoom, minimize or nothing. */
+- (void)captionDoubleClicked {
+    NSString *action = [[NSUserDefaults standardUserDefaults] stringForKey:@"AppleActionOnDoubleClick"];
+    if ([action isEqualToString:@"Minimize"]) [self.window miniaturize:nil];
+    else if (![action isEqualToString:@"None"] && !self.app->desc.fixed_size) [self.window zoom:nil];
+}
 
 - (void)updateTrackingAreas {
     if (self.tracking) [self removeTrackingArea:self.tracking];
@@ -153,8 +178,22 @@ static cui_key cui__mac_key(NSEvent *e) {
 - (void)otherMouseDragged:(NSEvent *)e { [self mouseAt:e]; }
 - (void)mouseEntered:(NSEvent *)e { [self mouseAt:e]; }
 - (void)mouseExited:(NSEvent *)e { (void)e; if (!cui_mouse_down(self.app->ui, CUI_MOUSE_LEFT)) cui_input_mouse_leave(self.app->ui); }
-- (void)mouseDown:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, true); }
-- (void)mouseUp:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, false); }
+- (void)mouseDown:(NSEvent *)e {
+    [self mouseAt:e];
+    self.captionDown = NO;
+    if ([self onCaption:e]) {
+        if (e.clickCount == 2) self.captionDown = YES;   /* acts on release, as the system's title bar */
+        else [self.window performWindowDragWithEvent:e];
+        return;
+    }
+    cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, true);
+}
+- (void)mouseUp:(NSEvent *)e {
+    [self mouseAt:e];
+    cui_input_mouse_button(self.app->ui, CUI_MOUSE_LEFT, false);
+    if (self.captionDown && [self onCaption:e]) [self captionDoubleClicked];
+    self.captionDown = NO;
+}
 - (void)rightMouseDown:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_RIGHT, true); }
 - (void)rightMouseUp:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_RIGHT, false); }
 - (void)otherMouseDown:(NSEvent *)e { [self mouseAt:e]; cui_input_mouse_button(self.app->ui, CUI_MOUSE_MIDDLE, true); }
@@ -262,6 +301,25 @@ void cui__plat_wake(cui_app *app) {
     }
     return YES;
 }
+/* Centers the system's window buttons in the app's title bar, which is higher than the system's.
+ * AppKit puts them back when it lays out the window, so CUIWindow calls this after that. In
+ * fullscreen they are in a window of AppKit's own, over the menu bar. */
+- (void)placeButtons {
+    NSWindow *w = self.window;
+    NSView *close = [w standardWindowButton:NSWindowCloseButton], *container = close.superview.superview;
+    if (!self.app->title_bar || !container || close.window != w || cui__plat_is_fullscreen(self.app)) return;
+    NSRect r = container.frame;
+    r.origin.y = NSMaxY(r) - CUI__TITLE_BAR_H;
+    r.size.height = CUI__TITLE_BAR_H;
+    if (!NSEqualRects(r, container.frame)) container.frame = r;
+    CGFloat x = 13;   /* as far from the left edge as from the top */
+    for (NSWindowButton k = NSWindowCloseButton; k <= NSWindowZoomButton; k++) {
+        NSView *b = [w standardWindowButton:k];
+        NSPoint at = NSMakePoint(x, (CUI__TITLE_BAR_H - b.frame.size.height) / 2);
+        if (!NSEqualPoints(b.frame.origin, at)) [b setFrameOrigin:at];
+        x += b.frame.size.width + 6;   /* the system's own gap */
+    }
+}
 - (void)windowDidMove:(NSNotification *)n { (void)n; [self noteNormal]; }
 - (void)windowWillMiniaturize:(NSNotification *)n { (void)n; self.wasZoomed = self.zoomed; }
 - (void)windowDidResize:(NSNotification *)n {
@@ -304,6 +362,7 @@ void cui__plat_wake(cui_app *app) {
     self.animating = NO;
     self.failures = 0;
     BOOL full = self.isFull;
+    [self placeButtons];
     if (!full && !self.wantsFull && self.app->desc.fixed_size) {   /* as cui__plat_set_fullscreen found it */
         self.window.styleMask &= ~NSWindowStyleMaskResizable;
         self.window.collectionBehavior &= ~NSWindowCollectionBehaviorFullScreenPrimary;
@@ -369,6 +428,53 @@ static const char *cui__mac_get_clip(void *user) {
     return app->clipboard;
 }
 
+/* Where the system's window buttons are over the app's title bar. */
+static bool cui__mac_window_frame(void *user, cui_window_frame *frame) {
+    cui_app *app = user;
+    if (!cui__app_window_frame(app, frame)) return false;
+    frame->system_buttons = true;
+    if (cui__plat_is_fullscreen(app)) return true;   /* they come with the menu bar */
+    CUIPlat *p = cui__p(app);
+    [p placeButtons];
+    NSRect all = NSZeroRect;
+    for (NSWindowButton k = NSWindowCloseButton; k <= NSWindowZoomButton; k++) {
+        NSView *b = [p.window standardWindowButton:k];
+        if (b && b.window == p.window) all = NSUnionRect(all, [p.view convertRect:b.bounds fromView:b]);
+    }
+    frame->system_buttons_rect = (cui_rect){ (float)all.origin.x, (float)all.origin.y, (float)all.size.width, (float)all.size.height };
+    return true;
+}
+
+/* The content reaches under a title bar that shows only its buttons, or ends below it. */
+static void cui__mac_caption_style(NSWindow *w, bool custom) {
+    if (custom) w.styleMask |= NSWindowStyleMaskFullSizeContentView;
+    else w.styleMask &= ~NSWindowStyleMaskFullSizeContentView;
+    w.titlebarAppearsTransparent = custom;
+    w.titleVisibility = custom ? NSWindowTitleHidden : NSWindowTitleVisible;   /* the Window menu keeps the title */
+}
+
+static bool cui__mac_set_custom_title_bar(cui_app *app, bool custom) {
+    if (custom == app->title_bar) return true;
+    @autoreleasepool {
+        CUIPlat *p = cui__p(app);
+        if (p.animating) return false;
+        NSSize size = p.view.bounds.size;
+        NSRect outer = p.window.frame;
+        app->title_bar = custom;
+        cui__mac_caption_style(p.window, custom);
+        if (!p.isFull) {   /* the window stays where it is; only the content's height changes */
+            [p.window setFrame:outer display:NO];
+            NSView *container = [p.window standardWindowButton:NSWindowCloseButton].superview.superview;
+            if (!custom) [container.superview setNeedsLayout:YES];
+        }
+        [p placeButtons];
+        [p noteNormal];
+        if (p.gl) [p.gl update];
+        if (!NSEqualSizes(size, p.view.bounds.size)) app->discard_frame = true;
+    }
+    return true;
+}
+
 static void cui__mac_menu(void) {
     NSMenu *bar = [[NSMenu alloc] init];
     NSMenuItem *appItem = [[NSMenuItem alloc] init];
@@ -404,8 +510,13 @@ bool cui__plat_init(cui_app *app) {
         NSWindowStyleMask style = NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskMiniaturizable;
         if (!app->desc.fixed_size) style |= NSWindowStyleMaskResizable;
         NSRect frame = NSMakeRect(0, 0, app->desc.width, app->desc.height);
-        NSWindow *w = [[NSWindow alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
+        NSWindow *w = [[CUIWindow alloc] initWithContentRect:frame styleMask:style backing:NSBackingStoreBuffered defer:NO];
         w.releasedWhenClosed = NO;
+        app->title_bar = app->desc.custom_title_bar;
+        if (app->title_bar) {
+            cui__mac_caption_style(w, true);
+            [w setContentSize:frame.size];
+        }
         w.title = [NSString stringWithUTF8String:app->title];
         w.contentMinSize = NSMakeSize(app->desc.min_width, app->desc.min_height);
         w.acceptsMouseMovedEvents = YES;
@@ -421,7 +532,8 @@ bool cui__plat_init(cui_app *app) {
         if (pl && pl->has_position) {
             NSRect content = NSMakeRect(pl->x, cui__mac_main_top() - pl->y - app->desc.height, app->desc.width, app->desc.height);
             NSRect outer = [w frameRectForContentRect:content];
-            NSRect caption = NSMakeRect(outer.origin.x, NSMaxY(content), outer.size.width, NSMaxY(outer) - NSMaxY(content));
+            CGFloat bar = app->title_bar ? CUI__TITLE_BAR_H : NSMaxY(outer) - NSMaxY(content);
+            NSRect caption = NSMakeRect(outer.origin.x, NSMaxY(outer) - bar, outer.size.width, bar);
             for (NSScreen *screen in NSScreen.screens)
                 if (NSIntersectsRect(screen.visibleFrame, caption)) placed = YES;
             if (placed) [w setFrame:outer display:NO];
@@ -437,6 +549,7 @@ bool cui__plat_init(cui_app *app) {
         p.view = v;
         p.normal = [w contentRectForFrameRect:w.frame];
         app->plat = (__bridge_retained void *)p;
+        [p placeButtons];
         cui_platform_iface pi;
         memset(&pi, 0, sizeof pi);
         pi.user = app;
@@ -444,6 +557,8 @@ bool cui__plat_init(cui_app *app) {
         pi.get_clipboard = cui__mac_get_clip;
         pi.set_cursor = cui__mac_set_cursor;
         pi.set_text_input_rect = cui__mac_text_input_rect;
+        pi.window_frame = cui__mac_window_frame;   /* no window_button: the system's own buttons act by themselves */
+        app->set_custom_title_bar = cui__mac_set_custom_title_bar;
         cui_set_platform(app->ui, &pi);
     }
     return true;
