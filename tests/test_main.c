@@ -3458,6 +3458,55 @@ static void test_disclosure(void) {
     cui_destroy(ui);
 }
 
+/* The first time something opens its content has not been measured yet: it grows
+ * from nothing, without a frame at its full height. */
+typedef struct { int kind; bool open; cui_id head_id, after_id; } first_open_ctx;
+static void build_first_open(cui_ctx *ui, void *arg) {
+    first_open_ctx *a = arg;
+    cui_column(ui, .pad = 20, .gap = 20, .width = CUI_FILL) {
+        if (a->kind == 0) { cui_accordion(ui, "Fold", &a->open) { cui_box(ui, .width = CUI_FILL, .height = CUI_PX(100)) {} } }
+        if (a->kind == 1) { cui_expandable_card(ui, "Fold", &a->open) { cui_box(ui, .width = CUI_FILL, .height = CUI_PX(100)) {} } }
+        if (a->kind == 2) { cui_inspector(ui, "props") { if (cui_inspector_group(ui, "Fold", &a->open)) { cui_box(ui, .width = CUI_FILL, .height = CUI_PX(100)) {} } } }
+        if (a->kind == 3) { cui_reasoning(ui, "Fold", .thinking = a->open) { cui_box(ui, .width = CUI_FILL, .height = CUI_PX(100)) {} } }
+        if (a->kind == 4) cui_tool_call(ui, "Fold", "run", .input = "{}", .output = "one\ntwo");
+        a->head_id = cui_make_id(ui, "Fold");
+        cui_box(ui, .id = "after", .height = CUI_PX(10)) {}
+        a->after_id = cui_make_id(ui, "after");
+    }
+}
+static void test_first_open(void) {
+    printf("folding content: the first opening starts from nothing\n");
+    for (int k = 0; k < 5; k++) {   /* accordion, expandable card, inspector group, reasoning, tool call */
+        cui_ctx *ui = new_ctx();
+        cui_set_viewport(ui, 400, 600, 1);
+        cui_set_reduced_motion(ui, false);
+        first_open_ctx a;
+        memset(&a, 0, sizeof a);
+        a.kind = k;
+        run(ui, build_first_open, &a, 5);
+        float closed = rect_of(ui, a.after_id).y, last = closed;
+        if (k == 4) {   /* a tool call has no `bool` of the app's: click it */
+            cui_vec2 c = center(rect_of(ui, a.head_id));
+            click_at(ui, build_first_open, &a, c.x, c.y);
+            last = rect_of(ui, a.after_id).y;
+            CHECK(last < closed + 60);
+        } else {
+            a.open = true;
+            run(ui, build_first_open, &a, 1);
+            last = rect_of(ui, a.after_id).y;
+            CHECK(last < closed + 2);
+        }
+        for (int f = 0; f < 90; f++) {
+            run(ui, build_first_open, &a, 1);
+            float now = rect_of(ui, a.after_id).y;
+            CHECK(now >= last - 0.1f);   /* it only grows */
+            last = now;
+        }
+        CHECK(last > closed + 50);
+        cui_destroy(ui);
+    }
+}
+
 static void test_checklist(void) {
     printf("checklist: action of the open step, circle toggles\n");
     cui_ctx *ui = new_ctx();
@@ -15233,6 +15282,7 @@ int main(void) {
     test_hover_zero_start();
     test_hover_hold();
     test_disclosure();
+    test_first_open();
     test_expandable_focus();
     test_palette_close();
     test_palette_query();

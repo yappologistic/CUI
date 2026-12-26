@@ -99,7 +99,7 @@ bool cui_accordion_begin(cui_ctx *ui, const char *title, bool *open) {
     cui_node *cn = &ui->nodes[clip];
     cn->flags |= CUI_NF_CLIP;
     cn->w = CUI_FILL;
-    if (t < 0.999f && st->content_h > 0) cn->h = CUI_PX(st->content_h * t);
+    if (t < 0.999f) cn->h = CUI_PX(st->content_h * t);   /* 0 until it was measured */
     cn->opacity = 0.25f + 0.75f * t;
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);

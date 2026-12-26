@@ -145,7 +145,7 @@ bool cui_inspector_group(cui_ctx *ui, const char *title, bool *open) {
         return false;
     }
     /* the body's height follows the spring; its natural height comes from the
-     * previous frame */
+     * previous frame, and is 0 until it was measured */
     cui_id cid = id ^ 0xB0D7u;
     cui_rect cr = cui__prev_rect(ui, cid);
     if (cr.h > 0) st->content_h = cr.h;
@@ -153,7 +153,7 @@ bool cui_inspector_group(cui_ctx *ui, const char *title, bool *open) {
     cui_node *cn = &ui->nodes[clip];
     cn->w = CUI_FILL;
     /* clip only while moving, so focus rings at the edges show when it rests */
-    if (t < 0.999f && st->content_h > 0) { cn->h = CUI_PX(st->content_h * t); cn->flags |= CUI_NF_CLIP; }
+    if (t < 0.999f) { cn->h = CUI_PX(st->content_h * t); cn->flags |= CUI_NF_CLIP; }
     cn->opacity = 0.25f + 0.75f * t;
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);
