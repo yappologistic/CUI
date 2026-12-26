@@ -183,6 +183,25 @@ static void test_schedule(void) {
     cui_destroy(ui);
 }
 
+/** "Every N minutes" leaves room for the number beside its unit, also on a phone. */
+static void test_schedule_minutes_width(void) {
+    printf("schedule picker: the number of minutes has room\n");
+    for (int k = 0; k < 2; k++) {
+        cui_ctx *ui = new_ctx(k ? 330 : 700, 500);
+        sc_ctx c;
+        memset(&c, 0, sizeof c);
+        snprintf(c.cron, sizeof c.cron, "*/30 * * * *");
+        run(ui, build_sc, &c, 3);
+        cui_push_id(ui, "sched");
+        cui_id every = cui_make_id(ui, "every");
+        cui_pop_id(ui);
+        cui_rect field = cui_get_rect(ui, every), text = cui_get_rect(ui, every ^ 0xED17u);
+        CHECK(field.w > 0 && field.x + field.w <= (k ? 330 : 700));
+        CHECK(text.w >= cui_measure_text(ui, CUI_FONT_BODY, cui_theme_get(ui)->text_body, "30", -1).width);
+        cui_destroy(ui);
+    }
+}
+
 /* ------------------------------------------------------------------------ */
 /* query builder                                                            */
 
@@ -2734,6 +2753,7 @@ int main(void) {
     g_sw = cui_sw_create();
     test_cron();
     test_schedule();
+    test_schedule_minutes_width();
     test_query();
     test_query_read_only();
     test_kv();
