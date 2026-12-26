@@ -1147,15 +1147,19 @@ const char *cui_key_name(cui_key k) {
     return names[k] ? names[k] : "";
 }
 
-const char *cui_shortcut_label(cui_ctx *ui, cui_key_combo c) {
-    if (!c.key) return "";
+/** The modifiers as the platform names and orders them, then the name of the key. */
+static const char *cui__combo_label(cui_ctx *ui, int mods, const char *key) {
 #if defined(__APPLE__)
-    return cui__frame_printf(ui, "%s%s%s%s%s", (c.mods & CUI_MOD_CTRL) ? "Ctrl " : "", (c.mods & CUI_MOD_ALT) ? "Opt " : "",
-                             (c.mods & CUI_MOD_SHIFT) ? "Shift " : "", (c.mods & CUI_MOD_SUPER) ? "Cmd " : "", cui_key_name(c.key));
+    return cui__frame_printf(ui, "%s%s%s%s%s", (mods & CUI_MOD_CTRL) ? "Ctrl " : "", (mods & CUI_MOD_ALT) ? "Opt " : "",
+                             (mods & CUI_MOD_SHIFT) ? "Shift " : "", (mods & CUI_MOD_SUPER) ? "Cmd " : "", key);
 #else
-    return cui__frame_printf(ui, "%s%s%s%s%s", (c.mods & CUI_MOD_CTRL) ? "Ctrl " : "", (c.mods & CUI_MOD_SUPER) ? "Win " : "",
-                             (c.mods & CUI_MOD_ALT) ? "Alt " : "", (c.mods & CUI_MOD_SHIFT) ? "Shift " : "", cui_key_name(c.key));
+    return cui__frame_printf(ui, "%s%s%s%s%s", (mods & CUI_MOD_CTRL) ? "Ctrl " : "", (mods & CUI_MOD_SUPER) ? "Win " : "",
+                             (mods & CUI_MOD_ALT) ? "Alt " : "", (mods & CUI_MOD_SHIFT) ? "Shift " : "", key);
 #endif
+}
+
+const char *cui_shortcut_label(cui_ctx *ui, cui_key_combo c) {
+    return c.key ? cui__combo_label(ui, c.mods, cui_key_name(c.key)) : "";
 }
 
 typedef struct { bool recording; float hover, rec; } cui__rec_state;
@@ -1240,13 +1244,8 @@ static bool cui__shortcut_recorder_ex_body(cui_ctx *ui, const char *id_str, cui_
         p->t = st->rec; p->phase = ui->time; p->c = CUI_C(ui, DANGER);
         ui->nodes[dot].paint = cui__paint_rec_dot;
         ui->nodes[dot].paint_data = p;
-        int lt = cui__text_node(ui, ui->mods ? cui__frame_printf(ui, "%s\xe2\x80\xa6", cui_shortcut_label(ui, (cui_key_combo){ ui->mods, CUI_KEY_NONE })) : "Press a shortcut",
+        int lt = cui__text_node(ui, ui->mods ? cui__combo_label(ui, ui->mods, "") : "Press a shortcut",
                                 -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, TEXT_SECONDARY), false);
-        if (ui->mods) {
-            const char *m = cui__frame_printf(ui, "%s%s%s%s", (ui->mods & CUI_MOD_CTRL) ? "Ctrl " : "", (ui->mods & CUI_MOD_SUPER) ? "Super " : "",
-                                              (ui->mods & CUI_MOD_ALT) ? "Alt " : "", (ui->mods & CUI_MOD_SHIFT) ? "Shift " : "");
-            ui->nodes[lt].text = m; ui->nodes[lt].text_len = (int)strlen(m);
-        }
         ui->nodes[lt].line_height = 1.3f;
         ui->nodes[lt].w = CUI_FILL;
     } else if (combo->key) {
