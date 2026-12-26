@@ -1570,7 +1570,9 @@ static bool cui__sc_number(cui_ctx *ui, const char *id, int *v, int lo, int hi, 
     double x = *v;
     cui_number_opts no;
     memset(&no, 0, sizeof no);
-    no.step = 1; no.width = CUI_PX(suffix ? 132 : 104); no.suffix = suffix;
+    float w = 104;   /* two digits and the steppers */
+    if (suffix) w += ceilf(cui__text_width(ui, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_body), suffix, -1, false)) + 8;   /* the field's gap */
+    no.step = 1; no.width = CUI_PX(w); no.suffix = suffix;
     if (cui_number_ex(ui, id, &x, lo, hi, &no)) { *v = CUI_CLAMP((int)(x + 0.5), lo, hi); return true; }
     return false;
 }
