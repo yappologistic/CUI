@@ -6221,6 +6221,75 @@ static void test_toast_deadline(void) {
     cui_destroy(ui);
 }
 
+/** Draws frames and checks that each of the n close buttons moves by small steps and only one way: -1 up, 1 down, 0 either. */
+static void check_toast_steps(cui_ctx *ui, const cui_id *close, int n, int way) {
+    float last[3];
+    for (int i = 0; i < n; i++) last[i] = cui_get_rect(ui, close[i]).y;
+    for (int f = 0; f < 60; f++) {
+        advance_toast(ui, 1.0f / 60);
+        for (int i = 0; i < n; i++) {
+            float y = cui_get_rect(ui, close[i]).y, step = y - last[i];
+            CHECK(fabsf(step) < 25);
+            if (way) CHECK(step * (float)way > -0.6f);
+            last[i] = y;
+        }
+    }
+}
+
+/** A stack opens upward and closes downward, with the front toast in place. */
+static void check_toast_stack(float height) {
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 800, height, 1);
+    cui_set_reduced_motion(ui, false);
+    cui_input_mouse_leave(ui);
+    advance_toast(ui, 0);
+    int handle[3];
+    cui_id close[3];
+    for (int i = 0; i < 3; i++) {
+        handle[i] = cui_toast(ui, "Saved", .description = "All changes are stored", .duration = -1);
+        for (int f = 0; f < 60; f++) advance_toast(ui, 1.0f / 60);
+    }
+    for (int i = 0; i < 3; i++) {   /* oldest first */
+        cui_input_key(ui, CUI_KEY_TAB, true, 0);
+        cui_input_key(ui, CUI_KEY_TAB, false, 0);
+        advance_toast(ui, 1.0f / 60);
+        advance_toast(ui, 1.0f / 60);
+        close[i] = cui_focused_id(ui);
+        CHECK(close[i] && (i == 0 || close[i] != close[i - 1]));
+    }
+    cui_rect front = cui_get_rect(ui, close[2]), back = cui_get_rect(ui, close[0]);
+    CHECK(front.h > 0 && back.y < front.y && front.y - back.y < 30);
+    cui_input_mouse_move(ui, front.x - 40, front.y + 10);
+    check_toast_steps(ui, close, 3, -1);
+    CHECK(fabsf(cui_get_rect(ui, close[2]).y - front.y) < 1);
+    CHECK(cui_get_rect(ui, close[0]).y < front.y - 100);
+    cui_input_mouse_leave(ui);
+    check_toast_steps(ui, close, 3, 1);
+    CHECK(fabsf(cui_get_rect(ui, close[2]).y - front.y) < 1);
+    CHECK(fabsf(cui_get_rect(ui, close[0]).y - back.y) < 1);
+    /* a toast that joins a closed stack or leaves an open one moves the others, but not at once */
+    cui_input_mouse_move(ui, front.x - 40, front.y + 10);
+    check_toast_steps(ui, close, 3, -1);
+    cui_toast_dismiss(ui, handle[2]);
+    check_toast_steps(ui, close, 2, 1);
+    cui_input_mouse_leave(ui);
+    check_toast_steps(ui, close, 2, 1);
+    cui_toast(ui, "One line", .duration = -1);
+    check_toast_steps(ui, close, 2, 0);
+    /* one that joins an open stack moves the others up */
+    cui_input_mouse_move(ui, front.x - 40, front.y + 10);
+    check_toast_steps(ui, close, 2, -1);
+    cui_toast(ui, "Another", .duration = -1);
+    check_toast_steps(ui, close, 2, -1);
+    cui_destroy(ui);
+}
+
+static void test_toast_stack_motion(void) {
+    printf("toast: the stack opens upward, closes downward and never jumps\n");
+    check_toast_stack(600);
+    check_toast_stack(150);   /* the open stack is taller than the window */
+}
+
 /** One input event can fill the last slot but cannot create another tag. */
 static void test_tag_limit_batch(void) {
     printf("tag input: enforce capacity for each separator\n");
@@ -15347,6 +15416,7 @@ int main(void) {
     test_tag_remove_keeps_hidden();
     test_extras();
     test_toast_deadline();
+    test_toast_stack_motion();
     test_reorder();
     test_reorder_shrink();
     test_chrome();
