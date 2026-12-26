@@ -13372,13 +13372,13 @@ static void test_date_picker_reopens_on_days(void) {
     cui_destroy(ui);
 }
 
-typedef struct { int page; cui_id item[4]; } navclick_ctx;
+typedef struct { int page; cui_id item[4]; bool also_last; } navclick_ctx;
 static void build_navclick(cui_ctx *ui, void *user) {
     navclick_ctx *c = user;
     static const char *const names[4] = { "Overview", "Buttons", "Inputs", "Tables" };
     cui_column(ui, .pad = 20, .width = CUI_PX(240)) {
         for (int k = 0; k < 4; k++) {
-            if (cui_nav_item(ui, names[k], .selected = c->page == k)) c->page = k;
+            if (cui_nav_item(ui, names[k], .selected = c->page == k || (c->also_last && k == 3))) c->page = k;
             c->item[k] = cui_last_id(ui);
         }
     }
@@ -13436,6 +13436,14 @@ static void test_nav_highlight_redraw(void) {
             cui_destroy(ui);
         }
     }
+    /* two selected items in one group, as two lists that share the default one: still idle */
+    cui_ctx *ui = new_ctx();
+    navclick_ctx c = { .page = 1, .also_last = true };
+    settle_navclick(ui, &c);
+    c.page = 2;
+    settle_navclick(ui, &c);
+    CHECK(!cui_needs_redraw(ui));
+    cui_destroy(ui);
 }
 
 /* ---- month calendar ---- */

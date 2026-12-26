@@ -808,7 +808,12 @@ typedef struct {
     cui_spring y, h;
 } cui__nav_group;
 
-typedef struct { float hover, focus; cui_spring press; } cui__nav_state;
+typedef struct {
+    float hover, focus;
+    cui_spring press;
+    uint64_t sel_frame;    /* the last frame the item was built selected, and where it was then */
+    float sel_dy, sel_h;
+} cui__nav_state;
 
 bool cui_nav_item_ex(cui_ctx *ui, const char *label, const cui_nav_opts *o) {
     cui_nav_opts d;
@@ -838,10 +843,14 @@ bool cui_nav_item_ex(cui_ctx *ui, const char *label, const cui_nav_opts *o) {
     if (o->selected) g->has_selected = true;
     if (o->selected && cui__has_prev_rect(ui, id) && cui__has_prev_rect(ui, g->first_id)) {
         cui_rect me = cui__prev_rect(ui, id), f0 = cui__prev_rect(ui, g->first_id);
-        /* the highlight is drawn with the first item, so it follows a new target in the next frame: ask for one */
-        if (!g->init || g->target_dy != me.y - f0.y || g->target_h != me.h) ui->animating = true;
         g->target_dy = me.y - f0.y;
         g->target_h = me.h;
+        /* the highlight is drawn with the first item, so it follows a new target in the next frame: ask for one.
+         * The item tells what is new, not the group: two selected items would ask in turns forever */
+        if (!g->init || st->sel_frame + 1 != ui->frame || st->sel_dy != g->target_dy || st->sel_h != g->target_h) ui->animating = true;
+        st->sel_frame = ui->frame;
+        st->sel_dy = g->target_dy;
+        st->sel_h = g->target_h;
         g->has_target = true;
     }
     int i = cui__node_new(ui, id);
