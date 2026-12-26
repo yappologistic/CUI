@@ -725,7 +725,7 @@ typedef struct cui_button_opts {
     bool full_width;
     bool selected;             /* toggled look */
     const char *tooltip;
-    const char *shortcut;      /* shown as a hint in the tooltip, e.g. "Ctrl S" */
+    const char *shortcut;      /* shown as a hint in the tooltip, e.g. "Ctrl S"; `cui_shortcut_label` names the keys of the platform */
     cui_size width;
     cui_color color;           /* text and icon color, e.g. CUI_COLOR_ACCENT for a toggled icon */
 } cui_button_opts;
@@ -5308,7 +5308,7 @@ typedef struct cui_format_bar_opts {
     const cui_tone *colors;        /* the color grid; `NULL`: eight tones, the text color first */
     int color_count;
     const char *footer;            /* a muted line under the styles, default "Text options"; "" leaves it out */
-    const char *footer_keys;       /* keycaps beside it, default "Ctrl Alt 0" ("" for none); a hint, the shortcut is yours */
+    const char *footer_keys;       /* keycaps beside it, default "Ctrl Alt 0", on macOS "Opt Cmd 0" ("" for none); a hint, the shortcut is yours */
     const char *delete_question;   /* default "Delete this text?" */
     bool no_delete;                /* leaves out the delete button */
     bool no_more;                  /* leaves out the "..." button */
