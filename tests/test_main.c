@@ -3458,6 +3458,89 @@ static void test_disclosure(void) {
     cui_destroy(ui);
 }
 
+/* A banner or a checklist's step folds away together with its gap: what is
+ * around it never jumps, wherever it stands in its column. */
+typedef struct { int place, justify; bool open, list; cui_check_step step; cui_id col_id, after_id; } fold_gap_ctx;
+static void build_fold_gap(cui_ctx *ui, void *arg) {
+    fold_gap_ctx *a = arg;
+    cui_column(ui, .pad = 20, .width = CUI_FILL) {
+        cui_column(ui, .id = "col", .gap = 20, .width = CUI_FILL, .height = a->justify ? CUI_PX(400) : CUI_FIT, .justify = a->justify) {
+            if (a->place == 1 || a->place == 2) cui_box(ui, .width = CUI_FILL, .height = CUI_PX(30)) {}
+            if (a->list) cui_checklist(ui, "steps", &a->step, 1);
+            else cui_banner(ui, "Update ready", &a->open, .dismissible = true);
+            if (a->place < 2) {
+                cui_box(ui, .id = "after", .width = CUI_FILL, .height = CUI_PX(30)) {}
+                a->after_id = cui_make_id(ui, "after");
+            }
+        }
+        a->col_id = cui_make_id(ui, "col");
+    }
+}
+static void build_fold_pair(cui_ctx *ui, void *arg) {
+    fold_gap_ctx *a = arg;
+    cui_column(ui, .gap = 20, .width = CUI_FILL, .height = CUI_PX(400), .justify = CUI_JUSTIFY_BETWEEN) {
+        cui_banner(ui, "First", &a->open);
+        cui_banner(ui, "Second", &a->open);
+        a->after_id = cui_make_id(ui, "Second") ^ 0xBA22u;
+    }
+}
+static float fold_gap_pos(cui_ctx *ui, fold_gap_ctx *a) {
+    return a->justify ? rect_of(ui, a->after_id).y : rect_of(ui, a->col_id).h;
+}
+static void test_fold_gap(void) {
+    printf("disclosure: a banner's gap folds away with it\n");
+    static const int justify[] = { 0, CUI_JUSTIFY_CENTER, CUI_JUSTIFY_END, CUI_JUSTIFY_AROUND };
+    for (int k = 0; k < 8; k++) {   /* before, between, after, alone, three ways to justify, a step */
+        cui_ctx *ui = new_ctx();
+        cui_set_viewport(ui, 500, 500, 1);
+        cui_set_reduced_motion(ui, false);
+        fold_gap_ctx a;
+        memset(&a, 0, sizeof a);
+        a.place = k < 4 ? k : 0;
+        a.justify = k > 3 && k < 7 ? justify[k - 3] : 0;
+        a.list = k == 7;
+        /* two lines, taller than the circle beside them, so the gap under the title counts */
+        a.step = (cui_check_step){ "A step with a title so long that it wraps to a second line in the width of this card", "Do it", "Go", true };
+        run(ui, build_fold_gap, &a, 5);
+        float closed = fold_gap_pos(ui, &a), opened = 0;
+        for (int pass = 0; pass < 4; pass++) {   /* the first opening has not measured the banner yet */
+            a.open = pass % 2 == 0;
+            a.step.done = !a.open;
+            float last = fold_gap_pos(ui, &a), start = last, most = 0, late = 0;
+            for (int f = 0; f < 120; f++) {
+                cui_begin_frame(ui, 1.0f / 120);
+                build_fold_gap(ui, &a);
+                cui_end_frame(ui);
+                float now = fold_gap_pos(ui, &a), d = fabsf(now - last);
+                if (d > most) most = d;
+                if (f > 24 && d > late) late = d;
+                last = now;
+            }
+            if (pass == 0) opened = last;
+            CHECK_NEAR(last, a.open ? opened : closed, 0.1);
+            if (a.justify != CUI_JUSTIFY_END) CHECK(fabsf(last - start) > 10);
+            CHECK(most < 12);
+            CHECK(late < 2);
+        }
+        cui_destroy(ui);
+    }
+    /* two that close together stay at both ends until they are gone */
+    cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 500, 500, 1);
+    cui_set_reduced_motion(ui, false);
+    fold_gap_ctx a;
+    memset(&a, 0, sizeof a);
+    a.open = true;
+    run(ui, build_fold_pair, &a, 5);
+    a.open = false;
+    for (int f = 0; f < 20; f++) {
+        run(ui, build_fold_pair, &a, 1);
+        cui_rect r = rect_of(ui, a.after_id);
+        CHECK_NEAR(r.y + r.h, 400, 0.1);
+    }
+    cui_destroy(ui);
+}
+
 static void test_checklist(void) {
     printf("checklist: action of the open step, circle toggles\n");
     cui_ctx *ui = new_ctx();
@@ -15233,6 +15316,7 @@ int main(void) {
     test_hover_zero_start();
     test_hover_hold();
     test_disclosure();
+    test_fold_gap();
     test_expandable_focus();
     test_palette_close();
     test_palette_query();

@@ -2,6 +2,12 @@
 
 What changed in CUI, newest first. Every component mentioned here runs live in the docs.
 
+## Unreleased
+
+### Fixed
+
+- Banner: the gap next to it closes and opens along with it. The content below used to stop one gap too low and then jump when a dismissed banner was gone. A banner that opens for the first time, and the description of a checklist's step, no longer show at full height for one frame first.
+
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
 A board for mind maps and whiteboards: boxes placed freely on a canvas, joined by lines that can be labelled and styled. App windows can go fullscreen, ask before they close and be woken from another thread; on Microsoft Windows they can also draw their own title bar and show the system's backdrop materials. There is a native Wayland window and an SDL3 backend, tables fold rows into groups, and trace viewers and flame graphs tell the time under the pointer. Software rendering is faster, above all when scrolling, and many fixes concern focus, pickers, overlays and charts. "Changed" lists what an app may have to adjust.

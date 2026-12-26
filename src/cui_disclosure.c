@@ -406,7 +406,7 @@ bool cui_banner_ex(cui_ctx *ui, const char *text, bool *open, const cui_banner_o
     cui_node *cn = &ui->nodes[clip];
     cn->w = CUI_FILL; cn->self_align = CUI_ALIGN_STRETCH;
     cn->flags |= CUI_NF_CLIP;
-    if (t < 0.999f && st->h > 0) cn->h = CUI_PX(st->h * t);
+    if (t < 0.999f) { cn->h = CUI_PX(st->h * t); cn->folded = 1 - t; }   /* measured in its first frame */
     cui__open(ui, clip);
     int row = cui__node_new(ui, inner_id);
     cui_node *rn = &ui->nodes[row];
@@ -652,7 +652,7 @@ int cui_checklist_ex(cui_ctx *ui, const char *id_str, cui_check_step *steps, int
             int clip = cui__node_new(ui, 0);
             ui->nodes[clip].flags |= CUI_NF_CLIP;
             ui->nodes[clip].w = CUI_FILL;
-            if (ot < 0.999f && br.h > 0) ui->nodes[clip].h = CUI_PX(br.h * ot);
+            if (ot < 0.999f) { ui->nodes[clip].h = CUI_PX(br.h * ot); ui->nodes[clip].folded = 1 - ot; }   /* measured in its first frame */
             ui->nodes[clip].opacity = CUI_MAX(0.001f, ot);
             cui__open(ui, clip);
             int body = cui__node_new(ui, bid);
