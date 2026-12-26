@@ -1578,6 +1578,20 @@ void cui__color_picker_open(cui_ctx *ui, cui_id id, cui_color value) {
     if (p) p->at_mouse = false;
 }
 
+/** Finish a hex draft of picker id on value before the caller lets the picker edit another one: when
+ * the field lost the focus, or a press outside the popup is about to take it. True when value changed. */
+bool cui__color_picker_commit(cui_ctx *ui, cui_id id, cui_color *value) {
+    cui__color_state *st = cui_state(ui, id, sizeof *st);
+    if (!st->editing || !st->pending || cui_key_pressed(ui, CUI_KEY_ESCAPE)) return false;
+    bool outside = (ui->mpressed[0] || ui->mpressed[1]) && ui->hot_layer != (id ^ 0xC010Eu);
+    if (ui->focus == (id ^ 0x4E8F1u) && !outside) return false;
+    st->pending = false;
+    if (!cui__color_read_hex(st->hex, true, value)) return false;
+    cui__rgb_to_hsv(*value, &st->h, &st->s, &st->v);
+    st->last = *value;
+    return true;
+}
+
 /** Draw the color trigger and reconcile its HSV controls with the caller's RGB. */
 bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
     cui_id id = cui_make_id(ui, id_str);
@@ -1585,7 +1599,8 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
     cui__color_state *st = cui_state(ui, id, sizeof *st);
     cui_color old = *value;
     bool escape = cui_key_pressed(ui, CUI_KEY_ESCAPE), focused = false, picked = false;   /* the popup takes the key */
-    if (!st->init || old.r != st->last.r || old.g != st->last.g || old.b != st->last.b) {
+    bool replaced = !st->init || old.r != st->last.r || old.g != st->last.g || old.b != st->last.b;   /* by the app */
+    if (replaced) {
         cui__rgb_to_hsv(old, &st->h, &st->s, &st->v);
         st->init = true;
     }
@@ -1621,7 +1636,13 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
     cui__close(ui);
     cui__focus_ring(ui, i, r.focus_visible ? 1.0f : 0.0f);
     ui->last_id = id;
-    if (cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 240, 12, 12, false)) {
+    bool disabled = cui_is_disabled(ui);   /* asked here: a closing popup disables its own content */
+    bool built = cui__popup_begin(ui, pid, id, CUI_PLACE_BOTTOM_START, 240, 12, 12, false);
+    if (ui->focus == fid && !(p && p->open)) {   /* closed with Escape: hand the focus back, as the field may not be built again */
+        ui->focus = disabled ? 0 : id;
+        ui->edit = NULL;
+    }
+    if (built) {
         cui_id svid = cui_make_id(ui, "#sv"), hid = cui_make_id(ui, "#hue");
         cui_interact sr = cui__interact(ui, svid, CUI_IF_DRAG);
         cui_interact hr = cui__interact(ui, hid, CUI_IF_DRAG);
@@ -1675,12 +1696,15 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
         io.size = CUI_SIZE_SM;
         io.placeholder = "#RRGGBB";
         ui->tf_override = true; ui->tf_font = CUI_FONT_MONO; ui->tf_size = cui__fs(ui, ui->theme.text_sm);
+        /* entering the field selects the color, so that typing or pasting replaces it: at once with the
+         * keyboard, as text can come in the same frame, and after the click with the mouse */
+        bool by_key = ui->focus == fid && !st->editing && !ui->mpressed[0] && !ui->mdown[0];
+        if (by_key) ui->tf_select_all = fid;
         int fl = cui__text_field(ui, fid, st->hex, sizeof st->hex, &io, false, 0, NULL);
         int fn = ui->nodes[cui__current(ui)].last;
         if (fn >= 0) ui->nodes[fn].direction = CUI_DIRECTION_LTR;
         focused = ui->focus == fid;
-        /* entering the field selects the color, so that typing or pasting replaces it; a drag selects its own part */
-        if (fl & CUI_FOCUSED) st->entered = true;
+        if ((fl & CUI_FOCUSED) && !by_key) st->entered = true;   /* a drag selects its own part */
         if (st->entered && !ui->mdown[0]) {
             cui_edit_state *edit = cui_state(ui, fid, sizeof *edit);
             if (focused && edit->cursor == edit->anchor) { ui->tf_select_all = fid; cui_request_redraw(ui); }
@@ -1695,7 +1719,8 @@ bool cui_color_picker(cui_ctx *ui, const char *id_str, cui_color *value) {
         ui->last_id = id;
     }
     if (st->editing && !focused) {
-        if (st->pending && !escape && !picked && cui__color_read_hex(st->hex, true, value)) cui__rgb_to_hsv(*value, &st->h, &st->s, &st->v);
+        /* a draft typed for a color that the app has just replaced is not for the new one */
+        if (st->pending && !escape && !picked && !replaced && cui__color_read_hex(st->hex, true, value)) cui__rgb_to_hsv(*value, &st->h, &st->s, &st->v);
         snprintf(st->hex, sizeof st->hex, "#%02X%02X%02X", value->r, value->g, value->b);
         cui_edit_state *edit = cui_state(ui, fid, sizeof *edit);
         edit->cursor = edit->anchor = (int)strlen(st->hex);

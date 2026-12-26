@@ -807,6 +807,7 @@ void cui__popup_set(cui_ctx *ui, cui_id id, bool open);
 void cui__close_all_popups(cui_ctx *ui);
 bool cui__keys_covered(cui_ctx *ui);   /* an open popup sits above the layer being built, so the keys are its (cui_chrome.c) */
 void cui__color_picker_open(cui_ctx *ui, cui_id id, cui_color value);   /* opens cui_color_picker's popover from code */
+bool cui__color_picker_commit(cui_ctx *ui, cui_id id, cui_color *value);   /* before one picker goes on to edit another color */
 /* Edges of a box a pointer can grab to resize it (cui_overlay.c: dialogs; the board) */
 enum { CUI__GRAB_LEFT = 1, CUI__GRAB_RIGHT = 2, CUI__GRAB_TOP = 4, CUI__GRAB_BOTTOM = 8, CUI__GRAB_MOVE = 16 };
 /* which edges of r the point (x, y) is on, as CUI__GRAB_* bits: within `in` points inside the

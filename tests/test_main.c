@@ -3126,6 +3126,46 @@ static void test_color_picker_hex(void) {
     cui_input_text(ui, " #0562ef ");   /* pasted with spaces */
     run(ui, build_picker_focus, &p, 1);
     CHECK(rgb_is(p.rgb, 0x0562ef, 100));
+
+    /* text that arrives in the frame of the Tab replaces the color too */
+    static const char *const first[] = { "#0ab1c2", "0" };
+    for (int i = 0; i < 2; i++) {
+        p.rgb = (cui_color){ 0x77, 0x47, 0xff, 100 };
+        cui_focus_id(ui, p.id);
+        run(ui, build_picker_focus, &p, 2);
+        cui_input_key(ui, CUI_KEY_TAB, true, 0);
+        cui_input_key(ui, CUI_KEY_TAB, false, 0);
+        cui_input_text(ui, first[i]);
+        run(ui, build_picker_focus, &p, 2);
+        if (i) { cui_input_text(ui, "ab1c2"); run(ui, build_picker_focus, &p, 2); }
+        CHECK(rgb_is(p.rgb, 0x0ab1c2, 100));
+    }
+
+    /* a value that the app replaces as the draft ends is not overwritten by the draft */
+    type_hex(ui, &p, "#123");
+    cui_input_mouse_move(ui, 600, 500);
+    run(ui, build_picker_focus, &p, 1);
+    p.rgb = (cui_color){ 1, 2, 3, 100 };
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_picker_focus, &p, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_picker_focus, &p, 1);
+    CHECK(rgb_is(p.rgb, 0x010203, 100));
+
+    /* closed with Escape, the picker keeps the focus on its field and goes idle, with and without motion */
+    for (int reduced = 0; reduced < 2; reduced++) {
+        cui_set_reduced_motion(ui, reduced);
+        run(ui, build_picker_focus, &p, 60);
+        click_at(ui, build_picker_focus, &p, rect_of(ui, p.id).x + 10, rect_of(ui, p.id).y + 10);
+        run(ui, build_picker_focus, &p, 60);
+        type_hex(ui, &p, "#123");
+        key(ui, build_picker_focus, &p, CUI_KEY_ESCAPE, 0);
+        int n = 0;
+        while (cui_needs_redraw(ui) && ++n < 300) run(ui, build_picker_focus, &p, 1);
+        CHECK(n < 300);
+        CHECK(cui_focused_id(ui) == p.id);
+        CHECK(rgb_is(p.rgb, 0x010203, 100));
+    }
     cui_destroy(ui);
 }
 
@@ -9434,6 +9474,49 @@ static void build_grad(cui_ctx *ui, void *u) {
     if (a->r.removed >= 0) { a->removed++; a->last_removed = a->r.removed; }
 }
 
+/** A short draft in the hex field belongs to the stop it was typed for. */
+static void test_gradient_hex_draft(void) {
+    printf("gradient editor: a hex draft stays with its stop\n");
+    for (int way = 0; way < 4; way++) {   /* a press on another stop, one of the same color, on the ramp, Tab */
+        cui_ctx *ui = new_ctx();
+        grad_ctx a;
+        memset(&a, 0, sizeof a);
+        a.stops[0] = (cui_gradient_stop){ 0.0f, { 20, 40, 200, 90 } };
+        a.stops[1] = (cui_gradient_stop){ 1.0f, { 240, 180, 20, 255 } };
+        if (way == 1) a.stops[1].color = a.stops[0].color;
+        a.n = 2;
+        run(ui, build_grad, &a, 3);
+        cui_color other = a.stops[1].color;
+        cui_rect o = cui_get_rect(ui, cui_make_id(ui, "grad")), trigger = cui_get_rect(ui, a.trigger);
+        click_at(ui, build_grad, &a, trigger.x + 10, trigger.y + trigger.h / 2);
+        run(ui, build_grad, &a, 30);
+        cui_vec2 at = center(rect_of(ui, a.trigger ^ 0x4E8F1u));
+        click_at(ui, build_grad, &a, at.x, at.y);
+        run(ui, build_grad, &a, 1);
+        cui_input_text(ui, "#1a2");
+        run(ui, build_grad, &a, 1);
+        CHECK(a.stops[0].color.r == 20);
+        bool changed = false;
+        if (way == 3) {
+            for (int i = 0; i < 12 && a.sel == 0; i++) { key(ui, build_grad, &a, CUI_KEY_TAB, 0); changed |= a.r.changed; }
+        } else {
+            cui_input_mouse_move(ui, way == 2 ? o.x + o.w / 2 : o.x + o.w - 9, way == 2 ? o.y + 14 : o.y + 28 + 13);
+            run(ui, build_grad, &a, 1);
+            cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+            run(ui, build_grad, &a, 1);
+            changed |= a.r.changed;
+            cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+            run(ui, build_grad, &a, 1);
+        }
+        CHECK(changed && a.sel == 1);
+        run(ui, build_grad, &a, 5);
+        CHECK(a.stops[0].color.r == 0x11 && a.stops[0].color.g == 0xaa && a.stops[0].color.b == 0x22 && a.stops[0].color.a == 90);
+        CHECK(memcmp(&a.stops[a.n - 1].color, &other, sizeof other) == 0);
+        if (way == 2) CHECK(a.n == 3 && a.stops[1].color.b > 0x10 && a.stops[1].color.g > 0xaa);   /* mixed from the new color */
+        cui_destroy(ui);
+    }
+}
+
 static void test_gradient(void) {
     printf("gradient editor: eval, drawn = eval, add, drag past, remove, keys, picker\n");
     /* eval */
@@ -15400,6 +15483,7 @@ int main(void) {
     test_curve_eval();
     test_curve_editor();
     test_gradient();
+    test_gradient_hex_draft();
     test_timeline();
     test_media();
     test_viz();
