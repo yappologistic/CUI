@@ -266,6 +266,14 @@ static int cui__line_count(cui_ctx *ui, int c) {
     return k;
 }
 
+/* Gaps between the children of a column: one less than there are children, or
+ * a part of one for a child that is folding away. */
+static float cui__column_gaps(cui_ctx *ui, cui_node *n) {
+    float k = -1;
+    for (int c = n->first; c >= 0; c = ui->nodes[c].next) k += 1 - ui->nodes[c].folded;
+    return CUI_MAX(k, 0.0f);
+}
+
 /* Pass 1: content widths, bottom up. */
 static void cui__measure_w(cui_ctx *ui, int i) {
     cui_node *n = &ui->nodes[i];
@@ -346,7 +354,7 @@ static void cui__measure_w(cui_ctx *ui, int i) {
 /* Distributes `inner` along a main axis (flex grow / shrink). */
 static void cui__distribute(cui_ctx *ui, cui_node *n, int first, int count, float inner, bool horizontal, bool can_shrink) {
     if (count <= 0) return;
-    float gaps = count > 1 ? n->gap * (float)(count - 1) : 0;
+    float gaps = !horizontal ? n->gap * cui__column_gaps(ui, n) : count > 1 ? n->gap * (float)(count - 1) : 0;
     float avail = inner - gaps;
     float used = 0, grow_total = 0;
 #define CUI__SZ(ch) (horizontal ? (ch)->w : (ch)->h)
@@ -562,7 +570,7 @@ static void cui__measure_h(cui_ctx *ui, int i) {
                 if (cm > mx_min) mx_min = cm;
                 count++;
             }
-            float gaps = count > 1 ? n->gap * (float)(count - 1) : 0;
+            float gaps = n->gap * cui__column_gaps(ui, n);
             if (n->dir == CUI_COLUMN) { pref = sum + gaps; minc = sum_min + gaps; }
             else { pref = mx; minc = mx_min; }
         }
@@ -759,16 +767,16 @@ static void cui__place(cui_ctx *ui, int i) {
             bool row = n->dir == CUI_ROW;
             float total = 0;
             for (int c = n->first; c >= 0; c = ui->nodes[c].next) total += row ? ui->nodes[c].rect.w : ui->nodes[c].rect.h;
-            float gap = n->gap;
-            total += count > 1 ? gap * (float)(count - 1) : 0;
+            float gap = n->gap, gaps = row ? (float)(count - 1) : cui__column_gaps(ui, n);
+            total += gap * gaps;
             float free_space = (row ? iw : ih) - total;
             float pos = 0;
             if (free_space > 0) {
                 switch (n->justify) {
                 case CUI_JUSTIFY_CENTER: pos = free_space * 0.5f; break;
                 case CUI_JUSTIFY_END: pos = free_space; break;
-                case CUI_JUSTIFY_BETWEEN: if (count > 1) gap += free_space / (float)(count - 1); break;
-                case CUI_JUSTIFY_AROUND: pos = free_space / (float)count * 0.5f; gap += free_space / (float)count; break;
+                case CUI_JUSTIFY_BETWEEN: if (gaps > 0) gap += free_space / gaps; break;
+                case CUI_JUSTIFY_AROUND: pos = free_space / (gaps + 1) * 0.5f; gap += free_space / (gaps + 1); break;
                 default: break;
                 }
             }
@@ -781,7 +789,11 @@ static void cui__place(cui_ctx *ui, int i) {
                 if (al == CUI_ALIGN_CENTER) cpos = (cross_avail - csize) * 0.5f;
                 else if (al == CUI_ALIGN_END) cpos = cross_avail - csize;
                 if (row) { ch->rect.x = ox + pos; ch->rect.y = oy + cpos; pos += ch->rect.w + gap; }
-                else { ch->rect.x = ox + cpos; ch->rect.y = oy + pos; pos += ch->rect.h + gap; }
+                else {
+                    ch->rect.x = ox + cpos; ch->rect.y = oy + pos;
+                    float k = CUI_MIN(1 - ch->folded, gaps);   /* the last child gives up the gap above it */
+                    pos += ch->rect.h + gap * k; gaps -= k;
+                }
             }
         } else if (n->dir == CUI_STACK) {
             for (int c = n->first; c >= 0; c = ui->nodes[c].next) {
