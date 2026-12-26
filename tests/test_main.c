@@ -13381,6 +13381,53 @@ static void build_mc(cui_ctx *ui, void *u) {
         c->gr = cui_last_rect(ui);
     }
 }
+/** How many vertices the settled calendar draws with the pointer away: more with a day's list open. */
+static int mc_settled(cui_ctx *ui, mc_ctx *c) {
+    cui_input_mouse_move(ui, -50, -50);
+    run(ui, build_mc, c, 30);
+    return cui_get_draw_data(ui)->vertex_count;
+}
+
+/** "+N more" opens and closes its list, however the press and the release fall into frames. */
+static void test_month_more_toggle(void) {
+    printf("month calendar: +N more closes its open list\n");
+    cui_month_event ev[10];
+    for (int i = 0; i < 10; i++) ev[i] = (cui_month_event){ "Event", { 2026, 11, i < 5 ? 10 : 12 }, { 0 }, (float)(9 + i % 5), false, CUI_TONE_INFO };
+    for (int held = 0; held < 5; held += 4) {
+        cui_ctx *ui = new_ctx();
+        mc_ctx c = { { 2026, 11, 1 }, { 0 }, ev, 10, { 0 }, { 0 }, 760 };
+        run(ui, build_mc, &c, 3);
+        float cw = c.gr.w / 7, x = c.gr.x + cw + 20, y = c.gr.y + 200 + 26 + 38 + 9;   /* "+3 more" of the 10th */
+        int closed = mc_settled(ui, &c);
+        for (int click = 0; click < 4; click++) {
+            cui_input_mouse_move(ui, x, y);
+            run(ui, build_mc, &c, 1);
+            cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+            run(ui, build_mc, &c, held);
+            cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+            run(ui, build_mc, &c, 1);
+            CHECK(!c.r.day_clicked && c.r.event < 0);
+            CHECK((mc_settled(ui, &c) > closed) == (click % 2 == 0));
+        }
+        /* with the list of the 10th open, the link of the 12th opens its own */
+        click_at(ui, build_mc, &c, x, y);
+        CHECK(mc_settled(ui, &c) > closed);
+        click_at(ui, build_mc, &c, x + cw * 2, y);
+        CHECK(mc_settled(ui, &c) > closed);
+        click_at(ui, build_mc, &c, x + cw * 2, y + 65);
+        CHECK(c.r.event >= 5);
+        CHECK(mc_settled(ui, &c) == closed);
+        /* closed by its event or by Escape, the list opens with one click again */
+        click_at(ui, build_mc, &c, x + cw * 2, y);
+        CHECK(mc_settled(ui, &c) > closed);
+        key(ui, build_mc, &c, CUI_KEY_ESCAPE, 0);
+        CHECK(mc_settled(ui, &c) == closed);
+        click_at(ui, build_mc, &c, x + cw * 2, y);
+        CHECK(mc_settled(ui, &c) > closed);
+        cui_destroy(ui);
+    }
+}
+
 static void test_month(void) {
     static const cui_month_event ev[] = {
         { "Sprint", { 2026, 11, 2 }, { 2026, 11, 4 }, 0, true, CUI_TONE_VIOLET },
@@ -15265,6 +15312,7 @@ int main(void) {
     test_disabled_candlestick_wheel();
     test_candlestick_focus_ring();
     test_month();
+    test_month_more_toggle();
     test_tour();
     test_photo();
     test_carousel_controls();
