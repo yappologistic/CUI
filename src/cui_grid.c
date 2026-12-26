@@ -301,6 +301,13 @@ static void cui__grid_close_row(cui_ctx *ui, struct cui_grid_build *b) {
     b->in_row = false;
 }
 
+/** Select the rows from the anchor to row, and only them. */
+static void cui__grid_select_to(struct cui_grid_build *b, int row) {
+    int a = b->st->anchor < 0 ? row : b->st->anchor;
+    int lo = CUI_MIN(a, row), hi = CUI_MAX(a, row);
+    for (int k = 0; k < b->nrows; k++) b->o.selected[k] = k >= lo && k <= hi;
+}
+
 bool cui_data_grid_row(cui_ctx *ui, int row) {
     struct cui_grid_build *b = ui->building.grid;
     if (!b) return false;
@@ -318,9 +325,7 @@ bool cui_data_grid_row(cui_ctx *ui, int row) {
         if (st->edit_row < 0) ui->focus = b->id;   /* a cell editor that just opened keeps the focus */
         if (b->o.selected) {
             if (ui->mods & CUI_MOD_SHIFT) {
-                int a = st->anchor < 0 ? row : st->anchor;
-                int lo = CUI_MIN(a, row), hi = CUI_MAX(a, row);
-                for (int k = 0; k < b->nrows; k++) b->o.selected[k] = k >= lo && k <= hi;
+                cui__grid_select_to(b, row);
             } else if (ui->mods & CUI_MOD_PRIMARY) {
                 b->o.selected[row] = !b->o.selected[row];
                 st->anchor = row;
@@ -365,7 +370,11 @@ bool cui_data_grid_row(cui_ctx *ui, int row) {
         cui__open(ui, cell);
         cui_id cid = rid ^ 0xC4Eu;
         cui_interact cr = cui__interact(ui, cid, 0);
-        if (cr.clicked) { b->o.selected[row] = !b->o.selected[row]; st->anchor = row; }
+        if (cr.clicked) {
+            if (ui->mods & CUI_MOD_SHIFT) cui__grid_select_to(b, row);
+            else { b->o.selected[row] = !b->o.selected[row]; st->anchor = row; }
+            if (b->o.anchor) *b->o.anchor = st->anchor;
+        }
         cui__grid_checkbox(ui, cid, b->o.selected[row], false);
         if (cr.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
         cui__close(ui);

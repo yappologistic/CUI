@@ -4359,6 +4359,48 @@ static void test_data_grid(void) {
     cui_destroy(ui);
 }
 
+typedef struct { bool sel[6]; int anchor; bool own_anchor; cui_id grid; } grid_check_ctx;
+static void build_grid_checks(cui_ctx *ui, void *user) {
+    grid_check_ctx *c = user;
+    static const cui_grid_column cols[] = { { "Name", 200, CUI_TEXT_LEFT, false } };
+    cui_column(ui, .pad = 20) {
+        int f, l;
+        if (cui_data_grid_begin(ui, "grid", cols, 1, 6, &f, &l, .height = CUI_PX(300), .selected = c->sel, .anchor = c->own_anchor ? &c->anchor : NULL)) {
+            for (int r = f; r < l; r++) {
+                cui_data_grid_row(ui, r);
+                cui_data_grid_cell_text(ui, "row");
+            }
+            cui_data_grid_end(ui);
+        }
+        c->grid = cui_make_id(ui, "grid");
+    }
+}
+
+/** Shift+click on a checkbox selects a range like Shift+click on the row, with the anchor kept by the grid or the app. */
+static void test_grid_shift_checkbox(void) {
+    printf("data grid: Shift+click on a checkbox selects a range\n");
+    for (int own = 0; own < 2; own++) {
+        cui_ctx *ui = new_ctx();
+        grid_check_ctx c = { .anchor = -1, .own_anchor = own };
+        run(ui, build_grid_checks, &c, 3);
+        cui_rect g = rect_of(ui, c.grid);
+        float box = g.x + 22, name = g.x + 120, top = g.y + 40 + 20;   /* header 40, rows 40, checkbox column 44 */
+        click_at(ui, build_grid_checks, &c, name, top + 40 * 5);
+        click_at(ui, build_grid_checks, &c, box, top + 40 * 1);        /* a plain click adds its row and starts the range */
+        CHECK(c.sel[1] && c.sel[5] && !c.sel[2]);
+        if (own) CHECK(c.anchor == 1);
+        cui_input_key(ui, CUI_KEY_NONE, false, CUI_MOD_SHIFT);
+        click_at(ui, build_grid_checks, &c, box, top + 40 * 3);
+        CHECK(!c.sel[0] && c.sel[1] && c.sel[2] && c.sel[3] && !c.sel[4] && !c.sel[5]);
+        click_at(ui, build_grid_checks, &c, box, top);                 /* the other way, from the same row */
+        CHECK(c.sel[0] && c.sel[1] && !c.sel[2] && !c.sel[3]);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        click_at(ui, build_grid_checks, &c, box, top);                 /* without Shift it only toggles again */
+        CHECK(!c.sel[0] && c.sel[1]);
+        cui_destroy(ui);
+    }
+}
+
 /* tree table and path bar ---------------------------------------------------- */
 
 typedef struct {
@@ -15239,6 +15281,7 @@ int main(void) {
     test_confirm_popover_keyboard();
     test_checklist();
     test_data_grid();
+    test_grid_shift_checkbox();
     test_json_tokens();
     test_json_max_nodes();
     test_json_selection();
