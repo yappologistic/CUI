@@ -503,6 +503,9 @@ static void cui__resolve_w(cui_ctx *ui, int i) {
     }
 }
 
+/* What shows of a folding node, never quite 0: its open height is found by dividing by it. */
+static float cui__unfolded(const cui_node *n) { return CUI_MAX(1 - n->fold_h, 0.0001f); }
+
 /* Pass 3: content heights (text wraps here), bottom up. */
 static void cui__measure_h(cui_ctx *ui, int i) {
     cui_node *n = &ui->nodes[i];
@@ -570,6 +573,7 @@ static void cui__measure_h(cui_ctx *ui, int i) {
         pref += padh; minc += padh;
         if (n->flags & CUI_NF_SCROLL_Y) minc = padh;
     }
+    if (n->fold_h > 0) { pref *= cui__unfolded(n); minc *= cui__unfolded(n); }
     if (n->h.kind == CUI_SIZE_FIXED) pref = minc = n->h.value;
     n->pref_h = cui__clamp_size(pref, n->min_h, n->max_h);
     n->minc_h = cui__clamp_size(CUI_MIN(minc, n->pref_h), n->min_h, n->max_h);
@@ -578,7 +582,7 @@ static void cui__measure_h(cui_ctx *ui, int i) {
 /* Pass 4: final heights, top down. */
 static void cui__resolve_h(cui_ctx *ui, int i) {
     cui_node *n = &ui->nodes[i];
-    float inner = n->rect.h - n->pad[0] - n->pad[2];
+    float inner = (n->fold_h > 0 ? n->rect.h / cui__unfolded(n) : n->rect.h) - n->pad[0] - n->pad[2];
     if (inner < 0) inner = 0;
     bool sy = (n->flags & CUI_NF_SCROLL_Y) != 0;
     if (n->dir == CUI_COLUMN) {

@@ -95,7 +95,7 @@ static void cui__insp_close_group(cui_ctx *ui, cui__insp_build *b) {
     b->group_disabled = false;
 }
 
-typedef struct { cui_spring t; float hover, content_h; bool init; } cui__insp_group_state;
+typedef struct { cui_spring t; float hover; bool init; } cui__insp_group_state;
 
 bool cui_inspector_group(cui_ctx *ui, const char *title, bool *open) {
     cui__insp_build *b = cui__insp_current(ui);
@@ -144,16 +144,13 @@ bool cui_inspector_group(cui_ctx *ui, const char *title, bool *open) {
         cui__close(ui);   /* group */
         return false;
     }
-    /* the body's height follows the spring; its natural height comes from the
-     * previous frame, and is 0 until it was measured */
+    /* the body's height follows the spring */
     cui_id cid = id ^ 0xB0D7u;
-    cui_rect cr = cui__prev_rect(ui, cid);
-    if (cr.h > 0) st->content_h = cr.h;
     int clip = cui__node_new(ui, 0);
     cui_node *cn = &ui->nodes[clip];
     cn->w = CUI_FILL;
     /* clip only while moving, so focus rings at the edges show when it rests */
-    if (t < 0.999f) { cn->h = CUI_PX(st->content_h * t); cn->flags |= CUI_NF_CLIP; }
+    if (t < 0.999f) { cn->fold_h = 1 - t; cn->flags |= CUI_NF_CLIP; }
     cn->opacity = 0.25f + 0.75f * t;
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);

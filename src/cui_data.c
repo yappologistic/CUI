@@ -7,7 +7,7 @@ void cui__paint_focus_ring_node(cui_ctx *ui, cui_node *n, void *data);
 /* Accordion                                                                */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { cui_spring t; float hover; float content_h; bool init; } cui__acc_state;
+typedef struct { cui_spring t; float hover; bool init; } cui__acc_state;
 
 /* mirror_rtl: when set, the chevron mirrors right to left and the resolved direction is
  * written there, for the next frame's keys */
@@ -91,15 +91,13 @@ bool cui_accordion_begin(cui_ctx *ui, const char *title, bool *open) {
         cui__close(ui);
         return false;
     }
-    /* clip box whose height animates; content measured from the previous frame */
+    /* clip box whose height animates */
     cui_id cid = id ^ 0xC0u;
-    cui_rect cr = cui__prev_rect(ui, cid);
-    if (cr.h > 0) st->content_h = cr.h;
     int clip = cui__node_new(ui, 0);
     cui_node *cn = &ui->nodes[clip];
     cn->flags |= CUI_NF_CLIP;
     cn->w = CUI_FILL;
-    if (t < 0.999f) cn->h = CUI_PX(st->content_h * t);   /* 0 until it was measured */
+    if (t < 0.999f) cn->fold_h = 1 - t;
     cn->opacity = 0.25f + 0.75f * t;
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);

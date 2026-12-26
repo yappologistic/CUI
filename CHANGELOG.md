@@ -6,7 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
-- Accordion, expandable card, inspector group, reasoning and tool call: the first opening no longer shows the content at its full height for one frame before it grows.
+- Accordion, expandable card, inspector group, reasoning and tool call: opening is one smooth motion. Content that can shrink, like a scroll area without a height or the output of a tool call, used to open part of the way and then snap to its full height, and the first opening showed the full height for one frame.
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
