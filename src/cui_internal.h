@@ -433,9 +433,7 @@ typedef struct cui_state_entry {
     uint64_t last_frame;
     cui_rect rect;             /* rect from the previous frame */
     bool has_rect;
-#ifdef CUI_TEXT_SHAPING
-    bool rtl;                  /* its resolved direction, for text fields */
-#endif
+    bool rtl;                  /* its resolved direction */
     size_t size;
     void *data;
     void (*dtor)(cui_ctx *ui, void *data);   /* frees memory owned by data */
@@ -443,9 +441,7 @@ typedef struct cui_state_entry {
 } cui_state_entry;
 
 cui_state_entry *cui__state_entry(cui_ctx *ui, cui_id id);
-#ifdef CUI_TEXT_SHAPING
 bool cui__prev_rtl(cui_ctx *ui, cui_id id);   /* the direction id's node resolved to last frame */
-#endif
 float cui__hover_fade(cui_ctx *ui, cui_id id, bool on, float duration);   /* a 0..1 fade that keeps state only while above zero */
 void *cui__state_lazy(cui_ctx *ui, cui_id id, size_t size, bool want);   /* state only once wanted: NULL while untouched */
 void cui__state_set_dtor(cui_ctx *ui, cui_id id, void (*dtor)(cui_ctx *ui, void *data));

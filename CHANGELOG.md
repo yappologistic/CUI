@@ -6,7 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
-- Date picker: the popup is as wide as its calendar, so a wide field no longer leaves a blank strip beside the days.
+- Date picker: the popup is as wide as its calendar, so a wide field no longer leaves a blank strip beside the days. In a right-to-left layout it hangs from the right edge of the field.
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
