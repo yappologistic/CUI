@@ -13567,6 +13567,19 @@ static void test_tour_scrim(void) {
     CHECK(half < light && half > dark);
     run(ui, build_tour, &t, 90);
     CHECK(tour_pixel(ui, 690, 490) == dark);
+    /* the same way after a tour that ended while its card was fading in */
+    int shade[2];
+    for (int k = 0; k < 2; k++) {
+        if (k) { key(ui, build_tour, &t, CUI_KEY_RIGHT, 0); run(ui, build_tour, &t, 3); }
+        key(ui, build_tour, &t, CUI_KEY_ESCAPE, 0);
+        run(ui, build_tour, &t, 2);
+        t.step = 0;
+        run(ui, build_tour, &t, 4);
+        cui_rect r = rect_of(ui, card);
+        shade[k] = tour_pixel(ui, r.x + 8, r.y + 8);
+        run(ui, build_tour, &t, 90);
+    }
+    CHECK(shade[0] == shade[1]);
     cui_destroy(ui);
 }
 

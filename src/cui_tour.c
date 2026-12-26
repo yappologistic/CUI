@@ -63,7 +63,7 @@ int cui_tour_ex(cui_ctx *ui, const char *id_str, const cui_tour_step *steps, int
         /* the first step, or a card in the middle: the spotlight starts where it is going */
         st->x.x = hole.x; st->y.x = hole.y; st->w.x = hole.w; st->h.x = hole.h;
         st->x.v = st->y.v = st->w.v = st->h.v = 0;
-        if (!st->init) { st->show.x = st->card.x = 0; st->shown_step = st->hole_step = *step; }
+        if (!st->init) { st->show = st->card = (cui_spring){ 0 }; st->shown_step = st->hole_step = *step; }
         st->init = true;
     }
     /* the spotlight glides to a new step's control, and otherwise sticks to it (scrolling, resizing) */
