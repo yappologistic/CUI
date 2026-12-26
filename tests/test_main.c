@@ -6237,9 +6237,9 @@ static void check_toast_steps(cui_ctx *ui, const cui_id *close, int n, int way) 
 }
 
 /** A stack opens upward and closes downward, with the front toast in place. */
-static void test_toast_stack_motion(void) {
-    printf("toast: the stack opens upward, closes downward and never jumps\n");
+static void check_toast_stack(float height) {
     cui_ctx *ui = new_ctx();
+    cui_set_viewport(ui, 800, height, 1);
     cui_set_reduced_motion(ui, false);
     cui_input_mouse_leave(ui);
     advance_toast(ui, 0);
@@ -6276,7 +6276,18 @@ static void test_toast_stack_motion(void) {
     check_toast_steps(ui, close, 2, 1);
     cui_toast(ui, "One line", .duration = -1);
     check_toast_steps(ui, close, 2, 0);
+    /* one that joins an open stack moves the others up */
+    cui_input_mouse_move(ui, front.x - 40, front.y + 10);
+    check_toast_steps(ui, close, 2, -1);
+    cui_toast(ui, "Another", .duration = -1);
+    check_toast_steps(ui, close, 2, -1);
     cui_destroy(ui);
+}
+
+static void test_toast_stack_motion(void) {
+    printf("toast: the stack opens upward, closes downward and never jumps\n");
+    check_toast_stack(600);
+    check_toast_stack(150);   /* the open stack is taller than the window */
 }
 
 /** One input event can fill the last slot but cannot create another tag. */

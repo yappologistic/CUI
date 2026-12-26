@@ -1006,6 +1006,8 @@ static void cui__toasts_render(cui_ctx *ui) {
     float collapsed_h = front_h + peek * (float)CUI_MIN(visible - 1, 2);
     float H = expanded ? total : collapsed_h;
     if (H < 1) H = front_h;
+    /* a stack taller than the window keeps its bottom edge: the oldest toasts go out at the top */
+    H = CUI_MIN(H, CUI_MAX(front_h, ui->vh - 16 - 8));
     int root = cui__float_begin(ui, root_id, 0x7FFFFF00, 0, CUI__PLACE_POINT, 0);
     cui_node *rn = &ui->nodes[root];
     rn->fx = ui->vw - W - 16;
