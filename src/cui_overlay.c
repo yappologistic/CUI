@@ -1070,7 +1070,7 @@ static void cui__toasts_render(cui_ctx *ui) {
         cui__mark_interactive(ui, tn, 0);
         cui_node *n = &ui->nodes[tn];
         n->h = CUI_FIT;
-        n->dir = CUI_ROW; n->gap = 12; n->align = CUI_ALIGN_START;
+        n->dir = CUI_ROW; n->gap = 12; n->align = CUI_ALIGN_CENTER;
         n->pad[0] = n->pad[2] = 14; n->pad[1] = 12; n->pad[3] = 16;
         n->bg = CUI_C(ui, SURFACE_RAISED);
         n->border = 1;
@@ -1101,9 +1101,14 @@ static void cui__toasts_render(cui_ctx *ui) {
         case CUI_TONE_INFO: icon = CUI_ICON_INFO; ic = ui->theme.tone_sky; break;
         default: break;
         }
+        /* the buttons are in the middle of the toast, the icon in the middle of the title's first line */
+        float title_size = cui__fs(ui, ui->theme.text_body), title_lh = 1.4f;
+        int msg = cui__node_new(ui, 0);
+        ui->nodes[msg].dir = CUI_ROW; ui->nodes[msg].gap = 12; ui->nodes[msg].align = CUI_ALIGN_START; ui->nodes[msg].w = CUI_FILL;
+        cui__open(ui, msg);
         if (icon) {
             int ib = cui__node_new(ui, 0);
-            ui->nodes[ib].pad[0] = 1;
+            ui->nodes[ib].dir = CUI_ROW; ui->nodes[ib].align = CUI_ALIGN_CENTER; ui->nodes[ib].h = CUI_PX(title_size * title_lh);
             cui__open(ui, ib);
             cui__icon_node(ui, icon, 16, ic);
             cui__close(ui);
@@ -1111,9 +1116,10 @@ static void cui__toasts_render(cui_ctx *ui) {
         int col = cui__node_new(ui, 0);
         ui->nodes[col].gap = 2; ui->nodes[col].w = CUI_FILL;
         cui__open(ui, col);
-        int tt = cui__text_node(ui, t->title, -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_body), CUI_C(ui, FOREGROUND), true);
-        ui->nodes[tt].line_height = 1.4f;
+        int tt = cui__text_node(ui, t->title, -1, CUI_FONT_MEDIUM, title_size, CUI_C(ui, FOREGROUND), true);
+        ui->nodes[tt].line_height = title_lh;
         if (t->desc[0]) cui__text_node(ui, t->desc, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_body - 0.5f), CUI_C(ui, TEXT_SECONDARY), true);
+        cui__close(ui);
         cui__close(ui);
         if (t->action[0]) {
             cui_button_opts bo;

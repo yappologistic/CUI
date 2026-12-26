@@ -6221,6 +6221,47 @@ static void test_toast_deadline(void) {
     cui_destroy(ui);
 }
 
+/** Middle of what is drawn between two x, in rows y0 to y1, over the color at (x0, y0). -1: nothing. */
+static float ink_middle(const unsigned char *px, int w, int x0, int x1, int y0, int y1) {
+    const unsigned char *bg = px + (y0 * w + x0) * 4;
+    int top = -1, bottom = -1;
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+        if (abs(px[(y * w + x) * 4 + 1] - bg[1]) < 60) continue;
+        if (top < 0) top = y;
+        bottom = y + 1;
+    }
+    return top < 0 ? -1.0f : (float)(top + bottom) * 0.5f;
+}
+
+/** The buttons are in the middle of the toast, and the icon is level with the title's first line. */
+static void test_toast_alignment(void) {
+    printf("toast: the icon, title, action and close button are level\n");
+    enum { W = 800, H = 600, X = W - 16 - 360, TITLE = X + 16 + 16 + 12, CLOSE = W - 16 - 12 - 24 };
+    unsigned char *px = malloc(W * H * 4);
+    CHECK(px != NULL);
+    if (!px) return;
+    for (int k = 0; k < 3; k++) {   /* a title alone, one of two lines, one with a description */
+        cui_ctx *ui = new_ctx();
+        for (int i = 0; i < 6; i++) {
+            cui_begin_frame(ui, 1.0f / 60.0f);
+            if (i == 0) cui_toast(ui, k == 1 ? "HHHH\nHHHH" : "HHHH", .description = k == 2 ? "HHHH" : NULL, .tone = CUI_TONE_SUCCESS, .action = "HH");
+            cui_end_frame(ui);
+            cui_input_mouse_move(ui, X + 200, H - 24);   /* the close button is faint until then */
+        }
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+        int top = H - 16 - (k ? 65 : 55), bottom = H - 16 - 4, line = k ? top + 30 : bottom;
+        float icon = ink_middle(px, W, X + 14, TITLE - 4, top, line), title = ink_middle(px, W, TITLE - 2, TITLE + 50, top, line);
+        float text = ink_middle(px, W, TITLE - 2, TITLE + 50, top, bottom);
+        float action = ink_middle(px, W, TITLE + 60, CLOSE - 2, top, bottom), close = ink_middle(px, W, CLOSE, CLOSE + 24, top, bottom);
+        CHECK(icon > 0 && title > 0 && action > 0 && close > 0);
+        CHECK(fabsf(icon - title) <= 1.0f);
+        CHECK(fabsf(action - close) <= 1.0f);
+        CHECK(fabsf(action - text) <= 1.0f);
+        cui_destroy(ui);
+    }
+    free(px);
+}
+
 /** One input event can fill the last slot but cannot create another tag. */
 static void test_tag_limit_batch(void) {
     printf("tag input: enforce capacity for each separator\n");
@@ -15347,6 +15388,7 @@ int main(void) {
     test_tag_remove_keeps_hidden();
     test_extras();
     test_toast_deadline();
+    test_toast_alignment();
     test_reorder();
     test_reorder_shrink();
     test_chrome();
