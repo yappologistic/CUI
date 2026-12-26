@@ -63,6 +63,24 @@ typedef HANDLE (WINAPI *PFN_CreateWaitableTimerExW)(LPSECURITY_ATTRIBUTES, LPCWS
 
 enum { CUI__WIN32_CORNER_DIP = 8, CUI__WIN32_MAX_CORNER = 64 };
 
+typedef struct cui__win32_vblank {
+    CRITICAL_SECTION lock;
+    CONDITION_VARIABLE cv;
+    HANDLE thread;
+    HANDLE event;
+    HANDLE timer;
+    uint64_t seq;
+    double min_period;
+    double last_tick_time;
+    double retry_after;
+    int idle_ticks;
+    bool active;
+    bool failed;
+    bool shutdown;
+    bool exited;
+    bool worker_owns_cleanup;
+} cui__win32_vblank;
+
 typedef struct {
     HWND hwnd;
     cui__win32_comp *composition;
@@ -105,6 +123,8 @@ typedef struct {
     } full;
     HANDLE timer;          /* timed waits: high resolution where Windows has it (10 1803 and later) */
     int frame_dark;        /* the theme the system's frame was last set to: 1 dark, 0 light, -1 not yet */
+    cui__win32_vblank *vblank;
+    uint64_t last_vblank_seq;
 } cui__win32;
 
 static HMODULE cui__opengl32;
@@ -120,6 +140,10 @@ static bool cui__win32_present_layered(cui_app *app, const void *bgra, int width
 static bool cui__win32_set_backdrop_frame(cui_app *app, bool layered, bool material);
 static void *cui__win32_sw_surface(cui_app *app, int width, int height, int *stride);
 static bool cui__win32_sw_surface_holds(cui_app *app, int width, int height);
+static void cui__win32_vblank_destroy(cui__win32 *w);
+static void cui__win32_vblank_reset_failure(cui__win32 *w);
+static void cui__win32_sw_vsync_active(cui_app *app, bool active);
+static bool cui__win32_sw_vsync_wait(cui_app *app);
 
 double cui__plat_now(void) {
     static LARGE_INTEGER freq;
@@ -868,7 +892,13 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         cui_request_redraw(ui);
         return 0;
     }
+#ifdef WM_DWMCOMPOSITIONCHANGED
+    case WM_DWMCOMPOSITIONCHANGED:
+        if (w) cui__win32_vblank_reset_failure(w);
+        break;
+#endif
     case WM_DISPLAYCHANGE:   /* another resolution, or a monitor less */
+        if (w) cui__win32_vblank_reset_failure(w);
         if (w && w->full.on && !IsIconic(hwnd)) cui__win32_cover_monitor(hwnd);
         break;
     case WM_GETMINMAXINFO: {
@@ -1122,6 +1152,8 @@ bool cui__plat_init(cui_app *app) {
     app->backdrop.apply = cui__win32_set_backdrop;
     app->set_custom_title_bar = cui__win32_set_custom_title_bar;
     app->sw_surface = cui__win32_sw_surface;
+    app->sw_vsync_wait = cui__win32_sw_vsync_wait;
+    app->sw_vsync_active = cui__win32_sw_vsync_active;
     return true;
 }
 
@@ -1146,6 +1178,7 @@ void cui__plat_shutdown(cui_app *app) {
     cui__win32 *w = cui__w(app);
     if (!w) return;
     SetWindowLongPtrW(w->hwnd, GWLP_USERDATA, 0);   /* teardown can pump dispatcher messages */
+    cui__win32_vblank_destroy(w);
     if (w->glrc) { wglMakeCurrent(NULL, NULL); wglDeleteContext(w->glrc); }
     cui__win32_comp_destroy(w->composition);
     cui__win32_alpha_dib_release(w);
@@ -1514,12 +1547,210 @@ void cui__plat_wake(cui_app *app) {
     PostMessageW(cui__w(app)->hwnd, WM_NULL, 0, 0);
 }
 
+/* QS_ALLINPUT without QS_RAWINPUT: CUI does not register for raw input, and Wine
+ * leaves that bit set, which made every wait return at once. */
+static DWORD cui__win32_wait_mask(void) {
+    return QS_KEY | QS_MOUSE | QS_POSTMESSAGE | QS_TIMER | QS_PAINT | QS_SENDMESSAGE | QS_HOTKEY | QS_ALLPOSTMESSAGE;
+}
+
+static void cui__win32_vblank_free(cui__win32_vblank *vb) {
+    if (vb->thread) CloseHandle(vb->thread);
+    if (vb->timer) CloseHandle(vb->timer);
+    if (vb->event) CloseHandle(vb->event);
+    DeleteCriticalSection(&vb->lock);
+    free(vb);
+}
+
+static DWORD WINAPI cui__win32_vblank_thread(LPVOID param) {
+    cui__win32_vblank *vb = (cui__win32_vblank *)param;
+    double prev_tick = 0.0;
+    for (;;) {
+        EnterCriticalSection(&vb->lock);
+        while (((!vb->active && vb->idle_ticks >= 20) || vb->failed) && !vb->shutdown) {
+            prev_tick = 0.0;
+            SleepConditionVariableCS(&vb->cv, &vb->lock, INFINITE);
+        }
+        if (!vb->active && !vb->shutdown) vb->idle_ticks++;
+        else vb->idle_ticks = 0;
+        bool stop = vb->shutdown;
+        double min_period = vb->min_period;
+        LeaveCriticalSection(&vb->lock);
+        if (stop) break;
+
+        HRESULT hr = DwmFlush();
+        if (FAILED(hr)) {
+            prev_tick = 0.0;
+            EnterCriticalSection(&vb->lock);
+            vb->failed = true;
+            vb->retry_after = cui__plat_now() + 2.0;
+            LeaveCriticalSection(&vb->lock);
+            SetEvent(vb->event);
+            continue;
+        }
+        /* Self-recovering fast-return guard: compare against the previous vblank tick
+         * (not entry time, which is short when waking near a vblank) and wait out any
+         * remainder with a high-resolution timer instead of disabling VBlank permanently. */
+        double tick_at = cui__plat_now();
+        if (prev_tick > 0.0 && (tick_at - prev_tick) < min_period) {
+            double rem = min_period - (tick_at - prev_tick);
+            LARGE_INTEGER due;
+            due.QuadPart = -(LONGLONG)(rem * 1e7);
+            if (vb->timer && SetWaitableTimer(vb->timer, &due, 0, NULL, NULL, FALSE))
+                WaitForSingleObject(vb->timer, INFINITE);
+            else {
+                double rem_ms = rem * 1000.0;
+                if (rem_ms > 0.5) Sleep((DWORD)(rem_ms + 0.5));
+            }
+            tick_at = cui__plat_now();
+        }
+        prev_tick = tick_at;
+        EnterCriticalSection(&vb->lock);
+        vb->last_tick_time = tick_at;
+        vb->seq++;
+        LeaveCriticalSection(&vb->lock);
+        SetEvent(vb->event);
+    }
+    EnterCriticalSection(&vb->lock);
+    vb->exited = true;
+    bool self_free = vb->worker_owns_cleanup;
+    LeaveCriticalSection(&vb->lock);
+    if (self_free) cui__win32_vblank_free(vb);
+    return 0;
+}
+
+static cui__win32_vblank *cui__win32_vblank_ensure(cui__win32 *w) {
+    if (w->vblank) return w->vblank;
+    cui__win32_vblank *vb = (cui__win32_vblank *)calloc(1, sizeof *vb);
+    if (!vb) return NULL;
+    InitializeCriticalSection(&vb->lock);
+    InitializeConditionVariable(&vb->cv);
+    vb->event = CreateEventW(NULL, FALSE, FALSE, NULL);
+    if (!vb->event) { DeleteCriticalSection(&vb->lock); free(vb); return NULL; }
+    PFN_CreateWaitableTimerExW cwt = (PFN_CreateWaitableTimerExW)(void *)GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "CreateWaitableTimerExW");
+    if (cwt) vb->timer = cwt(NULL, NULL, 0x2 /* CREATE_WAITABLE_TIMER_HIGH_RESOLUTION */, TIMER_ALL_ACCESS);
+    if (!vb->timer) vb->timer = CreateWaitableTimerW(NULL, TRUE, NULL);
+    vb->min_period = 0.004;
+    vb->thread = CreateThread(NULL, 0, cui__win32_vblank_thread, vb, 0, NULL);
+    if (!vb->thread) {
+        if (vb->timer) CloseHandle(vb->timer);
+        CloseHandle(vb->event);
+        DeleteCriticalSection(&vb->lock);
+        free(vb);
+        return NULL;
+    }
+    w->vblank = vb;
+    return vb;
+}
+
+static void cui__win32_vblank_destroy(cui__win32 *w) {
+    cui__win32_vblank *vb = w->vblank;
+    if (!vb) return;
+    w->vblank = NULL;
+    EnterCriticalSection(&vb->lock);
+    vb->shutdown = true;
+    vb->active = false;
+    LeaveCriticalSection(&vb->lock);
+    WakeConditionVariable(&vb->cv);
+    /* Bounded shutdown: if the worker is still blocked inside DwmFlush after 250 ms,
+     * hand cleanup ownership to the exiting worker thread so nothing leaks or UAFs. */
+    if (WaitForSingleObject(vb->thread, 250) == WAIT_OBJECT_0) {
+        cui__win32_vblank_free(vb);
+    } else {
+        EnterCriticalSection(&vb->lock);
+        bool already_exited = vb->exited;
+        if (!already_exited) vb->worker_owns_cleanup = true;
+        LeaveCriticalSection(&vb->lock);
+        if (already_exited) {
+            WaitForSingleObject(vb->thread, INFINITE);
+            cui__win32_vblank_free(vb);
+        }
+    }
+}
+
+static void cui__win32_vblank_reset_failure(cui__win32 *w) {
+    cui__win32_vblank *vb = w->vblank;
+    if (!vb) return;
+    EnterCriticalSection(&vb->lock);
+    vb->failed = false;
+    vb->retry_after = 0.0;
+    LeaveCriticalSection(&vb->lock);
+    WakeConditionVariable(&vb->cv);
+}
+
+static void cui__win32_sw_vsync_active(cui_app *app, bool active) {
+    cui__win32 *w = cui__w(app);
+    if (!w) return;
+    if (active && !w->vblank) cui__win32_vblank_ensure(w);
+    cui__win32_vblank *vb = w->vblank;
+    if (!vb) return;
+    double hz = app->hz >= 24.0 && app->hz <= 1000.0 ? app->hz : 60.0;
+    double mp = 0.5 / hz;
+    if (mp > 0.004) mp = 0.004;
+    if (mp < 0.001) mp = 0.001;
+    double now = active ? cui__plat_now() : 0.0;
+    EnterCriticalSection(&vb->lock);
+    vb->min_period = mp;
+    bool retry = active && vb->failed && now >= vb->retry_after;
+    if (retry) {
+        vb->failed = false;
+        vb->retry_after = 0.0;
+    }
+    bool wake = (active && !vb->active) || retry;
+    if (active) vb->idle_ticks = 0;
+    vb->active = active;
+    LeaveCriticalSection(&vb->lock);
+    if (wake) WakeConditionVariable(&vb->cv);
+}
+
+static bool cui__win32_sw_vsync_wait(cui_app *app) {
+    cui__win32 *w = cui__w(app);
+    if (!w || !app->running || IsIconic(w->hwnd)) return false;
+    cui__win32_vblank *vb = w->vblank;
+    if (!vb || !vb->active) {
+        cui__win32_sw_vsync_active(app, true);
+        vb = w->vblank;
+    }
+    if (!vb) return false;
+    DWORD mask = cui__win32_wait_mask();
+    double hz = app->hz >= 24.0 && app->hz <= 1000.0 ? app->hz : 60.0;
+    double max_wait = 2.5 / hz;
+    if (max_wait < 0.05) max_wait = 0.05;
+    double start = cui__plat_now();
+    for (;;) {
+        EnterCriticalSection(&vb->lock);
+        uint64_t cur = vb->seq;
+        double tick_at = vb->last_tick_time;
+        bool failed = vb->failed;
+        LeaveCriticalSection(&vb->lock);
+        if (cur > w->last_vblank_seq && tick_at > app->last_present) {
+            w->last_vblank_seq = cur;
+            break;
+        }
+        if (cur > w->last_vblank_seq) w->last_vblank_seq = cur;
+        if (failed) return false;
+        double left = max_wait - (cui__plat_now() - start);
+        if (left <= 0.0) return false;
+        DWORD ms = (DWORD)(left * 1000.0 + 0.5);
+        DWORD r = MsgWaitForMultipleObjectsEx(1, &vb->event, ms, mask, MWMO_INPUTAVAILABLE);
+        if (r == WAIT_OBJECT_0 + 1) {
+            MSG msg;
+            while (PeekMessageW(&msg, NULL, 0, 0, PM_REMOVE)) {
+                if (msg.message == WM_QUIT) { app->running = false; return true; }
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+            if (!app->running) return true;
+        } else if (r == WAIT_TIMEOUT || r == WAIT_FAILED) {
+            return false;
+        }
+    }
+    return true;
+}
+
 void cui__plat_wait(cui_app *app, double timeout) {
     cui__win32_sync_frame_theme(app);
     if (timeout != 0) {
-        /* QS_ALLINPUT without QS_RAWINPUT: CUI does not register for raw input, and Wine
-         * leaves that bit set, which made every wait return at once */
-        DWORD mask = QS_KEY | QS_MOUSE | QS_POSTMESSAGE | QS_TIMER | QS_PAINT | QS_SENDMESSAGE | QS_HOTKEY | QS_ALLPOSTMESSAGE;
+        DWORD mask = cui__win32_wait_mask();
         cui__win32 *w = cui__w(app);
         if (timeout > 0 && !w->timer) {
             /* a plain timed wait rounds up to the 15.6 ms system tick, which turns 60 Hz pacing into 30 to 50 */

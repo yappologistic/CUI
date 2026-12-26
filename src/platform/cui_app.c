@@ -437,12 +437,10 @@ bool cui_app_frame(cui_app *app) {
     }
     if (!app->running) return false;
     cui_ctx *ui = app->ui;
-    double timeout;
     if (app->desc.continuous || cui_needs_redraw(ui) || !app->presented_once) {
         /* Animation frames come at the display's rate. With vsync the swap waits for it; the
          * software renderer, and drivers that ignore the swap interval (software GL, settings
-         * that force vsync off), are paced by the clock instead of drawing frames nobody sees. */
-        timeout = 0;
+         * that force vsync off), are paced by the display or clock instead of drawing frames nobody sees. */
         double now = cui__plat_now();
         if (app->hz <= 0 || now - app->hz_checked > 2.0) {   /* some clocks start at 0 */
             double hz = cui__plat_refresh_hz(app);
@@ -460,21 +458,45 @@ bool cui_app_frame(cui_app *app) {
                 app->pace_frames = 0;
             }
         }
+        if (app->software && !app->desc.no_vsync && app->sw_vsync_active)
+            app->sw_vsync_active(app, true);
         if (cui_frame_count(ui) > 0 && ((!app->gl && !app->gpu) || app->desc.no_vsync || app->vsync_off || app->present_fast)) {
-            /* one frame per period, counted from when the last one began; events that come
-             * in the meantime are taken in but do not start the frame early. The first frame
-             * has none before it: last_time is then when the window was created. */
-            double until = app->last_time + 1.0 / (app->desc.no_vsync && app->hz < 120 ? 120 : app->hz);
-            for (double left = until - now; left > 0.0005 && app->running; left = until - cui__plat_now())
-                cui__plat_wait(app, left);
+            bool paced = app->software && !app->desc.no_vsync && app->sw_vsync_wait && app->sw_vsync_wait(app);
+            if (!paced) {
+                /* one frame per period, counted from when the last one began; events that come
+                 * in the meantime are taken in but do not start the frame early. The first frame
+                 * has none before it: last_time is then when the window was created. */
+                double until = app->last_time + 1.0 / (app->desc.no_vsync && app->hz < 120 ? 120 : app->hz);
+                for (double left = until - cui__plat_now(); left > 0.0005 && app->running; left = until - cui__plat_now())
+                    cui__plat_wait(app, left);
+            }
         }
+        if (!app->running) return false;
+        cui__plat_wait(app, 0);
     } else {
+        if (app->sw_vsync_active) app->sw_vsync_active(app, false);
         app->pace_frames = 0;
         app->pace_fast = 0;
         float wake = cui_next_wakeup(ui);
-        timeout = wake >= 0 ? wake : -1;
+        double timeout = wake >= 0 ? wake : -1;
+        cui__plat_wait(app, timeout);
+        if (!app->running) return false;
+        if (app->software && !app->desc.no_vsync && cui_frame_count(ui) > 0 && app->presented_once && cui_needs_redraw(ui)) {
+            double hz = app->hz >= 24.0 && app->hz <= 1000.0 ? app->hz : 60.0;
+            double since = cui__plat_now() - app->last_present;
+            if (since >= 0.0 && since < 0.85 / hz) {
+                if (app->sw_vsync_active) app->sw_vsync_active(app, true);
+                bool paced = app->sw_vsync_wait && app->sw_vsync_wait(app);
+                if (!paced) {
+                    double until = app->last_present + 1.0 / hz;
+                    for (double left = until - cui__plat_now(); left > 0.0005 && app->running; left = until - cui__plat_now())
+                        cui__plat_wait(app, left);
+                }
+                if (!app->running) return false;
+                cui__plat_wait(app, 0);
+            }
+        }
     }
-    cui__plat_wait(app, timeout);
     if (!app->running) return false;
     cui__app_begin(app);
     return true;

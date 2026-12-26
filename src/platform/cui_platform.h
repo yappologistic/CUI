@@ -49,6 +49,8 @@ struct cui_app {
     bool title_bar;            /* the app draws the caption instead of the system */
     bool (*set_custom_title_bar)(cui_app *app, bool custom);   /* optional window-thread frame change */
     void *(*sw_surface)(cui_app *app, int width, int height, int *stride);   /* optional zero-copy software surface */
+    bool (*sw_vsync_wait)(cui_app *app);                                     /* optional display-synced wait for software mode */
+    void (*sw_vsync_active)(cui_app *app, bool active);                      /* optional idle/active toggle for display-sync thread */
     char *clipboard;           /* last clipboard string handed to CUI */
     const char *screenshot_path;  /* CUI_SCREENSHOT: save a PNG and quit */
     int screenshot_frames;
