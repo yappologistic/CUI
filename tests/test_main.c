@@ -13381,6 +13381,117 @@ static void build_mc(cui_ctx *ui, void *u) {
         c->gr = cui_last_rect(ui);
     }
 }
+typedef struct { cui_date month, sel; cui_month_event ev[3]; int n, clicks, moves, moved, days; bool movable; float w; cui_rect gr; cui_month_result r; } mcd_ctx;
+static void build_mcd(cui_ctx *ui, void *u) {
+    mcd_ctx *c = u;
+    cui_box(ui, .width = CUI_PX(c->w), .pad = 10) {
+        c->r = cui_month_calendar(ui, "m", &c->month, c->ev, c->n, .selected = &c->sel, .today = (cui_date){ 2026, 11, 8 }, .cell_height = 100, .movable = c->movable);
+        c->gr = cui_last_rect(ui);
+    }
+    if (c->r.event >= 0) c->clicks++;
+    if (c->r.moved < 0) return;
+    c->moves++; c->moved = c->r.moved; c->days = c->r.moved_days;
+    cui_month_event *e = &c->ev[c->r.moved];
+    e->start = cui_date_from_days(cui_date_to_days(e->start) + c->days);
+    if (e->end.year) e->end = cui_date_from_days(cui_date_to_days(e->end) + c->days);
+}
+static mcd_ctx mcd_new(bool movable) {
+    return (mcd_ctx){ { 2026, 11, 1 }, { 0 }, {
+        { "Sprint", { 2026, 11, 2 }, { 2026, 11, 4 }, 0, true, CUI_TONE_VIOLET },
+        { "A", { 2026, 11, 10 }, { 0 }, 9, false, CUI_TONE_INFO },
+        { "B", { 2026, 11, 20 }, { 0 }, 11, false, CUI_TONE_INFO },
+    }, 3, 0, 0, -1, 0, movable, 760, { 0 }, { 0 } };
+}
+/* the first event line of the cell in this column and row */
+static cui_vec2 mcd_at(const mcd_ctx *c, int col, int row) {
+    return (cui_vec2){ c->gr.x + c->gr.w / 7 * (col + 0.5f), c->gr.y + 100.0f * row + 26 + 9 };
+}
+static void mcd_press(cui_ctx *ui, mcd_ctx *c, cui_vec2 at) {
+    cui_input_mouse_move(ui, at.x, at.y);
+    run(ui, build_mcd, c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_mcd, c, 1);
+}
+static void mcd_release(cui_ctx *ui, mcd_ctx *c) {
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_mcd, c, 2);
+}
+/** Events drag to another day; a click, a drag back and a drag without .movable leave them where they are. */
+static void test_month_drag(void) {
+    printf("month calendar: drag events to another day\n");
+    cui_ctx *ui = new_ctx();
+    mcd_ctx c = mcd_new(true);
+    run(ui, build_mcd, &c, 3);
+    /* the three days from the 2nd, taken by the middle one, to the week after next */
+    cui_vec2 p = mcd_at(&c, 1, 1), q = mcd_at(&c, 3, 3);
+    mcd_press(ui, &c, p);
+    run(ui, build_mcd, &c, 30);
+    uint64_t before = draw_hash(ui);
+    cui_input_mouse_move(ui, q.x, q.y);
+    run(ui, build_mcd, &c, 1);
+    CHECK(draw_hash(ui) != before);                             /* it follows the pointer, but the app's event waits for the drop */
+    CHECK(c.moves == 0 && c.ev[0].start.day == 2);
+    mcd_release(ui, &c);
+    CHECK(c.moves == 1 && c.moved == 0 && c.days == 16 && c.clicks == 0);
+    CHECK(c.ev[0].start.day == 18 && c.ev[0].end.day == 20);
+    CHECK(!c.r.day_clicked && c.sel.year == 0 && c.r.moved == -1);
+    /* a timed event keeps its time; the motion and the release arrive together, more motion after them */
+    p = mcd_at(&c, 1, 2); q = mcd_at(&c, 4, 1);
+    mcd_press(ui, &c, p);
+    cui_input_mouse_move(ui, q.x, q.y);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    cui_input_mouse_move(ui, p.x, p.y);
+    run(ui, build_mcd, &c, 2);
+    CHECK(c.moves == 2 && c.moved == 1 && c.days == -4 && c.ev[1].start.day == 6 && c.ev[1].time == 9 && c.ev[1].end.year == 0);
+    /* released outside the grid: the nearest day, here in December */
+    mcd_press(ui, &c, mcd_at(&c, 4, 1));
+    cui_input_mouse_move(ui, c.gr.x + c.gr.w + 200, c.gr.y + c.gr.h + 200);
+    run(ui, build_mcd, &c, 1);
+    mcd_release(ui, &c);
+    CHECK(c.moves == 3 && c.ev[1].start.month == 12 && c.ev[1].start.day == 6);
+    /* away and back moves nothing and is not a click; a press without a drag is */
+    p = mcd_at(&c, 3, 3);
+    mcd_press(ui, &c, p);
+    cui_input_mouse_move(ui, p.x, p.y + 200);
+    run(ui, build_mcd, &c, 1);
+    cui_input_mouse_move(ui, p.x, p.y);
+    run(ui, build_mcd, &c, 1);
+    mcd_release(ui, &c);
+    CHECK(c.moves == 3 && c.clicks == 0);
+    click_at(ui, build_mcd, &c, p.x, p.y);
+    CHECK(c.moves == 3 && c.clicks == 1);
+    /* the events go away while one is held */
+    mcd_press(ui, &c, p);
+    cui_input_mouse_move(ui, p.x, p.y + 100);
+    run(ui, build_mcd, &c, 1);
+    c.n = 0;
+    run(ui, build_mcd, &c, 1);
+    c.n = 3;
+    run(ui, build_mcd, &c, 1);
+    mcd_release(ui, &c);
+    CHECK(c.moves == 3 && c.clicks == 1 && !c.r.day_clicked);
+    /* the page turns under a held event: it lands in the new month */
+    mcd_press(ui, &c, p);
+    cui_input_mouse_move(ui, p.x + 10, p.y);
+    run(ui, build_mcd, &c, 1);
+    key(ui, build_mcd, &c, CUI_KEY_PAGE_DOWN, 0);
+    CHECK(c.month.month == 12);
+    mcd_release(ui, &c);
+    CHECK(c.moves == 4 && c.ev[0].start.month == 12);
+    cui_destroy(ui);
+
+    ui = new_ctx();
+    c = mcd_new(false);
+    run(ui, build_mcd, &c, 3);
+    mcd_press(ui, &c, mcd_at(&c, 1, 1));
+    q = mcd_at(&c, 1, 3);
+    cui_input_mouse_move(ui, q.x, q.y);
+    run(ui, build_mcd, &c, 1);
+    mcd_release(ui, &c);
+    CHECK(c.moves == 0 && c.ev[0].start.day == 2);
+    cui_destroy(ui);
+}
+
 static void test_month(void) {
     static const cui_month_event ev[] = {
         { "Sprint", { 2026, 11, 2 }, { 2026, 11, 4 }, 0, true, CUI_TONE_VIOLET },
@@ -15265,6 +15376,7 @@ int main(void) {
     test_disabled_candlestick_wheel();
     test_candlestick_focus_ring();
     test_month();
+    test_month_drag();
     test_tour();
     test_photo();
     test_carousel_controls();

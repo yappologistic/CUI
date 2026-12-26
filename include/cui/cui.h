@@ -2885,6 +2885,12 @@ CUI_API int cui_week_calendar_ex(cui_ctx *ui, const char *id, cui_date week_star
  *     if (r.event >= 0) open_event(r.event);
  *     if (r.day_activated) new_event_on(day);
  *
+ * With .movable an event can be dragged to another day. It follows the pointer
+ * while it is held; when it is dropped, r.moved and r.moved_days say what to
+ * change, as the events stay yours:
+ *
+ *     if (r.moved >= 0) shift_event(r.moved, r.moved_days);
+ *
  * With the grid focused the arrows move the selected day (into the next or
  * previous month), Page Up and Page Down change month, Home goes to today
  * and Enter activates the selected day even when the pointer rests on another day. */
@@ -2904,12 +2910,15 @@ typedef struct cui_month_opts {
     const char *const *day_names;     /* 7 short names, Monday first */
     bool hour12;               /* 9:30a rather than 9:30 */
     cui_date today;            /* overrides the system date when set (another time zone, tests) */
+    bool movable;              /* events can be dragged to another day, except on a phone's narrow grid */
 } cui_month_opts;
 typedef struct cui_month_result {
     int event;                 /* clicked event, or -1 */
     bool day_clicked;          /* a day was clicked or moved to with the keys (see selected) */
     bool day_activated;        /* double-clicked or Enter: add an event there */
     bool month_changed;        /* the arrows, Today or the keys changed *month */
+    int moved;                 /* the event dropped on another day this frame, or -1 (see movable) */
+    int moved_days;            /* how many days to add to its start, and to its end if it has one; negative is earlier */
 } cui_month_result;
 CUI_API cui_month_result cui_month_calendar_ex(cui_ctx *ui, const char *id, cui_date *month, const cui_month_event *events, int count, const cui_month_opts *opts);
 
