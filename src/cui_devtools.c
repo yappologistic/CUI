@@ -822,16 +822,19 @@ static void cui__tx_row(cui__txf *f, int i) {
         if (ui->click_count >= 2) { if (suite) cui__tx_fold(s, h, !folded); else f->res->activated = i; }
     }
     bool sel = s->sel == i, focused = ui->focus == f->lid;
+    /* the fold arrow and the run button take the hover from the row, so they count too: without
+     * them the button would hide under the pointer, give the hover back and show again */
+    cui_id cid = rid ^ 0xC4u, bid = rid ^ 0xB7u;
+    bool over = ri.hovered || (!cui_is_disabled(ui) && (ui->hot == cid || ui->hot == bid || ui->active == bid));
     int row = cui__node_new(ui, rid);
     cui_node *rn = &ui->nodes[row];
     rn->dir = CUI_ROW; rn->gap = 6; rn->align = CUI_ALIGN_CENTER; rn->w = CUI_FILL; rn->h = CUI_PX(CUI__TX_ROW);
     rn->pad[1] = 6; rn->pad[3] = 8 + (float)CUI_CLAMP(t->depth, 0, 12) * (f->narrow ? 12 : 16);
     rn->bg = sel ? (focused ? cui_mix(CUI_C(ui, SURFACE), cui__emphasis(ui), ui->accent == CUI_ACCENT_NEUTRAL ? 0.08f : 0.16f) : CUI_C(ui, ACTIVE))
-                 : ri.hovered ? CUI_C(ui, HOVER) : cui__rgba(0, 0, 0, 0);
+                 : over ? CUI_C(ui, HOVER) : cui__rgba(0, 0, 0, 0);
     cui__mark_interactive(ui, row, 0);
     cui__open(ui, row);
     if (suite) {
-        cui_id cid = rid ^ 0xC4u;
         cui_interact ci = cui__interact(ui, cid, 0);
         if (ci.clicked) cui__tx_fold(s, h, !folded);
         cui__icon_node(ui, folded ? CUI_ICON_CHEVRON_RIGHT : CUI_ICON_CHEVRON_DOWN, 14, ci.hovered ? CUI_C(ui, FOREGROUND) : CUI_C(ui, TEXT_MUTED));
@@ -859,17 +862,15 @@ static void cui__tx_row(cui__txf *f, int i) {
         ui->nodes[dt].flags |= CUI_NF_TABULAR; ui->nodes[dt].direction = CUI_DIRECTION_LTR;
     }
     /* the run button, on hover and on the selection; a space of its size otherwise */
-    bool show_run = ri.hovered || sel;
-    if (show_run) {
+    if (over || sel) {
         cui_button_opts bo;
         memset(&bo, 0, sizeof bo);
         bo.size = CUI_SIZE_SM; bo.variant = CUI_BUTTON_GHOST; bo.tooltip = suite ? "Run these tests" : "Run this test";
-        cui_push_id_int(ui, i);
-        if (cui_icon_button_ex(ui, CUI_ICON_PLAY, &bo)) f->res->run = i;
-        cui_pop_id(ui);
+        if (cui__icon_button_id(ui, bid, CUI_ICON_PLAY, &bo)) f->res->run = i;
+        ui->nodes[ui->last_node].w = ui->nodes[ui->last_node].h = CUI_PX(CUI__TX_ROW);
     } else {
         int sp = cui__node_new(ui, 0);
-        ui->nodes[sp].w = ui->nodes[sp].h = CUI_PX(28);
+        ui->nodes[sp].w = ui->nodes[sp].h = CUI_PX(CUI__TX_ROW);
     }
     cui__close(ui);
     if (ri.hovered && ui->active == 0 && t->message && t->message[0] && !suite) cui__tooltip_passive(ui, rid, t->message);
