@@ -13372,6 +13372,35 @@ static void test_date_picker_reopens_on_days(void) {
     cui_destroy(ui);
 }
 
+typedef struct { cui_date d; float w; cui_id field; cui_direction dir; } dwidth_ctx;
+static void build_dwidth(cui_ctx *ui, void *u) {
+    dwidth_ctx *c = u;
+    cui_column(ui, .pad = 10, .direction = c->dir) { cui_date_picker(ui, "dp", &c->d, .width = CUI_PX(c->w)); c->field = cui_last_id(ui); }
+}
+/** The popup hugs the calendar: a wide field leaves no blank strip beside the days. It lines up
+ * with the start of the field: its right edge in a right-to-left interface. */
+static void test_date_picker_popup_width(void) {
+    printf("date picker: the popup is as wide as the calendar and at the start of its field\n");
+    for (int k = 0; k < 4; k++) {
+        cui_ctx *ui = new_ctx();
+        dwidth_ctx c = { { 2026, 11, 14 }, k & 1 ? 500.0f : 200.0f, 0, k & 2 ? CUI_DIRECTION_RTL : CUI_DIRECTION_LTR };
+        run(ui, build_dwidth, &c, 3);
+        cui_id id = c.field, pid = id ^ 0xDA7Eu;   /* the open popup's controls become the last id */
+        cui_rect field = rect_of(ui, id);
+        CHECK_NEAR(field.w, c.w, 0.5);
+        click_at(ui, build_dwidth, &c, field.x + 20, field.y + field.h / 2);
+        run(ui, build_dwidth, &c, 30);
+        cui_push_id_int(ui, (int)pid);
+        cui_rect cal = rect_of(ui, cui_make_id(ui, "#cal")), popup = rect_of(ui, pid);
+        cui_pop_id(ui);
+        CHECK(cal.w > 200);
+        CHECK_NEAR(popup.w, cal.w + 2 * 12, 0.5);
+        if (k & 2) CHECK_NEAR(popup.x + popup.w, field.x + field.w, 0.6);
+        else CHECK_NEAR(popup.x, field.x, 0.6);
+        cui_destroy(ui);
+    }
+}
+
 /* ---- month calendar ---- */
 typedef struct { cui_date month, sel; const cui_month_event *ev; int n; cui_month_result r; cui_rect gr; float w; } mc_ctx;
 static void build_mc(cui_ctx *ui, void *u) {
@@ -15215,6 +15244,7 @@ int main(void) {
     test_sql_colors();
     test_calendar_years();
     test_date_picker_reopens_on_days();
+    test_date_picker_popup_width();
     test_pickers();
     test_multi_search_space(false);
     test_multi_search_space(true);
