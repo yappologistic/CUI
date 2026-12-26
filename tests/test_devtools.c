@@ -1992,6 +1992,35 @@ static void test_test_explorer(void) {
     cui_destroy(ui);
 }
 
+static uint64_t devtools_draw_hash(cui_ctx *ui);
+/** The run button and the fold arrow are part of their row: over them the row stays highlighted and still, and the button works. */
+static void test_test_explorer_hover(void) {
+    printf("test explorer: the row keeps its hover over the run button and the fold arrow\n");
+    tx_ctx c;
+    memset(&c, 0, sizeof c);
+    c.run = c.activated = -1;
+    cui_ctx *ui = new_ctx(800, 600);
+    cui_set_reduced_motion(ui, true);
+    run(ui, build_tx, &c, 3);
+    cui_rect r = cui_get_rect(ui, cui_make_id(ui, "tests"));
+    float y = r.y + 52, button = r.x + r.w - 20, arrow = r.x + 16;   /* the first row, a suite */
+    const float at[] = { r.x + r.w * 0.4f, button, arrow };
+    for (int k = 0; k < 3; k++) {
+        cui_input_mouse_move(ui, at[k], y);
+        run(ui, build_tx, &c, 60);   /* the tooltip is in, too */
+        uint64_t still = devtools_draw_hash(ui);
+        for (int i = 0; i < 4; i++) {
+            run(ui, build_tx, &c, 1);
+            CHECK(devtools_draw_hash(ui) == still);
+        }
+    }
+    /* the button of a row that is not selected runs it, on the first click */
+    click(ui, build_tx, &c, button, y + 28);
+    CHECK(c.run == 1);
+    CHECK(c.r.selected == -1);
+    cui_destroy(ui);
+}
+
 typedef struct { cui_stack_trace_result r; int clicked; } st_ctx;
 static const char *const st2_src[] = { "function total(cart) {", "  return cart.items.length;", "}" };
 static const cui_stack_frame st2_frames[] = {
@@ -2762,6 +2791,7 @@ int main(void) {
     test_regex_tester();
     test_url();
     test_test_explorer();
+    test_test_explorer_hover();
     test_stack();
     test_request();
     test_uptime();
