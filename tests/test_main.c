@@ -3458,6 +3458,64 @@ static void test_disclosure(void) {
     cui_destroy(ui);
 }
 
+/* Folding content opens and closes in small steps from the first time on, also
+ * when it can shrink, and within a column that has no room for all of it. */
+typedef struct { int kind; bool open, scroll, bounded; cui_id head_id, after_id; } folding_ctx;
+static void folding_body(cui_ctx *ui, folding_ctx *a) {
+    if (a->scroll) cui_scroll(ui, .id = "scroll", .width = CUI_FILL) { cui_box(ui, .width = CUI_FILL, .height = CUI_PX(400)) {} }
+    else cui_box(ui, .width = CUI_FILL, .height = CUI_PX(100)) {}
+}
+static void build_folding(cui_ctx *ui, void *arg) {
+    folding_ctx *a = arg;
+    cui_column(ui, .pad = 20, .gap = 20, .width = CUI_FILL, .height = a->bounded ? CUI_PX(300) : CUI_FIT) {
+        if (a->kind == 0) { cui_accordion(ui, "Fold", &a->open) folding_body(ui, a); }
+        if (a->kind == 1) { cui_expandable_card(ui, "Fold", &a->open) folding_body(ui, a); }
+        if (a->kind == 2) { cui_inspector(ui, "props") { if (cui_inspector_group(ui, "Fold", &a->open)) folding_body(ui, a); } }
+        if (a->kind == 3) { cui_reasoning(ui, "Fold", .thinking = a->open) folding_body(ui, a); }
+        if (a->kind == 4) cui_tool_call(ui, "Fold", "run", .input = "{}", .output = "one\ntwo\nthree");
+        a->head_id = cui_make_id(ui, "Fold");
+        cui_box(ui, .id = "after", .height = CUI_PX(10)) {}
+        a->after_id = cui_make_id(ui, "after");
+    }
+}
+static void test_folding(void) {
+    printf("folding content: opens and closes in small steps\n");
+    for (int k = 0; k < 20; k++) {   /* accordion, expandable card, inspector group, reasoning, tool call */
+        cui_ctx *ui = new_ctx();
+        cui_set_viewport(ui, 400, 700, 1);
+        cui_set_reduced_motion(ui, false);
+        folding_ctx a;
+        memset(&a, 0, sizeof a);
+        a.kind = k % 5; a.scroll = k / 5 % 2; a.bounded = k >= 10;
+        run(ui, build_folding, &a, 5);
+        float closed = rect_of(ui, a.after_id).y, opened = 0;
+        for (int pass = 0; pass < 4; pass++) {
+            float start = rect_of(ui, a.after_id).y, last = start, most = 0, back = 0, lowest = 0;
+            a.open = !a.open;
+            if (a.kind == 4) {   /* a tool call has no `bool` of the app's */
+                cui_focus_id(ui, a.head_id);
+                cui_input_key(ui, CUI_KEY_ENTER, true, 0);
+                cui_input_key(ui, CUI_KEY_ENTER, false, 0);
+            }
+            for (int f = 0; f < 90; f++) {
+                run(ui, build_folding, &a, 1);
+                float now = rect_of(ui, a.after_id).y, d = a.open ? now - last : last - now;
+                if (d > most) most = d;
+                if (-d > back) back = -d;
+                if (now > lowest) lowest = now;
+                last = now;
+            }
+            if (pass == 0) opened = last;
+            CHECK_NEAR(last, a.open ? opened : closed, 0.1);
+            CHECK(fabsf(last - start) > 30);
+            CHECK(most < 0.3f * fabsf(last - start));
+            CHECK(back < 0.1f);
+            if (a.bounded) CHECK(lowest <= 270.1f);
+        }
+        cui_destroy(ui);
+    }
+}
+
 static void test_checklist(void) {
     printf("checklist: action of the open step, circle toggles\n");
     cui_ctx *ui = new_ctx();
@@ -15233,6 +15291,7 @@ int main(void) {
     test_hover_zero_start();
     test_hover_hold();
     test_disclosure();
+    test_folding();
     test_expandable_focus();
     test_palette_close();
     test_palette_query();

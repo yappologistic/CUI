@@ -170,7 +170,7 @@ bool cui_expandable_text_ex(cui_ctx *ui, const char *id_str, const char *text, c
 /* Expandable card                                                          */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { cui_spring t; float hover, content_h; bool init; } cui__ec_state;
+typedef struct { cui_spring t; float hover; bool init; } cui__ec_state;
 
 bool cui_expandable_card_begin(cui_ctx *ui, const char *title, bool *open, const cui_expandable_card_opts *o) {
     cui_expandable_card_opts d;
@@ -236,13 +236,11 @@ bool cui_expandable_card_begin(cui_ctx *ui, const char *title, bool *open, const
     int line = cui__leaf(ui, 0, CUI_FILL, CUI_PX(1));
     ui->nodes[line].bg = cui_alpha(CUI_C(ui, BORDER), t);
     cui_id cid = id ^ 0xC0u;
-    cui_rect cr = cui__prev_rect(ui, cid);
-    if (cr.h > 0) st->content_h = cr.h;
     int clip = cui__node_new(ui, 0);
     cui_node *cn = &ui->nodes[clip];
     cn->flags |= CUI_NF_CLIP;
     cn->w = CUI_FILL;
-    if (t < 0.999f && st->content_h > 0) cn->h = CUI_PX(st->content_h * t);
+    if (t < 0.999f) cn->fold_h = 1 - t;
     cn->opacity = CUI_MAX(0.001f, t);
     cui__open(ui, clip);
     int content = cui__node_new(ui, cid);
