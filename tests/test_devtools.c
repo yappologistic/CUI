@@ -2030,6 +2030,49 @@ static void test_stack(void) {
     cui_destroy(ui);
 }
 
+/** Middle of what is drawn between two x, in rows y0 to y1, over the color at (x0, y0). -1: nothing. */
+static float ink_middle(const unsigned char *px, int w, int x0, int x1, int y0, int y1) {
+    const unsigned char *bg = px + (y0 * w + x0) * 4;
+    int top = -1, bottom = -1;
+    for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) {
+        if (abs(px[(y * w + x) * 4 + 1] - bg[1]) < 60) continue;
+        if (top < 0) top = y;
+        bottom = y + 1;
+    }
+    return top < 0 ? -1.0f : (float)(top + bottom) * 0.5f;
+}
+
+static void build_st_head(cui_ctx *ui, void *u) {
+    int k = *(int *)u;
+    cui_stack_trace(ui, "trace", NULL, 0, .title = k == 1 ? NULL : "HHHH", .message = k == 1 ? "HHHH" : k == 2 ? "HHHH\nHHHH\nHHHH" : NULL);
+}
+/** The icon and the copy button are level with the first line, and as far from the edges as each other. */
+static void test_stack_header(void) {
+    printf("stack trace: the icon, first line and copy button are level\n");
+    enum { W = 600, H = 300 };
+    unsigned char *px = malloc(W * H * 4);
+    CHECK(px != NULL);
+    if (!px) return;
+    for (int k = 0; k < 3; k++) {   /* a title alone, a message alone, a title and three lines */
+        cui_ctx *ui = new_ctx(W, H);
+        run(ui, build_st_head, &k, 3);
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "trace"));
+        int x0 = (int)r.x, x1 = (int)(r.x + r.w), y0 = (int)r.y + 12, y1 = (int)r.y + 32;
+        float icon = ink_middle(px, W, x0 + 8, x0 + 36, y0, y1), text = ink_middle(px, W, x0 + 38, x0 + 100, y0, y1);
+        float copy = ink_middle(px, W, x1 - 60, x1 - 8, y0, y1);
+        CHECK(icon > 0 && text > 0 && copy > 0);
+        CHECK(fabsf(icon - text) <= 1.0f);
+        CHECK(fabsf(copy - text) <= 1.0f);
+        int left = 8, right = 8;
+        while (left < 60 && ink_middle(px, W, x0 + left, x0 + left + 1, y0, y1) < 0) left++;
+        while (right < 60 && ink_middle(px, W, x1 - right - 1, x1 - right, y0, y1) < 0) right++;
+        CHECK(abs(left - right) <= 1);
+        cui_destroy(ui);
+    }
+    free(px);
+}
+
 typedef struct { int method; char url[128]; bool loading; int sends, cancels; } rq_ctx;
 static void build_rq(cui_ctx *ui, void *u) {
     rq_ctx *c = u;
@@ -2763,6 +2806,7 @@ int main(void) {
     test_url();
     test_test_explorer();
     test_stack();
+    test_stack_header();
     test_request();
     test_uptime();
     test_histogram();

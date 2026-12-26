@@ -211,6 +211,7 @@ cui_regex_tester_result cui_regex_tester_ex(cui_ctx *ui, const char *id_str, cha
 /* ======================================================================== */
 
 #define CUI__STK_FRAMES 256        /* frames that remember being open */
+#define CUI__STK_LINE 1.45f        /* line height of the error, in font sizes */
 
 typedef struct {
     bool init;
@@ -331,6 +332,13 @@ static void cui__stk_frame_row(cui_ctx *ui, cui__stk_state *s, const cui_stack_f
     cui__close(ui);
 }
 
+/** Open a box as tall as the first line of the error, which centers what is put in it. */
+static void cui__stk_first_line(cui_ctx *ui, float h) {
+    int b = cui__node_new(ui, 0);
+    ui->nodes[b].dir = CUI_ROW; ui->nodes[b].align = CUI_ALIGN_CENTER; ui->nodes[b].h = CUI_PX(h);
+    cui__open(ui, b);
+}
+
 cui_stack_trace_result cui_stack_trace_ex(cui_ctx *ui, const char *id_str, const cui_stack_frame *frames, int count, const cui_stack_trace_opts *o) {
     cui_stack_trace_opts d;
     memset(&d, 0, sizeof d);
@@ -358,24 +366,35 @@ cui_stack_trace_result cui_stack_trace_ex(cui_ctx *ui, const char *id_str, const
     on->flags |= CUI_NF_CLIP;
     cui__open(ui, outer);
     cui_push_id(ui, id_str);
-    /* the error */
+    /* the error: the icon and the copy button are level with the first line of the text. The button
+     * is the tallest, so the padding counts from it: its glyph is as far from the edge as the icon */
+    float fs = cui__fs(ui, ui->theme.text_sm), btn = cui__control_height(ui, CUI_SIZE_MD);
+    float line_h = fs * CUI__STK_LINE, first_h = CUI_MAX(line_h, btn);
     int head = cui__node_new(ui, 0);
     cui_node *hn = &ui->nodes[head];
     hn->dir = CUI_ROW; hn->gap = 10; hn->w = CUI_FILL; hn->align = CUI_ALIGN_START;
-    hn->pad[0] = hn->pad[2] = 12; hn->pad[1] = hn->pad[3] = 14;
+    hn->pad[0] = hn->pad[2] = 4; hn->pad[1] = CUI_MAX(0.0f, 14 - (btn - 16) * 0.5f); hn->pad[3] = 14;
     hn->bg = cui_mix(CUI_C(ui, SURFACE), CUI_C(ui, DANGER), ui->mode == CUI_THEME_DARK ? 0.10f : 0.05f);
     cui__open(ui, head);
+    cui__stk_first_line(ui, first_h);
     cui__icon_node(ui, CUI_ICON_CIRCLE_X, 18, CUI_C(ui, DANGER));
+    cui__close(ui);
     int tx = cui__node_new(ui, 0);
     ui->nodes[tx].gap = 2; ui->nodes[tx].w = CUI_FILL;
+    ui->nodes[tx].pad[0] = ui->nodes[tx].pad[2] = (first_h - line_h) * 0.5f;
     cui__open(ui, tx);
-    if (o->title) cui__text_node(ui, o->title, -1, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, DANGER), false);
+    if (o->title) {
+        int t = cui__text_node(ui, o->title, -1, CUI_FONT_MEDIUM, fs, CUI_C(ui, DANGER), false);
+        ui->nodes[t].line_height = CUI__STK_LINE;
+    }
     if (o->message) {
-        int m = cui__text_node(ui, o->message, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, FOREGROUND), true);
-        ui->nodes[m].w = CUI_FILL;
+        int m = cui__text_node(ui, o->message, -1, CUI_FONT_BODY, fs, CUI_C(ui, FOREGROUND), true);
+        ui->nodes[m].w = CUI_FILL; ui->nodes[m].line_height = CUI__STK_LINE;
     }
     cui__close(ui);
+    cui__stk_first_line(ui, first_h);
     cui_copy_button(ui, "copy", cui__stk_text(ui, frames, count, o));
+    cui__close(ui);
     cui__close(ui);
     int line = cui__node_new(ui, 0);
     ui->nodes[line].w = CUI_FILL; ui->nodes[line].h = CUI_PX(1); ui->nodes[line].bg = CUI_C(ui, BORDER);
