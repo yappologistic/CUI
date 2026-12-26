@@ -681,7 +681,7 @@ bool cui_filter_bar(cui_ctx *ui, const char *id_str, const cui_filter_field *fie
         cui__popup_set(ui, cui_make_id(ui, "chip") ^ 0x3E40u, true);
         cui_pop_id(ui);
     }
-    if (avail > 0) ui->nodes[ui->last_node].h = CUI_PX(30);
+    if (avail > 0) ui->nodes[ui->nodes[row].last].h = CUI_PX(30);   /* the menu's button; an open menu leaves its last item in last_node */
     bool any = false;
     for (int k = 0; k < count; k++) if (selected[k]) any = true;
     if (any || (search && search[0])) {

@@ -4275,6 +4275,24 @@ static void test_filter_handoff(void) {
     cui_destroy(ui);
 }
 
+/** Opening the menu that adds a filter leaves the bar's height alone. */
+static void test_filter_menu_height(void) {
+    printf("filter bar: as high with its menu open as with it closed\n");
+    cui_ctx *ui = new_ctx();
+    uint32_t selected = 0;
+    run(ui, build_filter_handoff, &selected, 3);
+    cui_rect closed = rect_of(ui, cui_make_id(ui, "team filters"));
+    key(ui, build_filter_handoff, &selected, CUI_KEY_TAB, 0);
+    key(ui, build_filter_handoff, &selected, CUI_KEY_ENTER, 0);
+    run(ui, build_filter_handoff, &selected, 30);
+    cui_push_id(ui, "team filters");
+    CHECK(rect_of(ui, cui_make_id(ui, "Filter##add") ^ 0x3E40u).h > 30);   /* the menu is open */
+    cui_pop_id(ui);
+    CHECK_NEAR(closed.h, 30, 0.01);
+    CHECK_NEAR(rect_of(ui, cui_make_id(ui, "team filters")).h, closed.h, 0.01);
+    cui_destroy(ui);
+}
+
 static void test_data_grid(void) {
     printf("data grid: virtual rows, selection, sort, keyboard, editing; filter bar, tree cell, json\n");
     cui_ctx *ui = new_ctx();
@@ -15251,6 +15269,7 @@ int main(void) {
     test_data_plain();
     test_sort_descending_first();
     test_filter_handoff();
+    test_filter_menu_height();
     test_tree_table();
     test_tree_table_drag();
     test_tree_table_menu();
