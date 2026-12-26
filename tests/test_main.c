@@ -6268,6 +6268,54 @@ static void test_rounded_clip(void) {
     free(px);
 }
 
+static const cui_color clip_part_color = { 0, 0, 0, 128 };
+static void build_clip_part(cui_ctx *ui, void *u) {
+    int kind = *(int *)u;
+    if (kind == 2) {   /* the header is where the clips run out */
+        for (int k = 0; k < 62; k++) cui_box_begin(ui, &(cui_box){ .clip = true, .width = CUI_FILL, .height = CUI_FILL });
+        cui_box(ui, .id = "frame", .width = CUI_PX(300), .height = CUI_PX(200), .radius = 40, .clip = true)
+            cui_box(ui, .width = CUI_FILL, .height = CUI_PX(6), .bg = clip_part_color) {}
+        for (int k = 0; k < 62; k++) cui_box_end(ui);
+    } else cui_box(ui, .id = "frame", .width = CUI_PX(300), .height = CUI_PX(200), .radius = 16, .clip = true) {
+        if (kind == 1) cui_box(ui, .width = CUI_FILL, .height = CUI_FILL, .radius = 6, .clip = true) {   /* the outer corners are the rounder ones */
+            cui_box(ui, .width = CUI_FILL, .height = CUI_PX(40), .bg = clip_part_color) {}
+            cui_spacer(ui);
+            for (int k = 0; k < 2; k++) cui_box(ui, .width = CUI_FILL, .height = CUI_PX(5), .bg = clip_part_color) {}
+        } else for (int k = 0; k < 6; k++) cui_box(ui, .width = CUI_FILL, .height = CUI_PX(6.25f), .bg = clip_part_color) {}
+    }
+}
+/** Rows that end between two pixels, a rounded box in a rounded box, and no clips left. */
+static void test_rounded_clip_parts(void) {
+    printf("layout: parts of a rounded box: soft edges, nested frames, a full clip stack\n");
+    enum { W = 800, H = 600 };
+    unsigned char *px = malloc(W * H * 4);
+    CHECK(px != NULL);
+    if (!px) return;
+    for (int kind = 0; kind < 3; kind++) {
+        cui_ctx *ui = new_ctx();
+        run(ui, build_clip_part, &kind, 3);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "frame"));
+        cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+#define CLIP_AT(col, row) px[((int)r.y + (row)) * W * 4 + ((int)r.x + (col)) * 4 + 1]
+        int page = px[((H - 1) * W + W - 1) * 4 + 1], full = CLIP_AT(150, 2);
+        CHECK(full < page - 60);
+        if (kind == 0) {
+            for (int y = 1; y < 37; y++) CHECK(CLIP_AT(150, y) >= full - 1 && CLIP_AT(150, y) <= full + 20);   /* no row of pixels gets both rows in full */
+            CHECK(CLIP_AT(150, 37) > full + 20 && CLIP_AT(150, 37) < page);   /* half of the last one */
+        } else if (kind == 1) {
+            for (int c = 0; c < 4; c++) for (int y = 0; y < 16; y++) for (int x = 0; x < 16; x++) {
+                float dx = 15.5f - (float)x, dy = 15.5f - (float)y;
+                if (dx * dx + dy * dy > 17.5f * 17.5f) CHECK(CLIP_AT(c & 1 ? 299 - x : x, c & 2 ? 199 - y : y) == page);
+            }
+        } else {
+            CHECK(CLIP_AT(150, 8) == page && CLIP_AT(150, 100) == page);   /* the header's color stays in the header */
+        }
+#undef CLIP_AT
+        cui_destroy(ui);
+    }
+    free(px);
+}
+
 /** One input event can fill the last slot but cannot create another tag. */
 static void test_tag_limit_batch(void) {
     printf("tag input: enforce capacity for each separator\n");
@@ -15404,6 +15452,7 @@ int main(void) {
     test_extras();
     test_toast_deadline();
     test_rounded_clip();
+    test_rounded_clip_parts();
     test_reorder();
     test_reorder_shrink();
     test_chrome();

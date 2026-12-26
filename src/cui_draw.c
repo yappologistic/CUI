@@ -75,17 +75,20 @@ static inline cui_color cui__xa(cui_color c, float a) {
     return c;
 }
 
-void cui_push_clip(cui_ctx *ui, cui_rect r) {
+static void cui__push_clip_px(cui_ctx *ui, cui_rect px) {
     cui_draw_list *dl = &ui->dl;
+    cui_rect cur = dl->clip_stack[dl->clip_depth - 1];
+    if (dl->clip_depth < CUI_COUNTOF(dl->clip_stack)) dl->clip_stack[dl->clip_depth++] = cui__rect_intersect(cur, px);
+    else dl->clip_overflow++;   /* drawing stays inside the parent clip until the matching pop */
+}
+
+void cui_push_clip(cui_ctx *ui, cui_rect r) {
     cui_xform x = cui__xf(ui);
     float s = ui->scale;
     cui_rect px = { r.x * s * x.scale + x.ox, r.y * s * x.scale + x.oy, r.w * s * x.scale, r.h * s * x.scale };
     /* snap to whole pixels outward */
     float x0 = floorf(px.x), y0 = floorf(px.y), x1 = ceilf(px.x + px.w), y1 = ceilf(px.y + px.h);
-    px.x = x0; px.y = y0; px.w = x1 - x0; px.h = y1 - y0;
-    cui_rect cur = dl->clip_stack[dl->clip_depth - 1];
-    if (dl->clip_depth < CUI_COUNTOF(dl->clip_stack)) dl->clip_stack[dl->clip_depth++] = cui__rect_intersect(cur, px);
-    else dl->clip_overflow++;   /* drawing stays inside the parent clip until the matching pop */
+    cui__push_clip_px(ui, (cui_rect){ x0, y0, x1 - x0, y1 - y0 });
 }
 
 void cui_pop_clip(cui_ctx *ui) {
@@ -187,6 +190,38 @@ void cui_draw_rect_border(cui_ctx *ui, cui_rect r, cui_corners rad, cui_color fi
     float bpx = CUI_MAX(bw * s, 1.0f);
     cui__sdf_quad(ui, (r.x + r.w * 0.5f) * s, (r.y + r.h * 0.5f) * s, r.w * 0.5f * s, r.h * 0.5f * s, 1,
                   cui__scale_corners(rad, s), bpx, CUI_SHADE_RRECT, fill, fill, fill, fill, border, 0, 0, 0, 0, 0);
+}
+
+/* Splits a side of a box into runs of pixels it covers equally: up to one at each end that it
+ * covers in part, and all those between. at[k] to at[k + 1] is run k. */
+static int cui__pixel_runs(float lo, float hi, float at[4], float cover[3]) {
+    float a = ceilf(lo - 0.002f), b = floorf(hi + 0.002f);
+    int n = 0;
+    if (a > b) { at[0] = b; at[1] = a; cover[0] = hi - lo; return 1; }   /* within one pixel */
+    if (a - lo > 0.002f) { at[n] = a - 1; cover[n++] = a - lo; }
+    if (b > a) { at[n] = a; cover[n++] = 1; }
+    at[n] = b;
+    if (hi - b > 0.002f) { cover[n++] = hi - b; at[n] = b + 1; }
+    return n;
+}
+
+void cui__draw_rect_part(cui_ctx *ui, cui_rect r, cui_corners rad, cui_rect part, cui_color fill) {
+    if (ui->dl.clip_depth >= CUI_COUNTOF(ui->dl.clip_stack)) { cui_draw_rect(ui, part, CUI_CORNERS(0), fill); return; }
+    fill = cui_color_of(ui, fill);
+    cui_xform x = cui__xf(ui);
+    float s = ui->scale * x.scale;
+    /* where the part reaches the edge of r, that edge is drawn as it is */
+    float x0 = part.x <= r.x + 0.01f ? r.x - 2 : part.x, x1 = part.x + part.w >= r.x + r.w - 0.01f ? r.x + r.w + 2 : part.x + part.w;
+    float y0 = part.y <= r.y + 0.01f ? r.y - 2 : part.y, y1 = part.y + part.h >= r.y + r.h - 0.01f ? r.y + r.h + 2 : part.y + part.h;
+    float ax[4], ay[4], cx[3], cy[3];
+    int nx = cui__pixel_runs(x0 * s + x.ox, x1 * s + x.ox, ax, cx), ny = cui__pixel_runs(y0 * s + x.oy, y1 * s + x.oy, ay, cy);
+    for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) {
+        cui_color c = fill;
+        c.a = (uint8_t)((float)fill.a * cx[i] * cy[j] + 0.5f);
+        cui__push_clip_px(ui, (cui_rect){ ax[i], ay[j], ax[i + 1] - ax[i], ay[j + 1] - ay[j] });
+        cui_draw_rect(ui, r, rad, c);
+        cui_pop_clip(ui);
+    }
 }
 
 void cui_draw_rect_gradient(cui_ctx *ui, cui_rect r, cui_corners rad, cui_color top, cui_color bottom) {
