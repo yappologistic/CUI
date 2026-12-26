@@ -89,6 +89,8 @@ typedef struct {
     HGDIOBJ alpha_old;
     void *alpha_bits;
     int alpha_width, alpha_height;   /* the DIB's size in pixels; it is remade when the window changes size */
+    bool hdc_valid;                  /* true when w->hdc matches w->alpha_bits at (hdc_w, hdc_h) */
+    int hdc_w, hdc_h;
     uint8_t *scratch;          /* a GL frame read back for a layered window */
     size_t scratch_size;
     bool gl_composed;          /* the GL pixel format keeps alpha and composes with DWM */
@@ -120,6 +122,10 @@ static bool cui__win32_present_layered(cui_app *app, const void *bgra, int width
 static bool cui__win32_set_backdrop_frame(cui_app *app, bool layered, bool material);
 static void *cui__win32_sw_surface(cui_app *app, int width, int height, int *stride);
 static bool cui__win32_sw_surface_holds(cui_app *app, int width, int height);
+static bool cui__win32_can_present_sw_ops(cui_app *app, int width, int height);
+static bool cui__win32_present_sw_ops(cui_app *app, const void *bgra, int width, int height, int stride,
+                                      bool has_scroll, const int scroll_box[4], int dx, int dy,
+                                      int rect_count, const int rects[][4]);
 
 double cui__plat_now(void) {
     static LARGE_INTEGER freq;
@@ -799,6 +805,7 @@ static bool cui__win32_frame_message(cui_app *app, HWND hwnd, UINT msg, WPARAM w
  * after it puts vsync back (cui__plat_gl_swap). Reported in issue 117. */
 static void cui__win32_transition(cui_app *app) {
     cui__win32 *w = cui__w(app);
+    if (w) w->hdc_valid = false;
     if (!w || !w->vsync || !w->set_swap_interval) return;
     w->transition_until = cui__plat_now() + 0.32;
     if (!w->swap_fast) { w->set_swap_interval(0); w->swap_fast = true; app->present_fast = true; }
@@ -835,6 +842,7 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         if (w) {
             w->width = LOWORD(lp);
             w->height = HIWORD(lp);
+            w->hdc_valid = false;
             if (wp == SIZE_MINIMIZED && app->title_bar) cui_input_mouse_leave(ui);   /* minimized under the pointer, from the app's minimize button */
             cui_request_redraw(ui);
             if (!app->in_frame && w->in_size_move && w->width > 0 && w->height > 0) cui__app_live_frame(app);
@@ -848,19 +856,48 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         break;   /* DefWindowProc runs the command */
     }
     case WM_EXITSIZEMOVE: if (w) w->in_size_move = false; return 0;
+    case WM_SHOWWINDOW:
+        if (wp) {
+            if (w) w->hdc_valid = false;
+            app->force_present = true;
+            cui_request_redraw(ui);
+        }
+        break;
+#ifdef WM_DWMCOMPOSITIONCHANGED
+    case WM_DWMCOMPOSITIONCHANGED:
+        if (w) w->hdc_valid = false;
+        break;
+#endif
     case WM_PAINT: {
         PAINTSTRUCT ps;
-        BeginPaint(hwnd, &ps);
+        HDC paint_dc = BeginPaint(hwnd, &ps);
+        bool replayed = false;
+        if (paint_dc && w && !app->sw_pixels && app->presented_once && !app->discard_frame &&
+            cui__win32_sw_surface_holds(app, w->width, w->height)) {
+            int x0 = ps.rcPaint.left < 0 ? 0 : ps.rcPaint.left;
+            int y0 = ps.rcPaint.top < 0 ? 0 : ps.rcPaint.top;
+            int x1 = ps.rcPaint.right > w->width ? w->width : ps.rcPaint.right;
+            int y1 = ps.rcPaint.bottom > w->height ? w->height : ps.rcPaint.bottom;
+            if (x1 > x0 && y1 > y0) {
+                if (BitBlt(paint_dc, x0, y0, x1 - x0, y1 - y0, w->alpha_dc, x0, y0, SRCCOPY) && GdiFlush())
+                    replayed = true;
+            }
+        }
         EndPaint(hwnd, &ps);
-        if (w && w->composition) app->force_present = true;   /* also after showing an already drawn hidden window */
-        if (!app->in_frame && w && w->in_size_move) cui__app_live_frame(app);
-        cui_request_redraw(ui);
+        if (!replayed) {
+            if (w) w->hdc_valid = false;
+            app->force_present = true;
+            if (!app->in_frame && w && w->in_size_move) cui__app_live_frame(app);
+            cui_request_redraw(ui);
+        } else if (!app->in_frame && w && w->in_size_move) {
+            cui__app_live_frame(app);
+        }
         return 0;
     }
     case WM_ERASEBKGND:
         return 1;
     case WM_DPICHANGED: {
-        if (w) w->scale = (float)HIWORD(wp) / 96.0f;
+        if (w) { w->scale = (float)HIWORD(wp) / 96.0f; w->hdc_valid = false; }
         RECT *r = (RECT *)lp;
         if (w && w->full.on) cui__win32_cover_monitor(hwnd);
         else if (!w || !w->full.leaving)
@@ -869,6 +906,7 @@ static LRESULT CALLBACK cui__win32_proc(HWND hwnd, UINT msg, WPARAM wp, LPARAM l
         return 0;
     }
     case WM_DISPLAYCHANGE:   /* another resolution, or a monitor less */
+        if (w) w->hdc_valid = false;
         if (w && w->full.on && !IsIconic(hwnd)) cui__win32_cover_monitor(hwnd);
         break;
     case WM_GETMINMAXINFO: {
@@ -1122,6 +1160,8 @@ bool cui__plat_init(cui_app *app) {
     app->backdrop.apply = cui__win32_set_backdrop;
     app->set_custom_title_bar = cui__win32_set_custom_title_bar;
     app->sw_surface = cui__win32_sw_surface;
+    app->plat_can_present_sw_ops = cui__win32_can_present_sw_ops;
+    app->plat_present_sw_ops = cui__win32_present_sw_ops;
     return true;
 }
 
@@ -1258,6 +1298,7 @@ static void cui__win32_alpha_dib_release(cui__win32 *w) {
 static bool cui__win32_alpha_dib(cui_app *app, int width, int height) {
     cui__win32 *w = cui__w(app);
     if (w->alpha_dc && w->alpha_bits && w->alpha_width == width && w->alpha_height == height) return true;
+    w->hdc_valid = false;
     cui__win32_alpha_dib_release(w);   /* a resize needs a surface of the new size */
     BITMAPINFO *bmi = &w->bmi;
     memset(bmi, 0, sizeof *bmi);
@@ -1465,8 +1506,14 @@ void cui__plat_present(cui_app *app, const void *bgra, int width, int height, in
                 for (int y = 0; y < height; y++) memcpy(dst + (size_t)y * (size_t)width * 4, src + (size_t)y * (size_t)stride, (size_t)width * 4);
             }
         }
-        BitBlt(w->hdc, 0, 0, width, height, w->alpha_dc, 0, 0, SRCCOPY);
-        GdiFlush();   /* GDI may batch the copy; the next frame draws straight into alpha_bits */
+        if (BitBlt(w->hdc, 0, 0, width, height, w->alpha_dc, 0, 0, SRCCOPY) && GdiFlush()) {
+            w->hdc_valid = true;
+            w->hdc_w = width;
+            w->hdc_h = height;
+        } else {
+            w->hdc_valid = false;
+            app->force_present = true;
+        }
         return;
     }
     BITMAPINFO *bmi = &w->bmi;
@@ -1553,10 +1600,73 @@ static void *cui__win32_sw_surface(cui_app *app, int width, int height, int *str
 
 /* True when the software renderer draws into the DIB section, which then holds the last
  * complete frame: the window is opaque, software rendered, and the DIB has its size. */
+static bool cui__win32_can_present_sw_ops(cui_app *app, int width, int height) {
+    cui__win32 *w = cui__w(app);
+    if (!w || w->composition || app->backdrop.active != CUI_BACKDROP_NONE ||
+        cui__win32_is_layered_backdrop(app->backdrop.active) || IsIconic(w->hwnd))
+        return false;
+    if (!w->alpha_dc || !w->alpha_bits || w->alpha_width != width || w->alpha_height != height ||
+        !w->hdc_valid || w->hdc_w != width || w->hdc_h != height)
+        return false;
+    BOOL dwm_on = FALSE;
+    return SUCCEEDED(DwmIsCompositionEnabled(&dwm_on)) && dwm_on;
+}
+
+static bool cui__win32_present_sw_ops(cui_app *app, const void *bgra, int width, int height, int stride,
+                                      bool has_scroll, const int scroll_box[4], int dx, int dy,
+                                      int rect_count, const int rects[][4]) {
+    cui__win32 *w = cui__w(app);
+    if (!w || w->composition || app->backdrop.active != CUI_BACKDROP_NONE ||
+        cui__win32_is_layered_backdrop(app->backdrop.active) || IsIconic(w->hwnd))
+        return false;
+    if (stride != width * 4 || bgra != w->alpha_bits || !w->alpha_dc || !w->alpha_bits ||
+        w->alpha_width != width || w->alpha_height != height ||
+        !w->hdc_valid || w->hdc_w != width || w->hdc_h != height)
+        return false;
+    if (has_scroll) {
+        BOOL dwm_on = FALSE;
+        if (FAILED(DwmIsCompositionEnabled(&dwm_on)) || !dwm_on) return false;
+        int sx0 = CUI_MAX(0, scroll_box[0]), sy0 = CUI_MAX(0, scroll_box[1]);
+        int sx1 = CUI_MIN(width, scroll_box[2]), sy1 = CUI_MIN(height, scroll_box[3]);
+        int vw = sx1 - sx0, vh = sy1 - sy0;
+        if (vw <= 0 || vh <= 0) return false;
+        BOOL ok;
+        if (dy != 0 && dx == 0) {
+            if (dy >= vh || -dy >= vh) return false;
+            if (dy > 0) ok = BitBlt(w->hdc, sx0, sy0, vw, vh - dy, w->hdc, sx0, sy0 + dy, SRCCOPY);
+            else        ok = BitBlt(w->hdc, sx0, sy0 - dy, vw, vh + dy, w->hdc, sx0, sy0, SRCCOPY);
+        } else if (dx != 0 && dy == 0) {
+            if (dx >= vw || -dx >= vw) return false;
+            if (dx > 0) ok = BitBlt(w->hdc, sx0, sy0, vw - dx, vh, w->hdc, sx0 + dx, sy0, SRCCOPY);
+            else        ok = BitBlt(w->hdc, sx0 - dx, sy0, vw + dx, vh, w->hdc, sx0, sy0, SRCCOPY);
+        } else {
+            return false;
+        }
+        if (!ok) {
+            w->hdc_valid = false;
+            return false;
+        }
+    }
+    for (int i = 0; i < rect_count; i++) {
+        int rx0 = CUI_MAX(0, rects[i][0]), ry0 = CUI_MAX(0, rects[i][1]);
+        int rx1 = CUI_MIN(width, rects[i][2]), ry1 = CUI_MIN(height, rects[i][3]);
+        if (rx1 > rx0 && ry1 > ry0 &&
+            !BitBlt(w->hdc, rx0, ry0, rx1 - rx0, ry1 - ry0, w->alpha_dc, rx0, ry0, SRCCOPY)) {
+            w->hdc_valid = false;
+            return false;
+        }
+    }
+    if (!GdiFlush()) {
+        w->hdc_valid = false;
+        return false;
+    }
+    return true;
+}
+
 static bool cui__win32_sw_surface_holds(cui_app *app, int width, int height) {
     cui__win32 *w = cui__w(app);
     return w && app->software && !app->gl && !app->gpu && !w->composition && app->backdrop.active == CUI_BACKDROP_NONE &&
-           w->alpha_dc && w->alpha_bits && w->alpha_width == width && w->alpha_height == height;
+           w->alpha_dc && w->alpha_bits && w->alpha_width == width && w->alpha_height == height && !app->sw_buffer_stale;
 }
 
 bool cui__plat_present_part(cui_app *app, const void *bgra, int width, int height, int stride, int x, int y, int pw, int ph) {
@@ -1578,8 +1688,16 @@ bool cui__plat_present_part(cui_app *app, const void *bgra, int width, int heigh
             memcpy(dst + sy * dst_stride + (size_t)x * 4, src + sy * (size_t)stride + (size_t)x * 4, row_bytes);
         }
     }
-    BitBlt(w->hdc, x, y, pw, ph, w->alpha_dc, x, y, SRCCOPY);
-    GdiFlush();   /* as in cui__plat_present: the next frame writes alpha_bits */
+    if (!BitBlt(w->hdc, x, y, pw, ph, w->alpha_dc, x, y, SRCCOPY) || !GdiFlush()) {
+        w->hdc_valid = false;
+        return false;
+    }
+    if (x == 0 && y == 0 && pw == width && ph == height &&
+        app->backdrop.active == CUI_BACKDROP_NONE && !app->sw_buffer_stale) {
+        w->hdc_valid = true;
+        w->hdc_w = width;
+        w->hdc_h = height;
+    }
     return true;
 }
 

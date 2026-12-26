@@ -1324,7 +1324,7 @@ void cui__paint_scrollbars(cui_ctx *ui, cui_node *n, cui_rect clip) {
     }
     if (max_y > 0.5f) {
         cui_rect zone = { r.x + r.w - CUI__SCROLLBAR_ZONE, r.y, CUI__SCROLLBAR_ZONE, r.h };
-        cui__paint_add_hit(ui, n->id ^ 0x5C5C5C5Cu, cui__rect_intersect(zone, clip), CUI_NF_INTERACTIVE);
+        cui__paint_add_hit(ui, n->id ^ 0x5C5C5C5Cu, cui__rect_intersect(cui__xform_rect(ui, zone), clip), CUI_NF_INTERACTIVE);
         if (st->bar_t > 0.01f) {
             float thumb_h = CUI_MAX(28.0f, r.h * r.h / st->content_h);
             float track = r.h - thumb_h - 6;

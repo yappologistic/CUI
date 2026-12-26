@@ -907,7 +907,8 @@ static void cui__paint_diff_divider(cui_ctx *ui, cui_node *n, void *data) {
     const cui__diff_common *c = data;
     cui_node *sc = &ui->nodes[n->parent];
     cui_rect v = sc->rect;
-    cui_draw_rect(ui, (cui_rect){ v.x + floorf(v.w * 0.5f), v.y, 1, v.h }, CUI_CORNERS(0), c->line);
+    float hx = sc->rtl ? -sc->scroll_x : sc->scroll_x;
+    cui_draw_rect(ui, (cui_rect){ v.x + floorf(v.w * 0.5f) + hx, v.y + sc->scroll_y, 1, v.h }, CUI_CORNERS(0), c->line);
 }
 
 typedef struct {

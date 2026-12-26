@@ -2,6 +2,13 @@
 
 What changed in CUI, newest first. Every component mentioned here runs live in the docs.
 
+## Unreleased
+
+### Changed
+
+- Scroll-blit hints now cover horizontal scroll areas (LTR and RTL), fractional display scales (e.g. 125%, 150%, 175%), and `fade_edges` scroll areas by translating scrolled content by exact integer physical pixels via `cui__push_xform_px` (`dx_px` and `scroll_x_px` added at the end of `cui_scroll_blit`). See [Draw data](docs/rendering.md#draw-data).
+- The software renderer adds bit-exact IEEE-754 SIMD blending (`SSE2`/`NEON`), parallel per-strip background clears, bucket-local sub-clip hashing, multi-span scrollbar fringe diff-trimming, and coalesced present rectangles. On Windows with DWM active, `cui_app` can defer the scroll `memmove` to a native self-`BitBlt` on the window DC and fall back cleanly to a full DIB repaint if DWM or `BitBlt` fails.
+
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
 A board for mind maps and whiteboards: boxes placed freely on a canvas, joined by lines that can be labelled and styled. App windows can go fullscreen, ask before they close and be woken from another thread; on Microsoft Windows they can also draw their own title bar and show the system's backdrop materials. There is a native Wayland window and an SDL3 backend, tables fold rows into groups, and trace viewers and flame graphs tell the time under the pointer. Software rendering is faster, above all when scrolling, and many fixes concern focus, pickers, overlays and charts. "Changed" lists what an app may have to adjust.

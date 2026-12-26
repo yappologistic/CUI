@@ -229,7 +229,7 @@ static void cui__nc_paint_wheel_hit(cui_ctx *ui, cui_id scroll_id, cui_rect r) {
     cui_scroll_state *ss = cui_state(ui, scroll_id, sizeof *ss);
     ss->view_w = r.w; ss->view_h = r.h;
     ss->content_w = r.w + 1e6f; ss->content_h = r.h + 1e6f;
-    cui__paint_add_hit(ui, scroll_id, cui__rect_intersect(r, cp), CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y);
+    cui__paint_add_hit(ui, scroll_id, cui__rect_intersect(cui__xform_rect(ui, r), cp), CUI_NF_SCROLL_X | CUI_NF_SCROLL_Y);
 }
 
 /* dots on the grid, doubling their spacing when zoomed far out */

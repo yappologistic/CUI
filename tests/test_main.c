@@ -14503,13 +14503,317 @@ static void test_sw_scroll_blit(void) {
             CHECK(mismatches == 0);
             CHECK(!trailing_empty);
             if (kind == 0) CHECK(consec_hints > 0);
-            if (kind <= 2) CHECK(moved > 0);
-            if (kind == 4 || kind == 5) CHECK(any_hints == 0);
+            if (kind <= 2 || kind == 5) CHECK(moved > 0);
+            if (kind == 4) CHECK(any_hints == 0);
             cui_destroy(ui);
             cui_sw_destroy(inc_a); cui_sw_destroy(inc_b);
         }
         free(A); free(B);
     }
+}
+
+/* ---- universal scroll-blit (fractional scales, horizontal LTR/RTL, fade_edges, 1 & 4 threads) ---- */
+typedef struct { int mode; int frame; bool rtl; } sb_ext_ctx;
+static void build_sb_ext(cui_ctx *ui, void *u) {
+    sb_ext_ctx *s = u;
+    char buf[64];
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_COLOR_BACKGROUND, .pad = 8,
+               .direction = s->rtl ? CUI_DIRECTION_RTL : CUI_DIRECTION_LTR) {
+        if (s->mode == 2) {
+            cui_row(ui, .id = "hlist", .width = CUI_FILL, .height = CUI_FILL, .scroll_x = true, .gap = 8, .pad = 6) {
+                for (int i = 0; i < 40; i++) {
+                    cui_column(ui, .width = CUI_PX(70), .height = CUI_FILL, .pad = 4) {
+                        for (int r = 0; r < 8; r++) {
+                            snprintf(buf, sizeof buf, "C%d.%d", i, r);
+                            cui_label(ui, buf);
+                        }
+                    }
+                }
+            }
+        } else {
+            cui_scroll(ui, .id = "vlist", .pad = 6, .gap = 4, .width = CUI_FILL, .height = CUI_FILL, .fade_edges = (s->mode == 1)) {
+                for (int i = 0; i < 60; i++) {
+                    cui_row(ui, .gap = 6, .pad = 4) {
+                        snprintf(buf, sizeof buf, "Item %d sample text", i);
+                        cui_label(ui, buf);
+                    }
+                }
+            }
+        }
+    }
+}
+static void test_sw_scroll_blit_extended(void) {
+    printf("software renderer: scroll-blit exactness across fractional scales, fade_edges, and horizontal LTR/RTL (1 & 4 threads)\n");
+    static const float scales[] = { 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f };
+    static const int threads_list[] = { 1, 4 };
+    static const unsigned char marker[4] = { 7, 13, 29, 255 };
+    int W_log = 360, H_log = 260;
+    for (int ti = 0; ti < 2; ti++) {
+        int threads = threads_list[ti];
+        for (int si = 0; si < (int)(sizeof scales / sizeof scales[0]); si++) {
+            float sc = scales[si];
+            int W = (int)(W_log * sc + 0.5f), H = (int)(H_log * sc + 0.5f);
+            unsigned char *A = malloc((size_t)W * H * 4);
+            unsigned char *B = malloc((size_t)W * H * 4);
+            CHECK(A && B);
+            for (int mode = 0; mode <= 2; mode++) {
+                int rtl_max = mode == 2 ? 2 : 1;
+                for (int rtl = 0; rtl < rtl_max; rtl++) {
+                    inc_a = cui_sw_create(); inc_b = cui_sw_create();
+                    cui_sw_set_threads(inc_a, threads);
+                    cui_sw_set_threads(inc_b, threads);
+                    cui_sw_set_incremental(inc_a, true);
+                    cui_renderer_iface r = { NULL, inc_create, inc_update, inc_destroy };
+                    cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = r, .theme = CUI_THEME_LIGHT });
+                    cui_set_viewport(ui, (float)W_log, (float)H_log, sc);
+                    sb_ext_ctx s = { mode, 0, rtl != 0 };
+                    cui_input_mouse_move(ui, 180.0f, 130.0f);
+                    int mismatches = 0, moved = 0;
+                    bool prev_hint = false;
+                    for (int f = 0; f < 48; f++) {
+                        s.frame = f;
+                        if (f >= 3 && (f % 12) < 3) {
+                            if (mode == 2) cui_input_scroll(ui, (f % 24) < 12 ? -1.5f : 1.0f, 0);
+                            else cui_input_scroll(ui, 0, (f % 24) < 12 ? -1.75f : 1.0f);
+                        }
+                        cui_begin_frame(ui, 1.0f / 60.0f);
+                        build_sb_ext(ui, &s);
+                        cui_end_frame(ui);
+                        const cui_draw_data *dd = cui_get_draw_data(ui);
+                        size_t mark = 0;
+                        bool marked = false;
+                        if (prev_hint && dd->scroll_blit_count > 0) {
+                            const cui_scroll_blit *sb = &dd->scroll_blits[0];
+                            int mx = (sb->x0 + sb->x1) / 2, my = (sb->y0 + sb->y1) / 2;
+                            int fx = mx + sb->dx_px, fy = my + sb->dy_px;
+                            if (fx >= sb->x0 && fx < sb->x1 && fy >= sb->y0 && fy < sb->y1) {
+                                mark = ((size_t)my * W + mx) * 4;
+                                memcpy(A + ((size_t)fy * W + fx) * 4, marker, 4);
+                                marked = true;
+                            }
+                        }
+                        prev_hint = dd->scroll_blit_count > 0;
+                        cui_sw_render(inc_a, dd, A, W, H, W * 4, CUI_SW_RGBA);
+                        cui_sw_render(inc_b, dd, B, W, H, W * 4, CUI_SW_RGBA);
+                        if (marked && memcmp(A + mark, marker, 4) == 0) { moved++; memcpy(A + mark, B + mark, 4); }
+                        if (memcmp(A, B, (size_t)W * H * 4) != 0) mismatches++;
+                    }
+                    CHECK(mismatches == 0);
+                    CHECK(moved > 0);
+                    cui_destroy(ui);
+                    cui_sw_destroy(inc_a); cui_sw_destroy(inc_b);
+                }
+            }
+            free(A); free(B);
+        }
+    }
+}
+static void build_sb_divider_dither(cui_ctx *ui, void *u) {
+    (void)u;
+    static const float a[8] = { 18, 26, 21, 34, 29, 41, 38, 49 };
+    static const float b[8] = { 10, 14, 15, 19, 22, 20, 27, 25 };
+    cui_series s[2] = { { "API", a, 8, { 0 } }, { "Web", b, 8, { 0 } } };
+    cui_row(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_COLOR_BACKGROUND) {
+        cui_box(ui, .width = CUI_PX(120), .height = CUI_FILL, .bg = CUI_COLOR_SURFACE) {
+            cui_label(ui, "Sidebar");
+        }
+        cui_box(ui, .width = CUI_PX(1), .height = CUI_FILL, .bg = CUI_COLOR_BORDER) {}
+        cui_scroll(ui, .id = "chart_sc", .width = CUI_FILL, .height = CUI_FILL, .pad = 12, .gap = 12, .fade_edges = true) {
+            cui_line_chart(ui, "dc1", s, 2, .dither = true, .stacked = true, .smooth = true, .height = 180);
+            cui_line_chart(ui, "dc2", s, 2, .dither = true, .smooth = true, .height = 180);
+            for (int i = 0; i < 16; i++) {
+                cui_push_id_int(ui, i);
+                cui_box(ui, .width = CUI_FILL, .height = CUI_PX(28)) { cui_label(ui, "Row item"); }
+                cui_pop_id(ui);
+            }
+        }
+    }
+}
+static void test_sw_scroll_blit_divider_dither(void) {
+    printf("software renderer: scroll-blit exactness with 1px divider and dither area chart\n");
+    const float sc = 2.0f;
+    const int W_log = 480, H_log = 300;
+    const int W = (int)(W_log * sc), H = (int)(H_log * sc);
+    unsigned char *A = malloc((size_t)W * H * 4);
+    unsigned char *B = malloc((size_t)W * H * 4);
+    CHECK(A && B);
+    inc_a = cui_sw_create(); inc_b = cui_sw_create();
+    cui_sw_set_threads(inc_a, 1);
+    cui_sw_set_threads(inc_b, 1);
+    cui_sw_set_incremental(inc_a, true);
+    cui_renderer_iface r = { NULL, inc_create, inc_update, inc_destroy };
+    cui_ctx *ui = cui_create(&(cui_ctx_desc){ .renderer = r, .theme = CUI_THEME_LIGHT });
+    cui_set_viewport(ui, (float)W_log, (float)H_log, sc);
+    cui_input_mouse_move(ui, 300.0f, 150.0f);
+    int mismatches = 0, blits_seen = 0;
+    for (int f = 0; f < 16; f++) {
+        if (f >= 3) cui_input_scroll(ui, 0.0f, -1.0f);
+        cui_begin_frame(ui, 1.0f / 60.0f);
+        build_sb_divider_dither(ui, NULL);
+        cui_end_frame(ui);
+        const cui_draw_data *dd = cui_get_draw_data(ui);
+        if (dd->scroll_blit_count > 0) blits_seen++;
+        cui_sw_render(inc_a, dd, A, W, H, W * 4, CUI_SW_BGRA);
+        cui_sw_render(inc_b, dd, B, W, H, W * 4, CUI_SW_BGRA);
+        if (memcmp(A, B, (size_t)W * H * 4) != 0) mismatches++;
+    }
+    CHECK(blits_seen > 0);
+    CHECK(mismatches == 0);
+    cui_destroy(ui);
+    cui_sw_destroy(inc_a); cui_sw_destroy(inc_b);
+    free(A); free(B);
+}
+
+static char sw_ed_buf[4096];
+static void build_scrolled_editor_wheel_hit(cui_ctx *ui, void *u) {
+    (void)u;
+    cui_scroll(ui, .id = "outer_ed_sc", .width = CUI_PX(320), .height = CUI_PX(180)) {
+        cui_box(ui, .id = "ed_spacer", .width = CUI_FILL, .height = CUI_PX(240)) { cui_label(ui, "Spacer"); }
+        cui_code_editor(ui, "scrolled_ed", sw_ed_buf, sizeof sw_ed_buf, .width = CUI_FILL, .height = 160);
+        cui_box(ui, .width = CUI_FILL, .height = CUI_PX(240)) { cui_label(ui, "Footer"); }
+    }
+}
+static void test_scrolled_editor_wheel_hit(void) {
+    printf("layout: wheel region inside scrolled container registers transformed hit\n");
+    sw_ed_buf[0] = 0;
+    for (int i = 0; i < 40; i++) {
+        size_t n = strlen(sw_ed_buf);
+        snprintf(sw_ed_buf + n, sizeof sw_ed_buf - n, "line %d\n", i);
+    }
+    cui_ctx *ui = cui_create(NULL);
+    cui_set_viewport(ui, 360, 220, 1);
+    cui_set_reduced_motion(ui, true);
+    run(ui, build_scrolled_editor_wheel_hit, NULL, 2);
+    float sy0 = cui_get_rect(ui, cui_make_id(ui, "ed_spacer")).y;
+    cui_input_mouse_move(ui, 120, 90);
+    cui_input_scroll(ui, 0.0f, -5.0f);   /* scroll outer_ed_sc down 220px so editor enters viewport */
+    run(ui, build_scrolled_editor_wheel_hit, NULL, 2);
+    float sy_before = cui_get_rect(ui, cui_make_id(ui, "ed_spacer")).y;
+    CHECK(sy0 - sy_before > 100.0f);
+    /* Scroll inside the visible editor area: editor should consume it, NOT outer_ed_sc */
+    cui_input_mouse_move(ui, 120, 90);
+    cui_input_scroll(ui, 0.0f, -1.0f);
+    run(ui, build_scrolled_editor_wheel_hit, NULL, 1);
+    float sy_after = cui_get_rect(ui, cui_make_id(ui, "ed_spacer")).y;
+    CHECK(fabsf(sy_after - sy_before) < 0.01f);
+    cui_destroy(ui);
+}
+
+/* ---- bit-exact SIMD/LUT blending parity vs scalar formula ---- */
+static uint8_t ref_blend_ch(float s, uint8_t d, float ia) {
+    float v = s + (d / 255.0f) * ia;
+    if (v < 0.0f) v = 0.0f; else if (v > 1.0f) v = 1.0f;
+    return (uint8_t)(v * 255.0f + 0.5f);
+}
+static void test_sw_blend_simd_exact(void) {
+    printf("software renderer: SIMD/LUT blend matches scalar formula bit-for-bit (RGBA & BGRA)\n");
+    static const int alphas[] = { 0, 1, 2, 17, 64, 127, 128, 129, 200, 253, 254, 255 };
+    static const uint8_t colors[][3] = { {0,0,0}, {255,255,255}, {255,0,0}, {0,180,90}, {37,99,235}, {123,45,67} };
+    cui_sw_renderer *sw = cui_sw_create();
+    cui_sw_set_threads(sw, 1);
+    cui_renderer_iface rf = cui_sw_iface(sw);
+    uint8_t *px = malloc(256 * 4);
+    uint8_t bg_rgba[256 * 4];
+    CHECK(px);
+    for (int x = 0; x < 256; x++) {
+        bg_rgba[x * 4 + 0] = (uint8_t)x;
+        bg_rgba[x * 4 + 1] = (uint8_t)((x * 3) & 255);
+        bg_rgba[x * 4 + 2] = (uint8_t)(255 - x);
+        bg_rgba[x * 4 + 3] = 255;
+    }
+    uint8_t r8[256];
+    for (int i = 0; i < 256; i++) r8[i] = (uint8_t)i;
+    cui_texture tbg = rf.texture_create(rf.user, 256, 1, CUI_TEXTURE_RGBA8, bg_rgba);
+    cui_texture t8 = rf.texture_create(rf.user, 256, 1, CUI_TEXTURE_R8, r8);
+    for (int fmt_i = 0; fmt_i < 2; fmt_i++) {
+        cui_sw_format fmt = fmt_i ? CUI_SW_BGRA : CUI_SW_RGBA;
+        int ri = fmt_i ? 2 : 0, bi = fmt_i ? 0 : 2;
+        for (size_t ci = 0; ci < sizeof colors / sizeof colors[0]; ci++) {
+            for (size_t ai = 0; ai < sizeof alphas / sizeof alphas[0]; ai++) {
+                cui_color fg = { colors[ci][0], colors[ci][1], colors[ci][2], (uint8_t)alphas[ai] };
+                float cr = fg.r / 255.0f, cg = fg.g / 255.0f, cb = fg.b / 255.0f, ca = fg.a / 255.0f;
+                for (int run_i = 0; run_i < 2; run_i++) {
+                    int n = run_i ? 256 : 7;
+                    cui_vertex v[8];
+                    memset(v, 0, sizeof v);
+                    v[0].x = 0; v[0].y = 0; v[0].u = 0; v[0].v = 0;
+                    v[1].x = 256; v[1].y = 0; v[1].u = 1; v[1].v = 0;
+                    v[2].x = 256; v[2].y = 1; v[2].u = 1; v[2].v = 1;
+                    v[3].x = 0; v[3].y = 1; v[3].u = 0; v[3].v = 1;
+                    for (int k = 0; k < 4; k++) { v[k].mode = CUI_SHADE_IMAGE; v[k].color = (cui_color){255,255,255,255}; v[k].hw = 256.0f; v[k].hh = 256.0f; }
+                    v[4].x = 0; v[4].y = 0;
+                    v[5].x = (float)n; v[5].y = 0;
+                    v[6].x = (float)n; v[6].y = 1;
+                    v[7].x = 0; v[7].y = 1;
+                    for (int k = 4; k < 8; k++) { v[k].mode = CUI_SHADE_SOLID; v[k].color = fg; }
+                    uint32_t ix[12] = { 0, 1, 2, 0, 2, 3, 4, 5, 6, 4, 6, 7 };
+                    cui_draw_cmd cmds[2] = {
+                        { { 0, 0, 256, 1 }, tbg, 0, 6 },
+                        { { 0, 0, (float)n, 1 }, 0, 6, 6 },
+                    };
+                    cui_draw_data dd = { v, 8, ix, 12, cmds, 2, 256, 1, { 0, 0, 0, 255 }, t8, NULL, 0 };
+                    cui_sw_render(sw, &dd, px, 256, 1, 256 * 4, fmt);
+                    for (int x = 0; x < n; x++) {
+                        uint8_t br = bg_rgba[x * 4 + 0], bg_ = bg_rgba[x * 4 + 1], bb = bg_rgba[x * 4 + 2];
+                        uint8_t er = br, eg = bg_, eb = bb, ea = 255;
+                        if (ca > 0.0005f) {
+                            if (ca >= 0.9995f) {
+                                er = (uint8_t)(cr * 255.0f + 0.5f);
+                                eg = (uint8_t)(cg * 255.0f + 0.5f);
+                                eb = (uint8_t)(cb * 255.0f + 0.5f);
+                                ea = 255;
+                            } else {
+                                float ia = 1.0f - ca;
+                                er = ref_blend_ch(cr * ca, br, ia);
+                                eg = ref_blend_ch(cg * ca, bg_, ia);
+                                eb = ref_blend_ch(cb * ca, bb, ia);
+                                ea = ref_blend_ch(ca, 255, ia);
+                            }
+                        }
+                        uint8_t *p = px + x * 4;
+                        CHECK(p[ri] == er && p[1] == eg && p[bi] == eb && p[3] == ea);
+                    }
+                }
+                cui_color bg = { 40, 120, 200, 255 };
+                cui_vertex v[4];
+                memset(v, 0, sizeof v);
+                v[0].x = 0; v[0].y = 0; v[0].u = 0; v[0].v = 0;
+                v[1].x = 256; v[1].y = 0; v[1].u = 1; v[1].v = 0;
+                v[2].x = 256; v[2].y = 1; v[2].u = 1; v[2].v = 1;
+                v[3].x = 0; v[3].y = 1; v[3].u = 0; v[3].v = 1;
+                for (int k = 0; k < 4; k++) { v[k].mode = CUI_SHADE_TEXT; v[k].color = fg; }
+                uint32_t ix[6] = { 0, 1, 2, 0, 2, 3 };
+                cui_draw_cmd cmd = { { 0, 0, 256, 1 }, t8, 0, 6 };
+                cui_draw_data dd = { v, 4, ix, 6, &cmd, 1, 256, 1, bg, t8, NULL, 0 };
+                cui_sw_render(sw, &dd, px, 256, 1, 256 * 4, fmt);
+                for (int x = 0; x < 256; x++) {
+                    float cov = x / 255.0f;
+                    float al = ca * cov;
+                    uint8_t er = bg.r, eg = bg.g, eb = bg.b, ea = bg.a;
+                    if (al > 0.0005f) {
+                        if (al >= 0.9995f) {
+                            er = (uint8_t)((cr * al > 1 ? 1 : cr * al) * 255.0f + 0.5f);
+                            eg = (uint8_t)((cg * al > 1 ? 1 : cg * al) * 255.0f + 0.5f);
+                            eb = (uint8_t)((cb * al > 1 ? 1 : cb * al) * 255.0f + 0.5f);
+                            ea = 255;
+                        } else {
+                            float ia = 1.0f - al;
+                            er = ref_blend_ch(cr * al, bg.r, ia);
+                            eg = ref_blend_ch(cg * al, bg.g, ia);
+                            eb = ref_blend_ch(cb * al, bg.b, ia);
+                            ea = ref_blend_ch(al, bg.a, ia);
+                        }
+                    }
+                    uint8_t *p = px + x * 4;
+                    CHECK(p[ri] == er && p[1] == eg && p[bi] == eb && p[3] == ea);
+                }
+            }
+        }
+    }
+    rf.texture_destroy(rf.user, tbg);
+    rf.texture_destroy(rf.user, t8);
+    free(px);
+    cui_sw_destroy(sw);
 }
 
 /* ---- software renderer: empty textures and updates that hang over an edge ---- */
@@ -15277,6 +15581,10 @@ int main(void) {
     test_atlas_wide_glyph();
     test_sw_incremental();
     test_sw_scroll_blit();
+    test_sw_scroll_blit_extended();
+    test_sw_scroll_blit_divider_dither();
+    test_scrolled_editor_wheel_hit();
+    test_sw_blend_simd_exact();
     test_sw_texture_edges();
     test_emoji_release();
     test_planning();

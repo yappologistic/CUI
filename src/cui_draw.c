@@ -61,7 +61,22 @@ void cui__push_xform(cui_ctx *ui, float s, float ox, float oy, float alpha, floa
     n.oy = by * p.scale + p.oy;
     n.alpha = alpha * p.alpha;
     n.tx = n.ty = 0;
+    n.scroll_shift = p.scroll_shift;
     dl->xform_stack[dl->xform_depth++] = n;
+}
+
+/* Pure pixel-space translation transform (keeps scrolled children aligned to whole
+ * physical pixels at every display scale, including 125% / 150% / 175%). */
+bool cui__push_xform_px(cui_ctx *ui, float ox_px, float oy_px) {
+    cui_draw_list *dl = &ui->dl;
+    if (dl->xform_depth >= 32) return false;
+    cui_xform p = dl->xform_stack[dl->xform_depth - 1];
+    cui_xform n = p;
+    n.ox += ox_px * p.scale;
+    n.oy += oy_px * p.scale;
+    n.scroll_shift = true;
+    dl->xform_stack[dl->xform_depth++] = n;
+    return true;
 }
 
 void cui__pop_xform(cui_ctx *ui) { if (ui->dl.xform_depth > 1) ui->dl.xform_depth--; }
@@ -129,22 +144,32 @@ static void cui__sdf_quad(cui_ctx *ui, float cx, float cy, float hw, float hh, f
                           cui_texture tex, float u0, float v0, float u1, float v1) {
     cui_xform x = cui__xf(ui);
     float s = x.scale;
-    float ncx = cx * s + x.ox, ncy = cy * s + x.oy;
     float nhw = hw * s, nhh = hh * s, ne = expand * s;
     if (mode == CUI_SHADE_RRECT || mode == CUI_SHADE_IMAGE) ne = CUI_MAX(ne, 1.0f);
-    float x0 = ncx - nhw - ne, y0 = ncy - nhh - ne, x1 = ncx + nhw + ne, y1 = ncy + nhh + ne;
+    float x0, y0, x1, y1, lx0, lx1, ly0, ly1;
+    if (x.scroll_shift) {
+        float cxs = cx * s, cys = cy * s;
+        float bx0 = cxs - nhw - ne, by0 = cys - nhh - ne, bx1 = cxs + nhw + ne, by1 = cys + nhh + ne;
+        x0 = bx0 + x.ox; y0 = by0 + x.oy; x1 = bx1 + x.ox; y1 = by1 + x.oy;
+        lx0 = bx0 - cxs; lx1 = bx1 - cxs; ly0 = by0 - cys; ly1 = by1 - cys;
+    } else {
+        float ncx = cx * s + x.ox, ncy = cy * s + x.oy;
+        x0 = ncx - nhw - ne; y0 = ncy - nhh - ne; x1 = ncx + nhw + ne; y1 = ncy + nhh + ne;
+        lx0 = x0 - ncx; lx1 = x1 - ncx; ly0 = y0 - ncy; ly1 = y1 - ncy;
+    }
     if (cui__clip_rejects(ui, x0, y0, x1, y1)) return;
     float a = x.alpha;
     cui__set_texture(ui, tex);
     uint32_t base;
     cui_vertex *v = cui__reserve(ui, 4, 6, &base);
     float px[4] = { x0, x1, x1, x0 }, py[4] = { y0, y0, y1, y1 };
+    float lxs[4] = { lx0, lx1, lx1, lx0 }, lys[4] = { ly0, ly0, ly1, ly1 };
     float uu[4] = { u0, u1, u1, u0 }, vv[4] = { v0, v0, v1, v1 };
     cui_color cc[4] = { c_tl, c_tr, c_br, c_bl };
     float maxr = CUI_MIN(nhw, nhh);
     for (int i = 0; i < 4; i++) {
         v[i].x = px[i]; v[i].y = py[i];
-        v[i].lx = px[i] - ncx; v[i].ly = py[i] - ncy;
+        v[i].lx = lxs[i]; v[i].ly = lys[i];
         v[i].hw = nhw; v[i].hh = nhh;
         v[i].r_tl = CUI_MIN(rad.tl * s, maxr); v[i].r_tr = CUI_MIN(rad.tr * s, maxr);
         v[i].r_br = CUI_MIN(rad.br * s, maxr); v[i].r_bl = CUI_MIN(rad.bl * s, maxr);
@@ -544,7 +569,7 @@ void cui__draw_triangles(cui_ctx *ui, const cui_cvert *src, int nv, const uint32
 /* ---- ordered dither ---- */
 
 /* what every dither vertex shares: the grid in pixels, the cut, the dot color and the floor */
-typedef struct { float cell, gx, gy, phx, phy, cx, cy, hw, hh, fl; cui_corners rr; cui_color c; } cui__dither_px;
+typedef struct { float cell, gx, gy, phx, phy, cx, cy, hw, hh, fl; cui_corners rr; cui_color c; bool shaped; } cui__dither_px;
 
 static bool cui__dither_setup(cui_ctx *ui, const cui__dither *d, cui__dither_px *g, cui_xform *x) {
     g->c = cui_color_of(ui, d->color);
@@ -558,7 +583,9 @@ static bool cui__dither_setup(cui_ctx *ui, const cui__dither *d, cui__dither_px 
     g->phx = roundf(d->phase.x); g->phy = roundf(d->phase.y);
     g->cx = 0; g->cy = 0; g->hw = 1e6f; g->hh = 1e6f;
     g->rr = (cui_corners){ 0, 0, 0, 0 };
+    g->shaped = false;
     if (d->shape.w > 0 && d->shape.h > 0) {
+        g->shaped = true;
         g->hw = d->shape.w * 0.5f * s; g->hh = d->shape.h * 0.5f * s;
         g->cx = (d->shape.x + d->shape.w * 0.5f) * s + x->ox; g->cy = (d->shape.y + d->shape.h * 0.5f) * s + x->oy;
         float m = CUI_MIN(g->hw, g->hh);
@@ -575,7 +602,8 @@ static bool cui__dither_setup(cui_ctx *ui, const cui__dither *d, cui__dither_px 
 static void cui__dither_vert(cui_vertex *v, const cui__dither_px *g, float px, float py, int density) {
     v->x = px; v->y = py;
     v->u = (px - g->gx) / g->cell + g->phx; v->v = (py - g->gy) / g->cell + g->phy;
-    v->lx = px - g->cx; v->ly = py - g->cy; v->hw = g->hw; v->hh = g->hh;
+    v->lx = g->shaped ? px - g->cx : 0.0f; v->ly = g->shaped ? py - g->cy : 0.0f;
+    v->hw = g->hw; v->hh = g->hh;
     v->r_tl = g->rr.tl; v->r_tr = g->rr.tr; v->r_br = g->rr.br; v->r_bl = g->rr.bl;
     v->border = g->fl;
     v->mode = CUI_SHADE_DITHER;

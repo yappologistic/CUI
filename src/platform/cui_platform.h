@@ -49,6 +49,11 @@ struct cui_app {
     bool title_bar;            /* the app draws the caption instead of the system */
     bool (*set_custom_title_bar)(cui_app *app, bool custom);   /* optional window-thread frame change */
     void *(*sw_surface)(cui_app *app, int width, int height, int *stride);   /* optional zero-copy software surface */
+    bool (*plat_can_present_sw_ops)(cui_app *app, int width, int height);
+    bool (*plat_present_sw_ops)(cui_app *app, const void *bgra, int width, int height, int stride,
+                                bool has_scroll, const int scroll_box[4], int dx, int dy,
+                                int rect_count, const int rects[][4]);
+    bool sw_buffer_stale;      /* true when scroll_box in sw target was deferred to native self-blit */
     char *clipboard;           /* last clipboard string handed to CUI */
     const char *screenshot_path;  /* CUI_SCREENSHOT: save a PNG and quit */
     int screenshot_frames;

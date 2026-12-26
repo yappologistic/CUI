@@ -204,7 +204,7 @@ void cui__fonts_upload(cui_ctx *ui);
 cui_font cui__resolve_font(cui_ctx *ui, cui_font f);
 
 /* ---- draw list ---- */
-typedef struct cui_xform { float scale, ox, oy, alpha, tx, ty; } cui_xform;
+typedef struct cui_xform { float scale, ox, oy, alpha, tx, ty; bool scroll_shift; } cui_xform;
 
 enum { CUI__MAX_SCROLL_BLITS = 4 };
 #define CUI__SCROLLBAR_ZONE 12.0f
@@ -223,6 +223,7 @@ typedef struct cui_draw_list {
 void cui__draw_reset(cui_ctx *ui);
 int cui__draw_split(cui_ctx *ui);
 void cui__push_xform(cui_ctx *ui, float scale, float ox, float oy, float alpha, float tx, float ty);
+bool cui__push_xform_px(cui_ctx *ui, float ox_px, float oy_px);
 void cui__pop_xform(cui_ctx *ui);
 void cui__draw_glyph_quad(cui_ctx *ui, float x0, float y0, float x1, float y1,
                           float u0, float v0, float u1, float v1, cui_color c);
@@ -268,6 +269,12 @@ void cui__draw_dither_cells(cui_ctx *ui, const cui__dither *d, int i0, int j0, i
 struct cui_sw_renderer;
 void cui__sw_render_screenshot(struct cui_sw_renderer *r, const cui_draw_data *dd,
                                void *rgba, int stride);
+bool cui__sw_last_present_ops(const struct cui_sw_renderer *r,
+                              bool *has_scroll, int scroll_box[4], int *dx, int *dy,
+                              int *rect_count, int rects[][4], int max_rects);
+void cui__sw_set_defer_scroll_bmov(struct cui_sw_renderer *r, bool defer);
+bool cui__sw_bmov_skipped(const struct cui_sw_renderer *r);
+void cui__sw_invalidate_cache(struct cui_sw_renderer *r);
 
 /* ---- layout tree ---- */
 enum {

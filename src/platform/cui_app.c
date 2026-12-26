@@ -390,13 +390,38 @@ void cui__app_render(cui_app *app) {
             target = app->sw_pixels;
             sw_stride = w * 4;
         }
-        cui_sw_render(app->sw, dd, target, w, h, sw_stride, CUI_SW_BGRA);
-        int dx, dy, dw, dh;
-        bool changed = cui_sw_last_damage(app->sw, &dx, &dy, &dw, &dh);
         bool full = app->force_present || !app->presented_once;
+        bool can_ops = !full && app->plat_present_sw_ops && app->plat_can_present_sw_ops &&
+                       app->plat_can_present_sw_ops(app, w, h);
+        if ((full || !can_ops) && app->sw_buffer_stale) {
+            cui__sw_invalidate_cache(app->sw);
+            app->sw_buffer_stale = false;
+        }
+        cui__sw_set_defer_scroll_bmov(app->sw, can_ops);
+        cui_sw_render(app->sw, dd, target, w, h, sw_stride, CUI_SW_BGRA);
+        cui__sw_set_defer_scroll_bmov(app->sw, false);
+        int dx = 0, dy = 0, dw = 0, dh = 0;
+        bool changed = cui_sw_last_damage(app->sw, &dx, &dy, &dw, &dh);
         app->force_present = false;   /* the presenter can request a retry on the next redraw */
-        if (full || (changed && !cui__plat_present_part(app, target, w, h, sw_stride, dx, dy, dw, dh)))
-            cui__plat_present(app, target, w, h, sw_stride);
+        bool presented = false;
+        if (can_ops && changed) {
+            bool has_scroll = false;
+            int sbox[4] = { 0 }, sdx = 0, sdy = 0, rcnt = 0, prects[32][4];
+            if (cui__sw_last_present_ops(app->sw, &has_scroll, sbox, &sdx, &sdy, &rcnt, prects, 32)) {
+                presented = app->plat_present_sw_ops(app, target, w, h, sw_stride, has_scroll, sbox, sdx, sdy, rcnt, (const int (*)[4])prects);
+                if (presented && has_scroll) app->sw_buffer_stale = true;
+            }
+        }
+        if (!presented && (full || changed)) {
+            if (app->sw_buffer_stale || cui__sw_bmov_skipped(app->sw)) {
+                cui__sw_invalidate_cache(app->sw);
+                cui_sw_render(app->sw, dd, target, w, h, sw_stride, CUI_SW_BGRA);
+                app->sw_buffer_stale = false;
+                cui__plat_present(app, target, w, h, sw_stride);
+            } else if (full || !cui__plat_present_part(app, target, w, h, sw_stride, dx, dy, dw, dh)) {
+                cui__plat_present(app, target, w, h, sw_stride);
+            }
+        }
     }
     app->presented_once = true;
     app->last_present = cui__plat_now();
