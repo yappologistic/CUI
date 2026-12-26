@@ -333,6 +333,8 @@ typedef struct cui_node {
     uint8_t text_align;      /* text or row-cell content alignment */
     cui_color text_color;
     float baseline;           /* of text the node paints itself, from its top; 0 = from its content (cui__line_node sets it) */
+    float base_y[2];          /* cui__baseline and cui__measured_baseline, once known */
+    bool base_known[2];
     bool leads;               /* its parent's baseline is its own, not that of the parent's first text */
 
     /* style */

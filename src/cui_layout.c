@@ -345,7 +345,9 @@ static void cui__measure_w(cui_ctx *ui, int i) {
 
 /* ---- baselines ---- */
 
+static float cui__baseline(cui_ctx *ui, int i);
 static float cui__line_baseline(cui_ctx *ui, cui_node *n, int first, int count, bool final, float *line_h);
+static void cui__resolve_h(cui_ctx *ui, int i);
 
 float cui__text_baseline(cui_ctx *ui, cui_font font, float size, float line_h) {
     return (line_h - cui__font_line_height(ui, font, size)) * 0.5f + cui__font_ascent(ui, font, size);
@@ -355,15 +357,14 @@ void cui__line_node(cui_ctx *ui, int node, cui_font font, float size, float line
     ui->nodes[node].baseline = cui__text_baseline(ui, font, size, line_h);
 }
 
-/* A node's height: the one it was given, or before that the one it asks for. */
-static float cui__height(cui_node *n, bool final) {
-    if (final) return n->rect.h;
+/* The height a node asks for. */
+static float cui__asked_height(const cui_node *n) {
     return cui__clamp_size(n->h.kind == CUI_SIZE_FIXED ? n->h.value : n->pref_h, n->min_h, n->max_h);
 }
 
 /* How far the baseline of a node is below its top: that of its first text, or of the
- * child that leads. -1 without any text. */
-static float cui__baseline(cui_ctx *ui, int i, bool final) {
+ * child that leads. -1 without any text. The heights in the node are resolved. */
+static float cui__find_baseline(cui_ctx *ui, int i) {
     cui_node *n = &ui->nodes[i];
     if (n->baseline > 0) return n->baseline;
     if (n->flags & CUI_NF_TEXT) return n->font == CUI_FONT_ICONS ? -1 : cui__text_baseline(ui, n->font, n->font_size, cui__text_line_px(n));
@@ -375,19 +376,19 @@ static float cui__baseline(cui_ctx *ui, int i, bool final) {
     for (int c = n->first, k = 0; k < count; c = ui->nodes[c].next, k++) {
         bool leads = ui->nodes[c].leads;
         if (from >= 0 && !leads) continue;
-        float b = cui__baseline(ui, c, final);
+        float b = cui__baseline(ui, c);
         if (b < 0) continue;
         from = c; at = k; base = b;
         if (leads) break;
     }
     if (from < 0) return -1;
     /* where that child is placed, as in cui__place */
-    float inner = cui__height(n, final) - n->pad[0] - n->pad[2];
-    float h = cui__height(&ui->nodes[from], final), top = 0;
+    float inner = n->rect.h - n->pad[0] - n->pad[2];
+    float h = ui->nodes[from].rect.h, top = 0;
     if (n->dir == CUI_COLUMN) {
         float total = n->gap * (float)(count - 1);
-        for (int c = n->first; c >= 0; c = ui->nodes[c].next) total += cui__height(&ui->nodes[c], final);
-        for (int c = n->first; c != from; c = ui->nodes[c].next) top += cui__height(&ui->nodes[c], final) + n->gap;
+        for (int c = n->first; c >= 0; c = ui->nodes[c].next) total += ui->nodes[c].rect.h;
+        for (int c = n->first; c != from; c = ui->nodes[c].next) top += ui->nodes[c].rect.h + n->gap;
         float free_space = CUI_MAX(0.0f, inner - total);
         switch (n->justify) {
         case CUI_JUSTIFY_CENTER: top += free_space * 0.5f; break;
@@ -400,9 +401,9 @@ static float cui__baseline(cui_ctx *ui, int i, bool final) {
         float line_h = inner;
         if (cui__multiline(ui, n)) {
             line_h = 0;
-            for (int c = n->first, k = 0; k < count; c = ui->nodes[c].next, k++) line_h = CUI_MAX(line_h, cui__height(&ui->nodes[c], final));
+            for (int c = n->first, k = 0; k < count; c = ui->nodes[c].next, k++) line_h = CUI_MAX(line_h, ui->nodes[c].rect.h);
         }
-        float line = cui__line_baseline(ui, n, n->first, count, final, &line_h);
+        float line = cui__line_baseline(ui, n, n->first, count, true, &line_h);
         int al = cui__eff_align(n, &ui->nodes[from]);
         if (al == CUI_ALIGN_BASELINE) top = line - base;
         else if (al == CUI_ALIGN_CENTER) top = (line_h - h) * 0.5f;
@@ -414,6 +415,25 @@ static float cui__baseline(cui_ctx *ui, int i, bool final) {
     return n->pad[0] + top + base;
 }
 
+/* cui__find_baseline, but once per node: rows in rows ask for the same one again and again. */
+static float cui__baseline(cui_ctx *ui, int i) {
+    cui_node *n = &ui->nodes[i];
+    if (!n->base_known[0]) { n->base_y[0] = cui__find_baseline(ui, i); n->base_known[0] = true; }
+    return n->base_y[0];
+}
+
+/* The baseline a node will have at the height it asks for, while the heights are being measured:
+ * a spacer in it takes its share first. */
+static float cui__measured_baseline(cui_ctx *ui, int i) {
+    cui_node *n = &ui->nodes[i];
+    if (!n->base_known[1]) {
+        n->rect.h = cui__asked_height(n);
+        cui__resolve_h(ui, i);
+        n->base_y[1] = cui__baseline(ui, i); n->base_known[1] = true;
+    }
+    return n->base_y[1];
+}
+
 /* The baseline that `count` children of a row share, from the top of their line, or -1 if
  * none of them is aligned to it. Makes the line tall enough for what is above and below it. */
 static float cui__line_baseline(cui_ctx *ui, cui_node *n, int first, int count, bool final, float *line_h) {
@@ -421,7 +441,7 @@ static float cui__line_baseline(cui_ctx *ui, cui_node *n, int first, int count, 
     for (int c = first, k = 0; k < count; c = ui->nodes[c].next, k++) {
         cui_node *ch = &ui->nodes[c];
         if (cui__eff_align(n, ch) != CUI_ALIGN_BASELINE) continue;
-        float h = cui__height(ch, final), b = cui__baseline(ui, c, final);
+        float h = final ? ch->rect.h : cui__asked_height(ch), b = final ? cui__baseline(ui, c) : cui__measured_baseline(ui, c);
         if (b < 0) b = h;   /* no text: its bottom edge stands on the line */
         above = CUI_MAX(above, b);
         below = CUI_MAX(below, h - b);
@@ -437,7 +457,7 @@ static void cui__place_on_baseline(cui_ctx *ui, cui_node *n, int first, int coun
     for (int c = first, k = 0; k < count; c = ui->nodes[c].next, k++) {
         cui_node *ch = &ui->nodes[c];
         if (cui__eff_align(n, ch) != CUI_ALIGN_BASELINE) continue;
-        float b = cui__baseline(ui, c, true);
+        float b = cui__baseline(ui, c);
         ch->rect.y = top + line - (b < 0 ? ch->rect.h : b);
     }
 }
@@ -608,6 +628,7 @@ static void cui__measure_h(cui_ctx *ui, int i) {
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) cui__measure_h(ui, c);
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) cui__measure_h(ui, c);
     n = &ui->nodes[i];
+    n->base_known[1] = false;
     float pref = 0, minc = 0;
     if (n->flags & CUI_NF_TEXT) {
         int lines;
@@ -758,6 +779,7 @@ static void cui__resolve_h(cui_ctx *ui, int i) {
             ch->rect.h = cui__clamp_size(v, ch->min_h, ch->max_h);
         }
     }
+    n->base_known[0] = false;
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) cui__resolve_h(ui, c);
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) {
         ui->nodes[c].rect.h = ui->nodes[c].h.kind == CUI_SIZE_FIXED ? ui->nodes[c].h.value : ui->nodes[c].pref_h;

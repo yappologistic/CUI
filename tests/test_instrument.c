@@ -775,7 +775,7 @@ static void build_ro_row(cui_ctx *ui, void *u) {
     const char *detail = u;
     cui_row(ui, .gap = 20, .align = CUI_ALIGN_BASELINE)
         for (int k = 0; k < 3; k++) {
-            cui_box(ui, .id = ids[k]) cui_readout(ui, "", "4", .unit = "H", .size = sizes[k], .detail = detail);
+            cui_box(ui, .id = ids[k]) cui_readout(ui, "AT", "4", .unit = "H", .size = sizes[k], .detail = detail);
             g_ro_ids[k] = cui_make_id(ui, ids[k]);
         }
 }
@@ -801,6 +801,26 @@ static void test_readout_row(void) {
         free(im.px);
         cui_destroy(ui);
     }
+}
+/* a value or a unit of two lines keeps its height, and the detail stays under it */
+static void build_ro_lines(cui_ctx *ui, void *u) {
+    const char *const *s = u;
+    cui_row(ui) cui_box(ui, .id = "box") cui_readout(ui, NULL, s[0], .unit = s[1], .size = CUI_SIZE_LG);
+}
+static void test_readout_lines(void) {
+    printf("readout: values and units of several lines\n");
+    static const char *const s[][2] = { { "4", "H" }, { "4\n4", "H" }, { "4", "H\nH\nH\nH" }, { "4\n4", NULL } };
+    float h[4];
+    for (int k = 0; k < 4; k++) {
+        cui_ctx *ui = new_ctx(400, 300, false);
+        run(ui, build_ro_lines, (void *)s[k], 2);
+        h[k] = cui_get_rect(ui, cui_make_id(ui, "box")).h;
+        cui_destroy(ui);
+    }
+    float value = 44 * 1.05f, unit = 44 * 0.42f * 1.05f;
+    CHECK(fabsf(h[1] - h[0] - value) < 0.01f);
+    CHECK(h[2] > h[0] + unit && h[2] < h[0] + unit * 3);   /* the first of its lines is beside the value */
+    CHECK(fabsf(h[3] - h[1]) < 0.01f);
 }
 static void test_readout(void) {
     printf("readout: sizes, unit, detail, empty values\n");
@@ -1086,6 +1106,7 @@ int main(int argc, char **argv) {
     test_readout();
     test_readout_baseline();
     test_readout_row();
+    test_readout_lines();
     test_dot_display();
     test_rtl_and_phone();
     test_directions();

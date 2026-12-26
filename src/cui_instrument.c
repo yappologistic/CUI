@@ -649,7 +649,8 @@ void cui_readout_ex(cui_ctx *ui, const char *label, const char *value, const cui
     ui->nodes[row].leads = true;                 /* and readouts side by side line up by their values, not their labels */
     /* the space under the value is that of the middle size, so the details line up as well */
     float mid = cui__fs(ui, 28);
-    ui->nodes[row].h = CUI_PX(cui__text_baseline(ui, CUI_FONT_MONO, vs, vs * 1.05f) + mid * 1.05f - cui__text_baseline(ui, CUI_FONT_MONO, mid, mid * 1.05f));
+    ui->nodes[row].pad[2] = (mid * 1.05f - cui__text_baseline(ui, CUI_FONT_MONO, mid, mid * 1.05f))
+                          - (vs * 1.05f - cui__text_baseline(ui, CUI_FONT_MONO, vs, vs * 1.05f));
     cui__open(ui, row);
     cui_color vc = o->accent ? cui__emphasis(ui) : o->tone ? cui__tone_color(ui, o->tone) : CUI_C(ui, FOREGROUND);
     int v = cui__text_node(ui, value ? value : "", -1, CUI_FONT_MONO, vs, vc, false);

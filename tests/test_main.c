@@ -3507,6 +3507,41 @@ static void test_baseline_boxes(void) {
     cui_destroy(ui);
 }
 
+/* A baseline that a spacer moves counts in the height of the row, also in a wrapped line and
+ * in rows within rows, each of which is asked for its baseline once. */
+static cui_id g_bl_after;
+static void build_baseline_spacer(cui_ctx *ui, void *arg) {
+    baseline_ctx *a = arg;
+    cui_column(ui, .width = CUI_FILL) {
+        cui_row(ui, .id = "row", .align = CUI_ALIGN_BASELINE, .wrap = a->wrap, .width = a->wrap ? CUI_PX(60) : CUI_FIT) {
+            for (int k = 0; k < a->kind; k++) cui_box_begin(ui, &(cui_box){ .dir = CUI_ROW, .align = CUI_ALIGN_BASELINE });
+            cui_column(ui, .id = "a", .width = CUI_PX(20), .height = CUI_PX(100)) { cui_spacer(ui); cui_text(ui, "H", .size = 20, .line_height = 1); }
+            for (int k = 0; k < a->kind; k++) cui_box_end(ui);
+            cui_column(ui, .id = "b", .width = CUI_PX(20), .height = CUI_PX(100)) { cui_text(ui, "H", .size = 20, .line_height = 1); cui_spacer(ui); }
+            if (a->wrap) cui_box(ui, .width = CUI_PX(50), .height = CUI_PX(10)) {}
+        }
+        g_bl_row = cui_make_id(ui, "row"); g_bl_a = cui_make_id(ui, "a"); g_bl_b = cui_make_id(ui, "b");
+        cui_box(ui, .id = "after", .height = CUI_PX(10)) {}
+        g_bl_after = cui_make_id(ui, "after");
+    }
+}
+static void test_baseline_spacer(void) {
+    printf("layout: spacers and nested rows aligned to a baseline\n");
+    static const int nested[] = { 0, 1, 60 };
+    for (int k = 0; k < 6; k++) {
+        cui_ctx *ui = new_ctx();
+        baseline_ctx a = { nested[k % 3], CUI_ALIGN_BASELINE, k >= 3 };
+        run(ui, build_baseline_spacer, &a, 2);
+        cui_rect row = rect_of(ui, g_bl_row), ra = rect_of(ui, g_bl_a), rb = rect_of(ui, g_bl_b), after = rect_of(ui, g_bl_after);
+        CHECK(ra.h == 100 && rb.h == 100);
+        CHECK_NEAR(ra.y, row.y, 0.01);
+        CHECK(rb.y > ra.y + 70);   /* the text at the top of one is beside that at the bottom of the other */
+        CHECK_NEAR(row.h, rb.y + 100 - row.y + (a.wrap ? 10 : 0), 0.01);
+        CHECK_NEAR(after.y, row.y + row.h, 0.01);
+        cui_destroy(ui);
+    }
+}
+
 static void test_disclosure(void) {
     printf("disclosure: hover card, confirm popover, expandables, toc, banner, checklist\n");
     cui_ctx *ui = new_ctx();
@@ -15352,6 +15387,7 @@ int main(void) {
     test_disclosure();
     test_baseline();
     test_baseline_boxes();
+    test_baseline_spacer();
     test_expandable_focus();
     test_palette_close();
     test_palette_query();
