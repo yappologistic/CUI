@@ -6,7 +6,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
-- Context menu: the menu is as wide as its items instead of as wide as the component that was right-clicked, so on a wide one it opens at the pointer.
+- Context menu: the menu is as wide as its items, and at least 180 points, instead of as wide as the component that was right-clicked. So on a wide one it no longer moves away from the pointer when its items fit there.
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 

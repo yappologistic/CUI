@@ -391,7 +391,7 @@ cui_context_menu(ui, "file-menu") {                   /* right click on the prev
 }
 ```
 
-Menus open with a short scale and fade from the trigger, close on a click outside, Esc or after choosing. Item options: `icon`, `shortcut`, `danger`, `disabled`, `checked`. Menu options: `icon`, `variant`, `placement`, `width`, `icon_only`. Keyboard: Down opens from the focused trigger, Up/Down move, Enter chooses.
+Menus open with a short scale and fade from the trigger, close on a click outside, Esc or after choosing. Item options: `icon`, `shortcut`, `danger`, `disabled`, `checked`. Menu options: `icon`, `variant`, `placement`, `width`, `icon_only`. A context menu is as wide as its longest item and at least 180 points, however wide the component is. It opens at the pointer, or moves just enough to stay on screen near an edge of the window. Keyboard: Down opens from the focused trigger, Up/Down move, Enter chooses.
 
 ## Popover
 
