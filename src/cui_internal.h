@@ -228,6 +228,8 @@ void cui__draw_glyph_quad(cui_ctx *ui, float x0, float y0, float x1, float y1,
                           float u0, float v0, float u1, float v1, cui_color c);
 void cui__draw_check(cui_ctx *ui, cui_rect r, float t, float thickness, cui_color c);
 void cui__draw_top_light(cui_ctx *ui, cui_rect r, cui_corners rad, float alpha);
+/* The part of cui_draw_rect(ui, r, rad, fill) that is inside `part`, whose own edges stay soft. */
+void cui__draw_rect_part(cui_ctx *ui, cui_rect r, cui_corners rad, cui_rect part, cui_color fill);
 void cui__draw_sheen(cui_ctx *ui, cui_rect r, cui_corners rad, float k);
 void cui__draw_spinner(cui_ctx *ui, cui_vec2 center, float radius, float thickness, cui_color c);
 void cui__draw_focus_ring(cui_ctx *ui, cui_rect r, cui_corners radius, float alpha);

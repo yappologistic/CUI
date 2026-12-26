@@ -1013,7 +1013,38 @@ static void cui__paint_text_lines(cui_ctx *ui, cui_node *n) {
     }
 }
 
-static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip) {
+/** A box that clips and has rounded corners, and the next one around it. */
+typedef struct cui__frame { cui_rect rect; cui_corners radius; const struct cui__frame *up; } cui__frame;
+
+/** Fill r, a box without rounding of its own, but nothing outside the rounded corners of the frames that clip it. */
+static void cui__fill_in_frame(cui_ctx *ui, const cui__frame *frame, cui_rect r, cui_color bg) {
+    cui_rect in = r;
+    float own[4] = { 0 }, most = 0;
+    const cui__frame *cut = NULL;
+    for (const cui__frame *up = frame; up; up = up->up) in = cui__rect_intersect(in, up->rect);
+    for (; frame; frame = frame->up) {
+        cui_rect q = frame->rect;
+        float rad[4] = { frame->radius.tl, frame->radius.tr, frame->radius.br, frame->radius.bl };
+        for (int k = 0; k < 4; k++) {
+            bool right = k == 1 || k == 2, bottom = k >= 2;
+            float c = CUI_MIN(rad[k], CUI_MIN(q.w, q.h) * 0.5f);
+            /* how far the box starts from the frame's corner */
+            float x = right ? q.x + q.w - in.x - in.w : in.x - q.x, y = bottom ? q.y + q.h - in.y - in.h : in.y - q.y;
+            if (x >= c || y >= c) continue;
+            float out = hypotf(c - x, c - y) - c;
+            if (out <= 0) continue;   /* inside the arc */
+            own[k] = CUI_MAX(own[k], c);
+            /* only a part of the arc is in the box. Of several such frames the one that cuts off the most counts */
+            if ((x > 0.01f || y > 0.01f || c * 2 > CUI_MIN(in.w, in.h)) && out > most) { most = out; cut = frame; }
+        }
+    }
+    if (cut) cui__draw_rect_part(ui, cut->rect, cut->radius, r, bg);
+    else if (own[0] > 0 || own[1] > 0 || own[2] > 0 || own[3] > 0) cui_draw_rect(ui, in, (cui_corners){ own[0], own[1], own[2], own[3] }, bg);
+    else cui_draw_rect(ui, r, CUI_CORNERS(0), bg);
+}
+
+/** Paint a node and its children. frame is the nearest box around it that clips and has rounded corners, or NULL. */
+static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip, const cui__frame *frame) {
     cui_node *n = &ui->nodes[i];
     cui_rect r = n->rect;
     /* cull nodes outside the clip (and their subtree) */
@@ -1031,7 +1062,10 @@ static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip) {
     /* a clipping box draws its outline over its children, so a header or a
      * row background inside it never hides the edge */
     bool border_after = (n->flags & CUI_NF_CLIP) && n->border > 0 && n->border_color.a;
-    if (border_after) { if (n->bg.a) cui_draw_rect(ui, r, n->radius, n->bg); }
+    if (n->scale != 1.0f || n->tx != 0 || n->ty != 0) frame = NULL;   /* its rectangle is not where this one is drawn */
+    bool rounded = n->radius.tl > 0 || n->radius.tr > 0 || n->radius.br > 0 || n->radius.bl > 0;
+    if (frame && n->bg.a && !rounded && !(n->border > 0 && n->border_color.a)) cui__fill_in_frame(ui, frame, r, n->bg);
+    else if (border_after) { if (n->bg.a) cui_draw_rect(ui, r, n->radius, n->bg); }
     else if (n->bg.a || (n->border > 0 && n->border_color.a)) cui_draw_rect_border(ui, r, n->radius, n->bg, n->border_color, n->border);
     if (n->elevation && n->bg.a > 200 && ui->mode == CUI_THEME_DARK) cui__draw_top_light(ui, r, n->radius, n->elevation == CUI_ELEVATION_RESTING ? 0.045f : 0.085f);
     if (n->paint && !(n->flags & CUI_NF_PAINT_AFTER)) n->paint(ui, n, n->paint_data);
@@ -1055,26 +1089,28 @@ static void cui__paint_node(cui_ctx *ui, int i, cui_rect clip) {
     bool is_vscroll = (n->flags & CUI_NF_SCROLL_Y) != 0 && !xf && ui->dl.xform_depth == 1;
     int scroll_cmd_first = is_vscroll ? cui__draw_split(ui) : 0;
     cui_rect child_clip = clip;
+    cui__frame own = { r, n->radius, frame };
     if (clips) {
         cui_push_clip(ui, r);
         child_clip = cui__rect_intersect(clip, cui__xform_rect(ui, r));
+        if (rounded) frame = &own;
     }
     bool any_overlay = false;
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) {
         if (ui->nodes[c].flags & CUI_NF_OVERLAY) { any_overlay = true; continue; }
-        cui__paint_node(ui, c, child_clip);
+        cui__paint_node(ui, c, child_clip, frame);
     }
     bool any_top = false;
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) {
         if (ui->nodes[c].flags & CUI_NF_ON_TOP) { any_top = true; continue; }
-        cui__paint_node(ui, c, child_clip);
+        cui__paint_node(ui, c, child_clip, frame);
     }
     if (any_top)
         for (int c = n->first; c >= 0; c = ui->nodes[c].next)
-            if (ui->nodes[c].flags & CUI_NF_ON_TOP) cui__paint_node(ui, c, child_clip);
+            if (ui->nodes[c].flags & CUI_NF_ON_TOP) cui__paint_node(ui, c, child_clip, frame);
     if (any_overlay)
         for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next)
-            if (ui->nodes[c].flags & CUI_NF_OVERLAY) cui__paint_node(ui, c, child_clip);
+            if (ui->nodes[c].flags & CUI_NF_OVERLAY) cui__paint_node(ui, c, child_clip, frame);
     if (clips) cui_pop_clip(ui);
     n = &ui->nodes[i];
     if (is_vscroll) {
@@ -1177,7 +1213,7 @@ void cui__paint(cui_ctx *ui) {
     if (ui->node_count == 0) return;
     cui_rect full = { 0, 0, ui->vw, ui->vh };
     ui->current_layer = 0;
-    cui__paint_node(ui, 0, full);
+    cui__paint_node(ui, 0, full, NULL);
     /* floating layers, by z then creation order */
     int n = ui->float_count;
     int *order = cui__frame_alloc(ui, sizeof(int) * (size_t)(n > 0 ? n : 1));
@@ -1189,7 +1225,7 @@ void cui__paint(cui_ctx *ui) {
     }
     for (int k = 0; k < n; k++) {
         ui->current_layer = ui->nodes[order[k]].id;
-        cui__paint_node(ui, order[k], full);
+        cui__paint_node(ui, order[k], full, NULL);
     }
     ui->current_layer = 0;
 }

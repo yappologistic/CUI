@@ -2030,6 +2030,38 @@ static void test_stack(void) {
     cui_destroy(ui);
 }
 
+static void build_st_corners(cui_ctx *ui, void *u) {
+    (void)u;
+    cui_stack_trace(ui, "trace", st2_frames, 3, .title = "TypeError");
+}
+/** Neither the header nor a highlighted last row shows outside the rounded frame. */
+static void test_stack_corners(void) {
+    printf("stack trace: nothing is drawn outside the rounded corners\n");
+    enum { W = 600, H = 300 };
+    unsigned char *px = malloc(W * H * 4);
+    CHECK(px != NULL);
+    if (!px) return;
+    cui_ctx *ui = new_ctx(W, H);
+    run(ui, build_st_corners, NULL, 3);
+    cui_rect r = cui_get_rect(ui, cui_make_id(ui, "trace"));
+    cui_input_mouse_move(ui, r.x + r.w / 2, r.y + r.h - 14);   /* the folded library frames, the last row */
+    run(ui, build_st_corners, NULL, 3);
+    cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+    float rad = cui_theme_get(ui)->radius_panel;
+    for (int k = 0; k < 4; k++) {
+        int outside = 0;
+        for (int y = 0; y < (int)rad; y++) for (int x = 0; x < (int)rad; x++) {
+            float dx = rad - (float)x - 0.5f, dy = rad - (float)y - 0.5f;
+            if (dx * dx + dy * dy < (rad + 1.5f) * (rad + 1.5f)) continue;   /* the frame and its soft edge */
+            int xx = k & 1 ? (int)(r.x + r.w) - 1 - x : (int)r.x + x, yy = k & 2 ? (int)(r.y + r.h) - 1 - y : (int)r.y + y;
+            if (memcmp(px + (yy * W + xx) * 4, px, 4) != 0) outside++;
+        }
+        CHECK(outside == 0);
+    }
+    cui_destroy(ui);
+    free(px);
+}
+
 typedef struct { int method; char url[128]; bool loading; int sends, cancels; } rq_ctx;
 static void build_rq(cui_ctx *ui, void *u) {
     rq_ctx *c = u;
@@ -2763,6 +2795,7 @@ int main(void) {
     test_url();
     test_test_explorer();
     test_stack();
+    test_stack_corners();
     test_request();
     test_uptime();
     test_histogram();
