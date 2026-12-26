@@ -1046,22 +1046,35 @@ static void cui__title_bar_segment(cui_ctx *ui, cui_id id) {
     if (now->count < CUI__TITLE_BARS) now->bars[now->count++] = id;
 }
 
-/* How much of a segment's left end is under the system's window buttons. The segment is where it
- * was in the last frame. A segment that is new, or that is now first or no longer first, moved:
- * the first one is taken to start at the window's edge, and the next frame knows better. */
-static float cui__title_bar_room(cui_ctx *ui, cui_id id, cui_rect buttons) {
-    const cui__title_bar_list *now = &ui->title_bar.now, *before = &ui->title_bar.before;
-    if (buttons.w <= 0) return 0;
+/* How much of the left end of a segment at `bar` is under the system's window buttons. */
+static float cui__title_bar_room(cui_rect bar, cui_rect buttons) {
+    float end = buttons.x + buttons.w;
+    if (buttons.w <= 0 || bar.x >= end || bar.x + bar.w <= buttons.x || bar.y >= buttons.y + buttons.h || bar.y + bar.h <= buttons.y) return 0;
+    return CUI_MIN(end + 6 - bar.x, bar.w);
+}
+
+/* The room a segment leaves in this frame, for where it was in the last one. A segment that is
+ * new, or that is now first or no longer first, moved: the first one is taken to start at the
+ * window's edge. cui__title_bar_settle corrects what turns out wrong. */
+static float cui__title_bar_leave_room(cui_ctx *ui, cui_id id, cui_rect buttons) {
+    cui__title_bar_list *now = &ui->title_bar.now;
+    const cui__title_bar_list *before = &ui->title_bar.before;
     bool first = now->bars[0] == id;
     bool was_first = before->frame + 1 == ui->frame && before->bars[0] == id;
     cui_rect bar = cui__prev_rect(ui, id);
-    if (!cui__has_prev_rect(ui, id) || first != was_first) {
-        cui_request_redraw(ui);
+    if (!cui__has_prev_rect(ui, id) || first != was_first)
         bar = (cui_rect){ first ? 0 : buttons.x + buttons.w, 0, ui->vw, CUI__TITLE_BAR_H };
-    }
-    float end = buttons.x + buttons.w;
-    if (bar.x >= end || bar.x + bar.w <= buttons.x || bar.y >= buttons.y + buttons.h || bar.y + bar.h <= buttons.y) return 0;
-    return CUI_MIN(end + 6 - bar.x, bar.w);
+    float room = cui__title_bar_room(bar, buttons);
+    now->system_buttons = buttons;
+    for (int k = 0; k < now->count; k++) if (now->bars[k] == id) now->room[k] = room;
+    return room;
+}
+
+void cui__title_bar_settle(cui_ctx *ui) {
+    const cui__title_bar_list *now = &ui->title_bar.now;
+    if (now->frame != ui->frame) return;
+    for (int k = 0; k < now->count; k++)
+        if (fabsf(cui__title_bar_room(cui__prev_rect(ui, now->bars[k]), now->system_buttons) - now->room[k]) > 0.01f) cui_request_redraw(ui);
 }
 
 void cui_title_bar_begin(cui_ctx *ui, const char *id_str, const cui_title_bar_opts *o) {
@@ -1080,7 +1093,7 @@ void cui_title_bar_begin(cui_ctx *ui, const char *id_str, const cui_title_bar_op
     int bar = cui__bar_row(ui, id, 0, 0, !o->no_border, false);
     ui->nodes[bar].h = CUI_PX(CUI__TITLE_BAR_H);
     ui->nodes[bar].gap = 0;
-    if (custom && b->frame.system_buttons) ui->nodes[bar].room_left = cui__title_bar_room(ui, id, b->frame.system_buttons_rect);
+    if (custom && b->frame.system_buttons) ui->nodes[bar].room_left = cui__title_bar_leave_room(ui, id, b->frame.system_buttons_rect);
     cui__open(ui, bar);
     cui_push_id(ui, id_str);
 

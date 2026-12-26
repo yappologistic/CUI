@@ -461,7 +461,10 @@ static bool cui__mac_set_custom_title_bar(cui_app *app, bool custom) {
         NSSize size = p.view.bounds.size;
         NSRect outer = p.window.frame;
         app->title_bar = custom;
+        /* what a zoomed or fullscreen window returns to keeps its outer size too */
+        NSRect normal = [NSWindow frameRectForContentRect:p.normal styleMask:p.window.styleMask & ~NSWindowStyleMaskFullScreen];
         cui__mac_caption_style(p.window, custom);
+        p.normal = [NSWindow contentRectForFrameRect:normal styleMask:p.window.styleMask & ~NSWindowStyleMaskFullScreen];
         if (!p.isFull) {   /* the window stays where it is; only the content's height changes */
             [p.window setFrame:outer display:NO];
             NSView *container = [p.window standardWindowButton:NSWindowCloseButton].superview.superview;

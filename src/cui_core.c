@@ -1218,6 +1218,7 @@ void cui_end_frame(cui_ctx *ui) {
     while (ui->parent_depth > 0) cui__close(ui);
 
     cui__layout(ui);
+    cui__title_bar_settle(ui);
     cui__paint(ui);
 
     ui->edit_prev = ui->edit != NULL;

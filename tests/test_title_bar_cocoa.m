@@ -12,7 +12,9 @@
 static int g_checks, g_failed, g_drags, g_zooms, g_minimizes;
 #define CHECK(c) do { g_checks++; if (!(c)) { g_failed++; printf("  FAIL %s:%d: %s\n", __FILE__, __LINE__, #c); } } while (0)
 
-@interface NSWindow (CUITest) @end
+@interface NSWindow (CUITest)
+- (void)cui_zoom:(id)s;
+@end
 @implementation NSWindow (CUITest)
 - (void)cui_drag:(NSEvent *)e { (void)e; g_drags++; }
 - (void)cui_zoom:(id)s { (void)s; g_zooms++; }
@@ -199,6 +201,21 @@ static void test_placement(void) {
         CHECK(w.frame.size.height == (custom ? 300 : 300 + system_bar()));
         frames(app, 3);
         CHECK(cui_get_rect(cui_app_ui(app), g.main_first).x == (custom ? after_buttons(w) : 8));
+        cui_app_destroy(app);
+    }
+    /* a maximized window returns to the same outer size after the title bar changed */
+    for (int custom = 0; custom < 2; custom++) {
+        cui_app *app = cui_app_create(&(cui_app_desc){ .title = "Maximized", .placement = &at, .hidden = true, .custom_title_bar = custom });
+        CHECK(app != NULL);
+        NSWindow *w = (__bridge NSWindow *)cui_app_native_window(app);
+        [w cui_zoom:nil];   /* the system's own zoom: they are exchanged */
+        CHECK(w.isZoomed && !w.isVisible);
+        CHECK(cui_app_set_custom_title_bar(app, !custom) && cui_app_placement(app, &now));
+        int bar = (int)system_bar(), more = custom ? -bar : bar;
+        CHECK(now.x == at.x && now.width == at.width);
+        CHECK(now.height == at.height + more && now.y == at.y - more);
+        CHECK(cui_app_set_custom_title_bar(app, custom) && cui_app_placement(app, &now));
+        CHECK(now.y == at.y && now.height == at.height);
         cui_app_destroy(app);
     }
     cui_app *app = cui_app_create(&(cui_app_desc){ .title = "Fixed", .width = 400, .height = 300, .fixed_size = true, .hidden = true, .custom_title_bar = true });
