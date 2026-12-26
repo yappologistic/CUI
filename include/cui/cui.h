@@ -563,7 +563,7 @@ typedef struct cui_box {
     float radius_tl, radius_tr, radius_br, radius_bl;
     cui_elevation elevation;
     bool scroll_x, scroll_y;   /* make the box a scroll area (clips content) */
-    bool clip;                 /* clip children to the box */
+    bool clip;                 /* clip children to the box; their plain backgrounds also keep to its rounded corners */
     float opacity;             /* 0 means 1 (fully opaque) */
     cui_direction direction;   /* inherited by default; mirrors horizontal layout and padding */
 } cui_box;

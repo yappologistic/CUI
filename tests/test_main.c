@@ -6221,6 +6221,53 @@ static void test_toast_deadline(void) {
     cui_destroy(ui);
 }
 
+/** Backgrounds in a box that clips and has rounded corners: a header, and rows scrolled halfway out. */
+static void build_rounded_clip(cui_ctx *ui, void *u) {
+    int k = *(int *)u;
+    cui_box(ui, .id = "frame", .width = CUI_PX(300), .height = CUI_PX(200), .radius = k == 3 ? 40 : 16, .border = k == 1 ? 1 : 0,
+            .bg = CUI_COLOR_SURFACE, .clip = true) {
+        if (k == 2) {
+            cui_scroll(ui, .id = "list", .width = CUI_FILL, .height = CUI_FILL)
+                for (int i = 0; i < 40; i++) cui_box(ui, .width = CUI_FILL, .height = CUI_PX(11), .bg = i % 2 ? CUI_COLOR_ACCENT : CUI_COLOR_DANGER) {}
+        } else {
+            cui_box(ui, .width = CUI_FILL, .height = CUI_PX(k == 3 ? 6 : 30), .bg = CUI_COLOR_ACCENT) {}
+            cui_spacer(ui);
+            cui_box(ui, .width = CUI_FILL, .height = CUI_PX(30), .bg = CUI_COLOR_DANGER) {}
+        }
+    }
+}
+static void test_rounded_clip(void) {
+    printf("layout: a background inside a clipping box keeps to its rounded corners\n");
+    enum { W = 800, H = 600 };
+    unsigned char *px = malloc(W * H * 4);
+    CHECK(px != NULL);
+    if (!px) return;
+    for (int k = 0; k < 4; k++) {   /* plain, with an outline, scrolled, lower than the radius */
+        cui_ctx *ui = new_ctx();
+        run(ui, build_rounded_clip, &k, 3);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "frame"));
+        CHECK(r.w == 300 && r.h == 200);
+        for (int step = 0; step < (k == 2 ? 12 : 1); step++) {
+            if (k == 2) { cui_input_mouse_move(ui, r.x + 100, r.y + 100); cui_input_scroll(ui, 0, -0.06f); run(ui, build_rounded_clip, &k, 2); }
+            cui_sw_render(g_sw, cui_get_draw_data(ui), px, W, H, W * 4, CUI_SW_RGBA);
+            const unsigned char *page = px + ((H - 1) * W + W - 1) * 4;
+            float rad = k == 3 ? 40.0f : 16.0f;
+            int outside = 0, missing = 0;
+            for (int c = 0; c < 4; c++) for (int y = 0; y < (int)rad; y++) for (int x = 0; x < (int)rad; x++) {
+                float dx = rad - (float)x - 0.5f, dy = rad - (float)y - 0.5f, d = sqrtf(dx * dx + dy * dy);
+                int xx = c & 1 ? (int)(r.x + r.w) - 1 - x : (int)r.x + x, yy = c & 2 ? (int)(r.y + r.h) - 1 - y : (int)r.y + y;
+                const unsigned char *p = px + (yy * W + xx) * 4, *in = px + (yy * W + (int)(r.x + r.w / 2)) * 4;
+                if (d > rad + 1.5f && memcmp(p, page, 4) != 0) outside++;
+                if (d < rad - 2.5f && memcmp(p, in, 4) != 0 && !(k == 2 && c & 1)) missing++;   /* the scrollbar is at the right */
+            }
+            CHECK(outside == 0);
+            CHECK(missing == 0);   /* and it reaches them */
+        }
+        cui_destroy(ui);
+    }
+    free(px);
+}
+
 /** One input event can fill the last slot but cannot create another tag. */
 static void test_tag_limit_batch(void) {
     printf("tag input: enforce capacity for each separator\n");
@@ -14406,7 +14453,16 @@ static void build_sb(cui_ctx *ui, void *u) {
     char buf[96];
     cui_column(ui, .pad = 8, .gap = 8, .bg = CUI_COLOR_BACKGROUND, .width = CUI_FILL, .height = CUI_FILL) {
         cui_heading(ui, "Scroll blit", 3);
-        if (s->kind == 3) {
+        if (s->kind == 6) {   /* rows that reach the rounded corners of the card */
+            cui_box(ui, .border = 1, .radius = 12, .bg = CUI_COLOR_SURFACE, .clip = true, .width = CUI_FILL, .height = CUI_FILL) {
+                cui_scroll(ui, .id = "list", .width = CUI_FILL, .height = CUI_FILL) {
+                    for (int i = 0; i < 60; i++) {
+                        snprintf(buf, sizeof buf, "Card row %d sample text", i);
+                        cui_row(ui, .pad = 4, .width = CUI_FILL, .bg = i % 2 ? CUI_COLOR_ACCENT : (cui_color){ 0 }) cui_label(ui, buf);
+                    }
+                }
+            }
+        } else if (s->kind == 3) {
             cui_box(ui, .border = 1, .radius = 12, .pad = 0, .bg = CUI_COLOR_SURFACE, .clip = true, .width = CUI_FILL, .height = CUI_FILL) {
                 cui_scroll(ui, .id = "list", .pad = 6, .gap = 4, .width = CUI_FILL, .height = CUI_FILL) {
                     for (int i = 0; i < 60; i++) {
@@ -14449,7 +14505,7 @@ static void test_sw_scroll_blit(void) {
         unsigned char *A = malloc((size_t)W * H * 4);
         unsigned char *B = malloc((size_t)W * H * 4);
         CHECK(A && B);
-        for (int kind = 0; kind <= 5; kind++) {
+        for (int kind = 0; kind <= 6; kind++) {
             if (kind == 5 && si > 0) continue;
             inc_a = cui_sw_create(); inc_b = cui_sw_create();
             cui_sw_set_threads(inc_a, 1);
@@ -15347,6 +15403,7 @@ int main(void) {
     test_tag_remove_keeps_hidden();
     test_extras();
     test_toast_deadline();
+    test_rounded_clip();
     test_reorder();
     test_reorder_shrink();
     test_chrome();
