@@ -535,7 +535,10 @@ typedef struct cui_size { cui_size_kind kind; float value; } cui_size;
 
 typedef enum cui_dir { CUI_COLUMN = 0, CUI_ROW, CUI_STACK, CUI_GRID } cui_dir;
 /* CUI_ALIGN_DEFAULT: columns stretch their children, rows center them. */
-typedef enum cui_align { CUI_ALIGN_DEFAULT = 0, CUI_ALIGN_START, CUI_ALIGN_CENTER, CUI_ALIGN_END, CUI_ALIGN_STRETCH } cui_align;
+typedef enum cui_align {
+    CUI_ALIGN_DEFAULT = 0, CUI_ALIGN_START, CUI_ALIGN_CENTER, CUI_ALIGN_END, CUI_ALIGN_STRETCH,
+    CUI_ALIGN_BASELINE   /* rows: text of any size stands on one line; elsewhere the same as start */
+} cui_align;
 typedef enum cui_justify {
     CUI_JUSTIFY_START = 0, CUI_JUSTIFY_CENTER, CUI_JUSTIFY_END, CUI_JUSTIFY_BETWEEN, CUI_JUSTIFY_AROUND
 } cui_justify;

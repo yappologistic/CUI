@@ -4057,7 +4057,7 @@ SCENE(event_track) {
 }
 
 SCENE(readouts) {
-    cui_row(ui, .gap = 44, .wrap = true, .align = CUI_ALIGN_END) {
+    cui_row(ui, .gap = 44, .wrap = true, .align = CUI_ALIGN_BASELINE) {
         cui_readout(ui, "STILL IN YOU AT 23:00", "54", .unit = "MG", .detail = "UNDER THE LINE BY 00:10", .size = CUI_SIZE_LG);
         cui_readout(ui, "PEAK", "203", .unit = "MG", .detail = "13:06");
         cui_readout(ui, "HALF-LIFE", "5.0", .unit = "H", .detail = "ADULT AVERAGE", .size = CUI_SIZE_SM);

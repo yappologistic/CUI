@@ -181,6 +181,10 @@ bool cui__edit_line(cui_ctx *ui, cui_font font, float size, const char *text, in
 /* Glyph metrics for layout, in points. */
 float cui__font_line_height(cui_ctx *ui, cui_font font, float size);
 float cui__font_ascent(cui_ctx *ui, cui_font font, float size);
+/* Where text stands within a line of its own, from the top of that line. */
+float cui__text_baseline(cui_ctx *ui, cui_font font, float size, float line_h);
+/* For a node that paints a line of text itself, centered in `line_h` from its top: tells rows where its baseline is. */
+void cui__line_node(cui_ctx *ui, int node, cui_font font, float size, float line_h);
 float cui__text_width(cui_ctx *ui, cui_font font, float size, const char *text, int len, bool tabular);
 /* Index of the byte boundary closest to x within a single line. */
 int cui__text_hit(cui_ctx *ui, cui_font font, float size, const char *text, int len, float x);
@@ -328,6 +332,10 @@ typedef struct cui_node {
     float line_height;        /* multiplier */
     uint8_t text_align;      /* text or row-cell content alignment */
     cui_color text_color;
+    float baseline;           /* of text the node paints itself, from its top; 0 = from its content (cui__line_node sets it) */
+    float base_y[2];          /* cui__baseline and cui__measured_baseline, once known */
+    bool base_known[2];
+    bool leads;               /* its parent's baseline is its own, not that of the parent's first text */
 
     /* style */
     cui_color bg, border_color;

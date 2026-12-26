@@ -2,6 +2,16 @@
 
 What changed in CUI, newest first. Every component mentioned here runs live in the docs.
 
+## Unreleased
+
+### Added
+
+- Rows can align their children to a baseline: with `CUI_ALIGN_BASELINE`, text of any size stands on one line, also inside buttons, fields and nested boxes. See [Layout](docs/layout.md#baselines).
+
+### Fixed
+
+- Readout: the unit stands on the baseline of the value. It used to hang below it. In a row aligned to a baseline, readouts of different sizes line up by their values and their details: the space between the two no longer grows with the size, so a large readout is slightly shorter and a small one slightly taller.
+
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 
 A board for mind maps and whiteboards: boxes placed freely on a canvas, joined by lines that can be labelled and styled. App windows can go fullscreen, ask before they close and be woken from another thread; on Microsoft Windows they can also draw their own title bar and show the system's backdrop materials. There is a native Wayland window and an SDL3 backend, tables fold rows into groups, and trace viewers and flame graphs tell the time under the pointer. Software rendering is faster, above all when scrolling, and many fixes concern focus, pickers, overlays and charts. "Changed" lists what an app may have to adjust.

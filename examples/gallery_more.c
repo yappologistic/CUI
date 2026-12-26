@@ -1732,7 +1732,7 @@ static void page_instruments(cui_ctx *ui) {
     snprintf(big, sizeof big, "%.0f", bed);
 
     section(ui, "Readouts", "A label, a value with its unit, and a line of context, in the monospaced font.");
-    cui_row(ui, .gap = 40, .wrap = true, .align = CUI_ALIGN_END) {
+    cui_row(ui, .gap = 40, .wrap = true, .align = CUI_ALIGN_BASELINE) {
         cui_readout(ui, "AT BED", big, .unit = "MG", .size = CUI_SIZE_LG, .accent = bed > 50, .detail = bed > 50 ? "OVER THE 50 MG LINE" : "UNDER THE 50 MG LINE");
         cui_readout(ui, "PEAK", peak_mg, .unit = "MG", .detail = peak_time);
         cui_readout(ui, "CUPS", count == 1 ? "1" : count == 2 ? "2" : count == 3 ? "3" : count == 4 ? "4" : "5+", .size = CUI_SIZE_SM, .detail = "95 MG EACH");

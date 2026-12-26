@@ -343,6 +343,125 @@ static void cui__measure_w(cui_ctx *ui, int i) {
     n->minc_w = cui__clamp_size(CUI_MIN(minc, n->pref_w), n->min_w, n->max_w);
 }
 
+/* ---- baselines ---- */
+
+static float cui__baseline(cui_ctx *ui, int i);
+static float cui__line_baseline(cui_ctx *ui, cui_node *n, int first, int count, bool final, float *line_h);
+static void cui__resolve_h(cui_ctx *ui, int i);
+
+float cui__text_baseline(cui_ctx *ui, cui_font font, float size, float line_h) {
+    return (line_h - cui__font_line_height(ui, font, size)) * 0.5f + cui__font_ascent(ui, font, size);
+}
+
+void cui__line_node(cui_ctx *ui, int node, cui_font font, float size, float line_h) {
+    ui->nodes[node].baseline = cui__text_baseline(ui, font, size, line_h);
+}
+
+/* The height a node asks for. */
+static float cui__asked_height(const cui_node *n) {
+    return cui__clamp_size(n->h.kind == CUI_SIZE_FIXED ? n->h.value : n->pref_h, n->min_h, n->max_h);
+}
+
+/* How far the baseline of a node is below its top: that of its first text, or of the
+ * child that leads. -1 without any text. The heights in the node are resolved. */
+static float cui__find_baseline(cui_ctx *ui, int i) {
+    cui_node *n = &ui->nodes[i];
+    if (n->baseline > 0) return n->baseline;
+    if (n->flags & CUI_NF_TEXT) return n->font == CUI_FONT_ICONS ? -1 : cui__text_baseline(ui, n->font, n->font_size, cui__text_line_px(n));
+    /* only the first line of a wrapped row and the first row of a grid count */
+    int count = n->dir == CUI_GRID ? CUI_MIN(cui__grid_cols(n), n->child_count)
+              : cui__multiline(ui, n) ? cui__line_count(ui, n->first) : n->child_count;
+    int from = -1, at = 0;
+    float base = -1;
+    for (int c = n->first, k = 0; k < count; c = ui->nodes[c].next, k++) {
+        bool leads = ui->nodes[c].leads;
+        if (from >= 0 && !leads) continue;
+        float b = cui__baseline(ui, c);
+        if (b < 0) continue;
+        from = c; at = k; base = b;
+        if (leads) break;
+    }
+    if (from < 0) return -1;
+    /* where that child is placed, as in cui__place */
+    float inner = n->rect.h - n->pad[0] - n->pad[2];
+    float h = ui->nodes[from].rect.h, top = 0;
+    if (n->dir == CUI_COLUMN) {
+        float total = n->gap * (float)(count - 1);
+        for (int c = n->first; c >= 0; c = ui->nodes[c].next) total += ui->nodes[c].rect.h;
+        for (int c = n->first; c != from; c = ui->nodes[c].next) top += ui->nodes[c].rect.h + n->gap;
+        float free_space = CUI_MAX(0.0f, inner - total);
+        switch (n->justify) {
+        case CUI_JUSTIFY_CENTER: top += free_space * 0.5f; break;
+        case CUI_JUSTIFY_END: top += free_space; break;
+        case CUI_JUSTIFY_BETWEEN: if (count > 1) top += free_space * (float)at / (float)(count - 1); break;
+        case CUI_JUSTIFY_AROUND: top += free_space * ((float)at + 0.5f) / (float)count; break;
+        default: break;
+        }
+    } else if (n->dir == CUI_ROW) {
+        float line_h = inner;
+        if (cui__multiline(ui, n)) {
+            line_h = 0;
+            for (int c = n->first, k = 0; k < count; c = ui->nodes[c].next, k++) line_h = CUI_MAX(line_h, ui->nodes[c].rect.h);
+        }
+        float line = cui__line_baseline(ui, n, n->first, count, true, &line_h);
+        int al = cui__eff_align(n, &ui->nodes[from]);
+        if (al == CUI_ALIGN_BASELINE) top = line - base;
+        else if (al == CUI_ALIGN_CENTER) top = (line_h - h) * 0.5f;
+        else if (al == CUI_ALIGN_END) top = line_h - h;
+    } else if (n->dir == CUI_STACK) {
+        if (n->justify == CUI_JUSTIFY_CENTER) top = (inner - h) * 0.5f;
+        else if (n->justify == CUI_JUSTIFY_END) top = inner - h;
+    }
+    return n->pad[0] + top + base;
+}
+
+/* cui__find_baseline, but once per node: rows in rows ask for the same one again and again. */
+static float cui__baseline(cui_ctx *ui, int i) {
+    cui_node *n = &ui->nodes[i];
+    if (!n->base_known[0]) { n->base_y[0] = cui__find_baseline(ui, i); n->base_known[0] = true; }
+    return n->base_y[0];
+}
+
+/* The baseline a node will have at the height it asks for, while the heights are being measured:
+ * a spacer in it takes its share first. */
+static float cui__measured_baseline(cui_ctx *ui, int i) {
+    cui_node *n = &ui->nodes[i];
+    if (!n->base_known[1]) {
+        n->rect.h = cui__asked_height(n);
+        cui__resolve_h(ui, i);
+        n->base_y[1] = cui__baseline(ui, i); n->base_known[1] = true;
+    }
+    return n->base_y[1];
+}
+
+/* The baseline that `count` children of a row share, from the top of their line, or -1 if
+ * none of them is aligned to it. Makes the line tall enough for what is above and below it. */
+static float cui__line_baseline(cui_ctx *ui, cui_node *n, int first, int count, bool final, float *line_h) {
+    float above = -1, below = 0;
+    for (int c = first, k = 0; k < count; c = ui->nodes[c].next, k++) {
+        cui_node *ch = &ui->nodes[c];
+        if (cui__eff_align(n, ch) != CUI_ALIGN_BASELINE) continue;
+        float h = final ? ch->rect.h : cui__asked_height(ch), b = final ? cui__baseline(ui, c) : cui__measured_baseline(ui, c);
+        if (b < 0) b = h;   /* no text: its bottom edge stands on the line */
+        above = CUI_MAX(above, b);
+        below = CUI_MAX(below, h - b);
+    }
+    if (above >= 0) *line_h = CUI_MAX(*line_h, above + below);
+    return above;
+}
+
+/* Moves the children of a line that starts at `top` down to their shared baseline. */
+static void cui__place_on_baseline(cui_ctx *ui, cui_node *n, int first, int count, float top) {
+    float line_h = 0, line = cui__line_baseline(ui, n, first, count, true, &line_h);
+    if (line < 0) return;
+    for (int c = first, k = 0; k < count; c = ui->nodes[c].next, k++) {
+        cui_node *ch = &ui->nodes[c];
+        if (cui__eff_align(n, ch) != CUI_ALIGN_BASELINE) continue;
+        float b = cui__baseline(ui, c);
+        ch->rect.y = top + line - (b < 0 ? ch->rect.h : b);
+    }
+}
+
 /* Distributes `inner` along a main axis (flex grow / shrink). */
 static void cui__distribute(cui_ctx *ui, cui_node *n, int first, int count, float inner, bool horizontal, bool can_shrink) {
     if (count <= 0) return;
@@ -509,6 +628,7 @@ static void cui__measure_h(cui_ctx *ui, int i) {
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) cui__measure_h(ui, c);
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) cui__measure_h(ui, c);
     n = &ui->nodes[i];
+    n->base_known[1] = false;
     float pref = 0, minc = 0;
     if (n->flags & CUI_NF_TEXT) {
         int lines;
@@ -538,12 +658,16 @@ static void cui__measure_h(cui_ctx *ui, int i) {
             int k = 0;
             float row_max = 0;
             int rows = 0;
+            int line = n->first;
             for (int c = n->first; c >= 0; c = ui->nodes[c].next, k++) {
                 cui_node *ch = &ui->nodes[c];
                 float ph = ch->h.kind == CUI_SIZE_FIXED ? ch->h.value : ch->pref_h;
                 if (ph > row_max) row_max = ph;
                 bool end = grid ? (k % cols == cols - 1) : (ch->next >= 0 && (ui->nodes[ch->next].flags & CUI_NF_LINE_START));
-                if (end || ch->next < 0) { sum += row_max; row_max = 0; rows++; }
+                if (end || ch->next < 0) {
+                    if (!grid) { cui__line_baseline(ui, n, line, cui__line_count(ui, line), false, &row_max); line = ch->next; }
+                    sum += row_max; row_max = 0; rows++;
+                }
             }
             pref = sum + (rows > 1 ? n->gap * (float)(rows - 1) : 0);
             minc = pref;
@@ -565,6 +689,11 @@ static void cui__measure_h(cui_ctx *ui, int i) {
             float gaps = count > 1 ? n->gap * (float)(count - 1) : 0;
             if (n->dir == CUI_COLUMN) { pref = sum + gaps; minc = sum_min + gaps; }
             else { pref = mx; minc = mx_min; }
+        }
+        if (n->dir == CUI_ROW && !cui__multiline(ui, n)) {
+            float line_h = pref;
+            cui__line_baseline(ui, n, n->first, n->child_count, false, &line_h);
+            minc += line_h - pref; pref = line_h;
         }
         float padh = n->pad[0] + n->pad[2];
         pref += padh; minc += padh;
@@ -622,6 +751,7 @@ static void cui__resolve_h(cui_ctx *ui, int i) {
                 cui_node *ch = &ui->nodes[child];
                 line_h = CUI_MAX(line_h, ch->h.kind == CUI_SIZE_FIXED ? ch->h.value : ch->pref_h);
             }
+            cui__line_baseline(ui, n, c, count, false, &line_h);
             for (k = 0; k < count; c = ui->nodes[c].next, k++) {
                 cui_node *ch = &ui->nodes[c];
                 float v;
@@ -649,6 +779,7 @@ static void cui__resolve_h(cui_ctx *ui, int i) {
             ch->rect.h = cui__clamp_size(v, ch->min_h, ch->max_h);
         }
     }
+    n->base_known[0] = false;
     for (int c = n->first; c >= 0; c = ui->nodes[c].next) cui__resolve_h(ui, c);
     for (int c = n->abs_first; c >= 0; c = ui->nodes[c].next) {
         ui->nodes[c].rect.h = ui->nodes[c].h.kind == CUI_SIZE_FIXED ? ui->nodes[c].h.value : ui->nodes[c].pref_h;
@@ -732,6 +863,8 @@ static void cui__place(cui_ctx *ui, int i) {
                     total += ui->nodes[child].rect.w;
                     line_h = CUI_MAX(line_h, ui->nodes[child].rect.h);
                 }
+                int line = c;
+                cui__line_baseline(ui, n, line, lc, true, &line_h);
                 float gap = n->gap, pos = 0;
                 total += lc > 1 ? gap * (float)(lc - 1) : 0;
                 float free_space = iw - total;
@@ -753,6 +886,7 @@ static void cui__place(cui_ctx *ui, int i) {
                     ch->rect.x = ox + pos; ch->rect.y = oy + y + cpos;
                     pos += ch->rect.w + gap;
                 }
+                cui__place_on_baseline(ui, n, line, lc, oy + y);
                 y += line_h + n->gap;
             }
         } else if (n->dir == CUI_ROW || n->dir == CUI_COLUMN) {
@@ -808,6 +942,7 @@ static void cui__place(cui_ctx *ui, int i) {
                 if (ch->rect.h > row_h) row_h = ch->rect.h;
             }
         }
+        if (n->dir == CUI_ROW && !cui__multiline(ui, n)) cui__place_on_baseline(ui, n, n->first, count, oy);
         for (int c = n->first; c >= 0; c = ui->nodes[c].next) {
             cui_node *ch = &ui->nodes[c];
             float r = ch->rect.x + ch->rect.w - ox, b = ch->rect.y + ch->rect.h - oy;

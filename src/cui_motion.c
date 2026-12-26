@@ -217,6 +217,7 @@ void cui_word_rotate_ex(cui_ctx *ui, const char *id_str, const char *const *word
     p->cur = cur; p->prev = st->prev >= 0 && st->prev < count ? words[st->prev] : NULL;
     p->t = st->t.x; p->font = font; p->size = size; p->lh = lh;
     p->c = cui__color_set(o->color) ? cui_color_of(ui, o->color) : cui__mo_accent(ui);
+    cui__line_node(ui, n, font, size, lh);
     ui->nodes[n].paint = cui__paint_word_rotate;
     ui->nodes[n].paint_data = p;
     ui->last_id = id;
@@ -378,6 +379,7 @@ void cui_number_roll_ex(cui_ctx *ui, const char *id_str, const char *text, const
     cui__nr_paint *p = cui__frame_alloc(ui, sizeof *p);
     p->s = *st; p->font = font; p->size = size; p->lh = lh;
     p->c = cui__color_set(o->color) ? cui_color_of(ui, o->color) : CUI_C(ui, FOREGROUND);
+    cui__line_node(ui, n, font, size, lh);
     ui->nodes[n].paint = cui__paint_number_roll;
     ui->nodes[n].paint_data = p;
     ui->last_id = id;

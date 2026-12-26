@@ -503,6 +503,7 @@ static void cui__counter_ex_body(cui_ctx *ui, const char *id_str, double value, 
             int leaf = cui__leaf(ui, 0, CUI_PX(dw), CUI_PX(lh));
             cui__digit_paint *p = cui__frame_alloc(ui, sizeof *p);
             p->value = sp->x; p->size = size; p->lh = lh; p->font = font; p->c = color;
+            cui__line_node(ui, leaf, font, size, lh);
             ui->nodes[leaf].paint = cui__paint_digit;
             ui->nodes[leaf].paint_data = p;
         } else {
