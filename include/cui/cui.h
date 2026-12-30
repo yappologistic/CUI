@@ -1864,12 +1864,15 @@ typedef struct cui_file_browser_opts {
     cui_file_list_fn list;     /* function that lists a folder; set it to browse something other than the local disk */
     void *list_user;           /* passed to `list` as its first argument; `list` defaults to cui_fs_list, the local disk */
     int max_entries;           /* default 20,000 */
+    bool multiple;             /* mark several files (checkboxes, click, Ctrl/Cmd+click, Shift+click, Ctrl/Cmd+A, Shift+arrows, Space, Esc in browser); folders still open on double-click or Enter and are never marked; ignored with folders_only; marks clear on folder navigation, reload, or when hidden by filter */
 } cui_file_browser_opts;
 typedef struct cui_file_browser_result {
-    const char *picked;        /* a file double-clicked or Entered, as a full path; valid this frame */
+    const char *picked;        /* a file double-clicked or activated with Enter (first marked file when multiple confirms a marked set), as a full path; valid this frame */
     const char *selected;      /* the selected entry as a full path, or NULL; valid this frame */
     bool navigated;            /* the folder in *path changed */
     bool error;                /* the folder could not be read */
+    const char *const *marked; /* with multiple: marked files in visible order, as full paths; valid this frame */
+    int marked_count;          /* with multiple: number of entries in `marked` */
 } cui_file_browser_result;
 /* path: the folder shown, yours; the browser writes it as you move around. */
 CUI_API cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id, char *path, size_t path_cap, const cui_file_browser_opts *opts);
@@ -1885,6 +1888,8 @@ typedef struct cui_file_picker_opts {
     const char *filter_label;  /* e.g. "Images" */
     cui_file_list_fn list;     /* function that lists a folder (the local disk unless set); default `cui_fs_list` */
     void *list_user;           /* passed to `list` as its first argument */
+    bool multiple;             /* choose several files (ignored with save or folders); out receives '\0'-separated full paths ending with an empty string ("\0\0") */
+    size_t *out_needed;        /* optional; with multiple, zeroed each frame and set on confirmation to bytes needed (including trailing '\0', or SIZE_MAX on size_t overflow); if > out_cap, out[0] is set to '\0', the dialog stays open with an error message, and false is returned */
 } cui_file_picker_opts;
 /* True once, with the chosen path in out, when the dialog is confirmed;
  * *open turns false then, or on Cancel and Esc. */

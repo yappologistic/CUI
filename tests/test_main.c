@@ -19010,6 +19010,494 @@ static void test_fs_list_full_names(void) {
     free(exact);
 }
 
+static int fb_multi_list(void *user, const char *path, cui_file_entry *out, int cap, char *names, size_t names_cap, bool hidden) {
+    (void)names; (void)names_cap; (void)hidden;
+    const char *long_dir = (const char *)user;
+    if (long_dir && !strcmp(path, long_dir)) {
+        static char long_sub[192], long_a[192], long_b[192];
+        memset(long_sub, 's', 180); long_sub[180] = '\0';
+        memset(long_a, 'a', 180); strcpy(long_a + 180, ".mid");
+        memset(long_b, 'b', 180); strcpy(long_b + 180, ".mid");
+        if (cap < 3) return cap;
+        out[0] = (cui_file_entry){ long_sub, true, 0, 1700000005 };
+        out[1] = (cui_file_entry){ long_a, false, 128, 1700000010 };
+        out[2] = (cui_file_entry){ long_b, false, 256, 1700000020 };
+        return 3;
+    }
+    if (!strcmp(path, "/m\\")) {
+        if (cap < 2) return cap;
+        out[0] = (cui_file_entry){ "bs1.mid", false, 64, 1700000010 };
+        out[1] = (cui_file_entry){ "bs2.mid", false, 96, 1700000020 };
+        return 2;
+    }
+    if (!strcmp(path, "/m")) {
+        static const cui_file_entry e[] = {
+            { "Sub", true, 0, 1700000000 },
+            { "alpha.mid", false, 300, 1700000010 },
+            { "beta.mid", false, 100, 1700000030 },
+            { "gamma.mid", false, 200, 1700000020 },
+            { "line\nbreak.mid", false, 150, 1700000040 },
+        };
+        int n = (int)(sizeof e / sizeof e[0]);
+        if (n > cap) n = cap;
+        for (int k = 0; k < n; k++) out[k] = e[k];
+        return n;
+    }
+    if (!strcmp(path, "/m/Sub")) {
+        if (cap < 1) return 0;
+        out[0] = (cui_file_entry){ "inside.mid", false, 64, 1700000050 };
+        return 1;
+    }
+    return -1;
+}
+
+typedef struct {
+    char path[1200];
+    cui_file_browser_result r;
+    cui_rect lr, open_btn;
+    const char *filter;
+    const char *start;
+    const char *long_dir;
+    bool multiple, folders_only;
+    bool open, done, save, folders;
+    char *out;
+    size_t out_cap;
+    size_t out_needed;
+    cui_rect dialog_rows, dialog_filter;
+} fbm_ctx;
+
+static void build_fbm(cui_ctx *ui, void *u) {
+    fbm_ctx *c = u;
+    c->r = cui_file_browser(ui, "fbm", c->path, sizeof c->path,
+        .list = fb_multi_list, .list_user = (void *)c->long_dir,
+        .no_places = true, .filter = c->filter, .folders_only = c->folders_only,
+        .multiple = c->multiple, .height = CUI_PX(300));
+    c->lr = cui_last_rect(ui);
+    c->done |= cui_file_picker(ui, "pickm", &c->open, c->out, c->out_cap,
+        .list = fb_multi_list, .list_user = (void *)c->long_dir,
+        .start = c->start ? c->start : "/m",
+        .save = c->save, .folders = c->folders, .multiple = c->multiple,
+        .name = "out.mid", .out_needed = &c->out_needed);
+    if (c->open) {
+        c->open_btn = cui_last_rect(ui);
+        cui_push_id(ui, "pickm");
+        const char *title = c->save ? "Save" : c->folders ? "Choose a folder" : "Open";
+        cui_push_id_int(ui, (int)(cui_make_id(ui, title) ^ 0xD1A106u));
+        cui_push_id(ui, "browser");
+        c->dialog_rows = cui_get_rect(ui, cui_make_id(ui, "rows"));
+        c->dialog_filter = cui_get_rect(ui, cui_make_id(ui, "filter"));
+        cui_pop_id(ui);
+        cui_pop_id(ui);
+        cui_pop_id(ui);
+    }
+}
+
+static void click_mod_release_mid(cui_ctx *ui, void (*build)(cui_ctx *, void *), void *u, float x, float y, int mods) {
+    cui_input_mouse_move(ui, x, y);
+    cui_input_key(ui, CUI_KEY_NONE, true, mods);
+    run(ui, build, u, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build, u, 1);
+    /* release modifier before releasing mouse button */
+    cui_input_key(ui, CUI_KEY_NONE, false, 0);
+    run(ui, build, u, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build, u, 1);
+}
+
+static int count_nul_paths(const char *buf, size_t cap, const char **items, int max_items) {
+    int n = 0;
+    size_t pos = 0;
+    while (pos < cap && buf[pos] != '\0') {
+        if (n < max_items) items[n] = buf + pos;
+        n++;
+        size_t len = strlen(buf + pos);
+        pos += len + 1;
+    }
+    return n;
+}
+
+static void test_file_browser_multiple(void) {
+    printf("file browser and picker: multiple selection, keyboard, filter, long paths, overflow\n");
+    cui_ctx *ui = new_ctx();
+    char out_buf[4096];
+    fbm_ctx c;
+    memset(&c, 0, sizeof c);
+    snprintf(c.path, sizeof c.path, "/m");
+    c.multiple = true;
+    c.out = out_buf;
+    c.out_cap = sizeof out_buf;
+    run(ui, build_fbm, &c, 3);
+
+    /* Visible order in /m: row 0 = Sub (dir), 1 = alpha.mid, 2 = beta.mid, 3 = gamma.mid, 4 = line\nbreak.mid */
+    float row0 = c.lr.y + 31.0f + 15.0f;
+    float check_x = c.lr.x + 22.0f;
+    float row_x = c.lr.x + 90.0f;
+
+    /* plain click marks one file; clicking folder clears marks without marking folder */
+    click_at(ui, build_fbm, &c, row_x, row0 + 30.0f);
+    CHECK(c.r.marked_count == 1 && c.r.marked && !strcmp(c.r.marked[0], "/m/alpha.mid"));
+    click_at(ui, build_fbm, &c, row_x, row0);
+    CHECK(c.r.marked_count == 0 && c.r.selected && !strcmp(c.r.selected, "/m/Sub"));
+
+    /* Ctrl/Cmd+click toggles without double-toggling, even if modifier releases before mouse up */
+    click_at(ui, build_fbm, &c, row_x, row0 + 30.0f);
+    click_mod_release_mid(ui, build_fbm, &c, row_x, row0 + 90.0f, CUI_MOD_PRIMARY);
+    CHECK(c.r.marked_count == 2 && !strcmp(c.r.marked[0], "/m/alpha.mid") && !strcmp(c.r.marked[1], "/m/gamma.mid"));
+    click_mod_release_mid(ui, build_fbm, &c, row_x, row0 + 30.0f, CUI_MOD_PRIMARY);
+    CHECK(c.r.marked_count == 1 && !strcmp(c.r.marked[0], "/m/gamma.mid"));
+
+    /* Shift+click marks range from anchor (alpha -> gamma), even if Shift releases before mouse up */
+    click_mod_release_mid(ui, build_fbm, &c, row_x, row0 + 90.0f, CUI_MOD_SHIFT);
+    CHECK(c.r.marked_count == 3 && !strcmp(c.r.marked[0], "/m/alpha.mid") &&
+          !strcmp(c.r.marked[1], "/m/beta.mid") && !strcmp(c.r.marked[2], "/m/gamma.mid"));
+
+    /* Row checkbox click toggles one; Shift+checkbox marks range */
+    click_at(ui, build_fbm, &c, check_x, row0 + 60.0f);   /* uncheck beta */
+    CHECK(c.r.marked_count == 2 && !strcmp(c.r.marked[0], "/m/alpha.mid") && !strcmp(c.r.marked[1], "/m/gamma.mid"));
+    click_mod_release_mid(ui, build_fbm, &c, check_x, row0 + 120.0f, CUI_MOD_SHIFT);   /* beta..line\nbreak */
+    CHECK(c.r.marked_count == 3 && !strcmp(c.r.marked[0], "/m/beta.mid") && !strcmp(c.r.marked[2], "/m/line\nbreak.mid"));
+
+    /* Header checkbox toggles all visible files on and then all off */
+    click_at(ui, build_fbm, &c, check_x, c.lr.y + 15.0f);
+    CHECK(c.r.marked_count == 4);
+    click_at(ui, build_fbm, &c, check_x, c.lr.y + 15.0f);
+    CHECK(c.r.marked_count == 0);
+
+    /* Keyboard: plain arrows keep marks, Space toggles without type-ahead, Shift+arrows extends range */
+    key(ui, build_fbm, &c, CUI_KEY_HOME, 0);
+    key(ui, build_fbm, &c, CUI_KEY_DOWN, 0);   /* alpha.mid */
+    cui_input_key(ui, CUI_KEY_SPACE, true, 0);
+    cui_input_text(ui, " ");
+    cui_input_key(ui, CUI_KEY_SPACE, false, 0);
+    run(ui, build_fbm, &c, 1);
+    CHECK(c.r.marked_count == 1 && !strcmp(c.r.marked[0], "/m/alpha.mid"));
+    key(ui, build_fbm, &c, CUI_KEY_DOWN, 0);   /* beta.mid: marks preserved */
+    CHECK(c.r.marked_count == 1 && !strcmp(c.r.marked[0], "/m/alpha.mid"));
+    key(ui, build_fbm, &c, CUI_KEY_DOWN, CUI_MOD_SHIFT);   /* beta..gamma */
+    CHECK(c.r.marked_count == 2 && !strcmp(c.r.marked[0], "/m/beta.mid") && !strcmp(c.r.marked[1], "/m/gamma.mid"));
+
+    /* Unchecking the last file + Enter does not activate the unchecked file */
+    key(ui, build_fbm, &c, CUI_KEY_SPACE, 0);   /* uncheck gamma */
+    key(ui, build_fbm, &c, CUI_KEY_UP, 0);      /* beta */
+    key(ui, build_fbm, &c, CUI_KEY_SPACE, 0);   /* uncheck beta -> 0 marked */
+    CHECK(c.r.marked_count == 0);
+    key(ui, build_fbm, &c, CUI_KEY_ENTER, 0);
+    CHECK(c.r.picked == NULL && c.r.marked_count == 0);
+
+    /* Ctrl/Cmd+A selects all without type-ahead; Esc clears marks in standalone browser */
+    cui_input_key(ui, CUI_KEY_A, true, CUI_MOD_PRIMARY);
+    cui_input_text(ui, "a");
+    cui_input_key(ui, CUI_KEY_A, false, CUI_MOD_PRIMARY);
+    run(ui, build_fbm, &c, 1);
+    CHECK(c.r.marked_count == 4);
+    key(ui, build_fbm, &c, CUI_KEY_ESCAPE, 0);
+    CHECK(c.r.marked_count == 0);
+
+    /* Re-sorting by Size preserves marks and returns result.marked in visible sort order */
+    click_at(ui, build_fbm, &c, row_x, row0 + 30.0f);   /* alpha (300) */
+    click_mod_release_mid(ui, build_fbm, &c, row_x, row0 + 60.0f, CUI_MOD_PRIMARY);   /* beta (100) */
+    CHECK(c.r.marked_count == 2 && !strcmp(c.r.marked[0], "/m/alpha.mid") && !strcmp(c.r.marked[1], "/m/beta.mid"));
+    click_at(ui, build_fbm, &c, c.lr.x + c.lr.w - 30.0f, c.lr.y + 15.0f);   /* Size header ascending */
+    CHECK(c.r.marked_count == 2 && !strcmp(c.r.marked[0], "/m/beta.mid") && !strcmp(c.r.marked[1], "/m/alpha.mid"));
+    click_at(ui, build_fbm, &c, c.lr.x + 70.0f, c.lr.y + 15.0f);   /* back to Name ascending */
+
+    /* Filter clears hidden marks and hidden cursor */
+    c.filter = "alpha*";
+    run(ui, build_fbm, &c, 2);
+    CHECK(c.r.marked_count == 1 && !strcmp(c.r.marked[0], "/m/alpha.mid"));
+    c.filter = "nomatch*";
+    run(ui, build_fbm, &c, 2);
+    CHECK(c.r.marked_count == 0 && c.r.selected == NULL);
+    c.filter = NULL;
+    run(ui, build_fbm, &c, 2);
+
+    /* Enter on a folder while files are marked navigates into the folder and clears marks */
+    key(ui, build_fbm, &c, CUI_KEY_A, CUI_MOD_PRIMARY);
+    CHECK(c.r.marked_count == 4);
+    key(ui, build_fbm, &c, CUI_KEY_HOME, 0);   /* Sub folder */
+    key(ui, build_fbm, &c, CUI_KEY_ENTER, 0);
+    CHECK(c.r.navigated && !strcmp(c.path, "/m/Sub") && c.r.marked_count == 0);
+    run(ui, build_fbm, &c, 1);
+    key(ui, build_fbm, &c, CUI_KEY_BACKSPACE, 0);
+    run(ui, build_fbm, &c, 1);
+    CHECK(!strcmp(c.path, "/m"));
+
+    /* folders_only ignores multiple */
+    c.folders_only = true;
+    run(ui, build_fbm, &c, 2);
+    click_at(ui, build_fbm, &c, row_x, row0);
+    CHECK(c.r.marked_count == 0);
+    c.folders_only = false;
+    run(ui, build_fbm, &c, 2);
+
+    /* Single-select sort header drops list focus so Enter does not activate old selection (e81631f parity) */
+    c.multiple = false;
+    run(ui, build_fbm, &c, 2);
+    click_at(ui, build_fbm, &c, row_x, row0 + 30.0f);   /* alpha.mid */
+    CHECK(c.r.selected && !strcmp(c.r.selected, "/m/alpha.mid"));
+    click_at(ui, build_fbm, &c, c.lr.x + 70.0f, c.lr.y + 15.0f);   /* Name sort header */
+    key(ui, build_fbm, &c, CUI_KEY_ENTER, 0);
+    CHECK(c.r.picked == NULL);
+    click_at(ui, build_fbm, &c, c.lr.x + 70.0f, c.lr.y + 15.0f);   /* restore Name ascending */
+    c.multiple = true;
+    run(ui, build_fbm, &c, 2);
+
+    /* Unreadable directory suppresses selected/marked/picked results and Enter activation */
+    snprintf(c.path, sizeof c.path, "/no-such-dir");
+    run(ui, build_fbm, &c, 2);
+    CHECK(c.r.error && c.r.selected == NULL && c.r.marked_count == 0 && c.r.picked == NULL);
+    key(ui, build_fbm, &c, CUI_KEY_ENTER, 0);
+    CHECK(c.r.picked == NULL && c.r.marked_count == 0);
+    snprintf(c.path, sizeof c.path, "/m");
+    run(ui, build_fbm, &c, 2);
+
+#if !defined(_WIN32)
+    /* POSIX directory ending in literal backslash keeps '/' before filename in browser and picker */
+    snprintf(c.path, sizeof c.path, "/m\\");
+    run(ui, build_fbm, &c, 2);
+    click_at(ui, build_fbm, &c, check_x, c.lr.y + 15.0f);
+    CHECK(c.r.marked_count == 2 && !strcmp(c.r.marked[0], "/m\\/bs1.mid") && !strcmp(c.r.marked[1], "/m\\/bs2.mid"));
+    c.start = "/m\\"; c.open = true; c.done = false; c.out_needed = 0;
+    run(ui, build_fbm, &c, 20);
+    click_at(ui, build_fbm, &c, c.dialog_rows.x + 22.0f, c.dialog_rows.y - 16.0f);
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(c.done && !c.open);
+    {
+        const char *items[4];
+        int n = count_nul_paths(out_buf, sizeof out_buf, items, 4);
+        CHECK(n == 2 && !strcmp(items[0], "/m\\/bs1.mid") && !strcmp(items[1], "/m\\/bs2.mid"));
+    }
+    snprintf(c.path, sizeof c.path, "/m");
+    c.start = "/m";
+    run(ui, build_fbm, &c, 2);
+#endif
+
+    /* Picker: true Ctrl+A with no cursor (s->sel == -1) then Enter confirms all marked files incl. newline filename */
+    c.open = true; c.done = false; c.out_needed = 999;
+    memset(out_buf, 0x5A, sizeof out_buf);
+    run(ui, build_fbm, &c, 20);
+    /* out_needed is zeroed on non-confirm frames */
+    CHECK(c.out_needed == 0);
+    float p_row0 = c.dialog_rows.y + 15.0f;
+    float p_check_x = c.dialog_rows.x + 22.0f;
+    float p_row_x = c.dialog_rows.x + 90.0f;
+    /* click empty area inside picker list below the 5 rows so list has focus while s->sel remains -1 */
+    click_at(ui, build_fbm, &c, p_row_x, c.dialog_rows.y + c.dialog_rows.h - 20.0f);
+    key(ui, build_fbm, &c, CUI_KEY_A, CUI_MOD_PRIMARY);
+    key(ui, build_fbm, &c, CUI_KEY_ENTER, 0);
+    CHECK(c.done && !c.open);
+    {
+        const char *items[8];
+        int n = count_nul_paths(out_buf, sizeof out_buf, items, 8);
+        CHECK(n == 4 && !strcmp(items[0], "/m/alpha.mid") && !strcmp(items[1], "/m/beta.mid") &&
+              !strcmp(items[2], "/m/gamma.mid") && !strcmp(items[3], "/m/line\nbreak.mid"));
+        size_t expect = strlen("/m/alpha.mid") + 1 + strlen("/m/beta.mid") + 1 +
+                        strlen("/m/gamma.mid") + 1 + strlen("/m/line\nbreak.mid") + 1 + 1;
+        CHECK(c.out_needed == expect);
+        CHECK(out_buf[expect - 1] == '\0' && out_buf[expect - 2] == '\0');
+    }
+
+    /* Picker: unchecking the last file disables Open (does not fall back to r.selected) */
+    c.open = true; c.done = false; c.out_needed = 0;
+    run(ui, build_fbm, &c, 20);
+    p_row0 = c.dialog_rows.y + 15.0f; p_check_x = c.dialog_rows.x + 22.0f; p_row_x = c.dialog_rows.x + 90.0f;
+    click_at(ui, build_fbm, &c, p_row_x, p_row0 + 30.0f);   /* alpha marked */
+    click_at(ui, build_fbm, &c, p_check_x, p_row0 + 30.0f); /* uncheck alpha -> 0 marked, cursor still on alpha */
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(!c.done && c.open);
+    key(ui, build_fbm, &c, CUI_KEY_ENTER, 0);
+    CHECK(!c.done && c.open);
+    c.open = false;
+    run(ui, build_fbm, &c, 10);
+
+    /* Picker: 0-byte (NULL), 1-byte, one-byte-short overflow + retry, and exact fit */
+    size_t one_need = strlen("/m/alpha.mid") + 2;
+    size_t two_need = strlen("/m/alpha.mid") + 1 + strlen("/m/beta.mid") + 1 + 1;
+    c.out = NULL; c.out_cap = 0;
+    c.open = true; c.done = false; c.out_needed = 0;
+    run(ui, build_fbm, &c, 20);
+    p_row0 = c.dialog_rows.y + 15.0f; p_check_x = c.dialog_rows.x + 22.0f; p_row_x = c.dialog_rows.x + 90.0f;
+    click_at(ui, build_fbm, &c, p_row_x, p_row0 + 30.0f);   /* alpha */
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(!c.done && c.open && c.out_needed == one_need);
+    /* 1-byte buffer writes '\0', reports out_needed, stays open */
+    memset(out_buf, 0x5A, sizeof out_buf);
+    c.out = out_buf; c.out_cap = 1;
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(!c.done && c.open && out_buf[0] == '\0' && c.out_needed == one_need);
+    c.open = false;
+    run(ui, build_fbm, &c, 5);
+    /* one byte short for two files -> no partial output or single-file fallback */
+    c.out = out_buf; c.out_cap = two_need - 1;
+    c.open = true; c.done = false; c.out_needed = 0;
+    memset(out_buf, 0x5A, sizeof out_buf);
+    run(ui, build_fbm, &c, 20);
+    p_row0 = c.dialog_rows.y + 15.0f; p_check_x = c.dialog_rows.x + 22.0f; p_row_x = c.dialog_rows.x + 90.0f;
+    click_at(ui, build_fbm, &c, p_row_x, p_row0 + 30.0f);   /* alpha */
+    click_mod_release_mid(ui, build_fbm, &c, p_row_x, p_row0 + 60.0f, CUI_MOD_PRIMARY);   /* alpha + beta */
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(!c.done && c.open && out_buf[0] == '\0' && c.out_needed == two_need);
+    /* idle frame resets out_needed to 0 */
+    run(ui, build_fbm, &c, 1);
+    CHECK(c.out_needed == 0);
+    /* Deselect beta so alpha fits, retry Open */
+    click_at(ui, build_fbm, &c, p_check_x, p_row0 + 60.0f);
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(c.done && !c.open && !strcmp(out_buf, "/m/alpha.mid") && out_buf[strlen("/m/alpha.mid") + 1] == '\0');
+    /* Exact fit (out_cap == two_need) succeeds */
+    c.out_cap = two_need;
+    c.open = true; c.done = false; c.out_needed = 0;
+    run(ui, build_fbm, &c, 20);
+    p_row0 = c.dialog_rows.y + 15.0f; p_row_x = c.dialog_rows.x + 90.0f;
+    click_at(ui, build_fbm, &c, p_row_x, p_row0 + 30.0f);
+    click_mod_release_mid(ui, build_fbm, &c, p_row_x, p_row0 + 60.0f, CUI_MOD_PRIMARY);
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(c.done && !c.open && c.out_needed == two_need && !strcmp(out_buf, "/m/alpha.mid") &&
+          !strcmp(out_buf + strlen("/m/alpha.mid") + 1, "/m/beta.mid"));
+
+    /* Long joined paths (> 1023 bytes) and rejected overlong child folder navigation */
+    char long_dir[920];
+    long_dir[0] = '/';
+    memset(long_dir + 1, 'd', 900);
+    long_dir[901] = '\0';
+    c.long_dir = long_dir;
+    c.start = long_dir;
+    c.out_cap = sizeof out_buf;
+    c.open = true; c.done = false; c.out_needed = 0;
+    run(ui, build_fbm, &c, 20);
+    p_row0 = c.dialog_rows.y + 15.0f; p_check_x = c.dialog_rows.x + 22.0f; p_row_x = c.dialog_rows.x + 90.0f;
+    /* Mark row 1 (long_a), move cursor to row 0 (overlong child folder long_sub), press Enter:
+     * rejected navigation must NOT close/import long_a and must keep parent rows usable. */
+    click_at(ui, build_fbm, &c, p_row_x, p_row0 + 30.0f);   /* mark long_a */
+    key(ui, build_fbm, &c, CUI_KEY_UP, 0);                  /* cursor on long_sub (marks preserved) */
+    key(ui, build_fbm, &c, CUI_KEY_ENTER, 0);               /* rejected overlong nav */
+    CHECK(!c.done && c.open);
+    /* Parent list remains usable: check long_b and click Open to confirm both >1080-byte paths */
+    click_at(ui, build_fbm, &c, p_check_x, p_row0 + 60.0f);
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(c.done && !c.open);
+    {
+        const char *items[4];
+        int n = count_nul_paths(out_buf, sizeof out_buf, items, 4);
+        CHECK(n == 2 && strlen(items[0]) == 901 + 1 + 184 && strlen(items[1]) == 901 + 1 + 184);
+        CHECK(c.out_needed == (901 + 1 + 184 + 1) * 2 + 1);
+    }
+    /* Clicking Open on overlong child folder with 0 marks rejects cleanly and keeps parent list usable */
+    c.open = true; c.done = false; c.out_needed = 0;
+    run(ui, build_fbm, &c, 20);
+    p_row0 = c.dialog_rows.y + 15.0f; p_row_x = c.dialog_rows.x + 90.0f;
+    click_at(ui, build_fbm, &c, p_row_x, p_row0);   /* long_sub (0 marks) */
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(!c.done && c.open);
+    click_at(ui, build_fbm, &c, p_row_x, p_row0 + 30.0f);   /* long_a still visible and selectable */
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(c.done && !c.open && strlen(out_buf) == 901 + 1 + 184);
+
+    /* Overlong start path (>= CUI__FB_PATH) is rejected instead of truncated */
+    char huge_dir[1100];
+    huge_dir[0] = '/';
+    memset(huge_dir + 1, 'x', 1050);
+    huge_dir[1051] = '\0';
+    c.start = huge_dir;
+    c.open = true; c.done = false;
+    run(ui, build_fbm, &c, 20);
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(!c.done && c.open);
+    c.open = false;
+    run(ui, build_fbm, &c, 5);
+
+    /* Picker: Open on a folder clears the parent filter query so children are not hidden;
+     * double-click on a file picks only that file */
+    c.start = "/m"; c.out_cap = sizeof out_buf; c.open = true; c.done = false; c.out_needed = 0;
+    run(ui, build_fbm, &c, 20);
+    p_row0 = c.dialog_rows.y + 15.0f; p_row_x = c.dialog_rows.x + 90.0f;
+    click_at(ui, build_fbm, &c, c.dialog_filter.x + 20.0f, c.dialog_filter.y + c.dialog_filter.h / 2);
+    type(ui, build_fbm, &c, "Sub");
+    click_at(ui, build_fbm, &c, p_row_x, p_row0);   /* Sub folder */
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(!c.done && c.open);   /* entered /m/Sub, did not close */
+    run(ui, build_fbm, &c, 2);
+    /* inside /m/Sub: filter was cleared, so inside.mid (row 0) is visible; double-click picks it */
+    click_at(ui, build_fbm, &c, p_row_x, p_row0);
+    click_at(ui, build_fbm, &c, p_row_x, p_row0);
+    CHECK(c.done && !c.open && !strcmp(out_buf, "/m/Sub/inside.mid") &&
+          out_buf[strlen("/m/Sub/inside.mid") + 1] == '\0');
+    run(ui, build_fbm, &c, 5);
+
+    /* save and folders ignore multiple */
+    c.start = "/m"; c.save = true; c.open = true; c.done = false;
+    run(ui, build_fbm, &c, 20);
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(c.done && !c.open && !strcmp(out_buf, "/m/out.mid"));
+    c.save = false; c.folders = true; c.open = true; c.done = false;
+    run(ui, build_fbm, &c, 20);
+    click_at(ui, build_fbm, &c, c.open_btn.x + c.open_btn.w / 2, c.open_btn.y + c.open_btn.h / 2);
+    CHECK(c.done && !c.open && !strcmp(out_buf, "/m"));
+    c.folders = false;
+
+    /* 20,000 files with multiple=true and Ctrl+A stays fast and genuinely marks all 19,600 files */
+    {
+        cui_ctx *u2 = new_ctx();
+        static char big_names[20000][12];
+        for (int k = 0; k < 20000; k++) snprintf(big_names[k], sizeof big_names[k], "f%05d.txt", (k * 7919) % 20000);
+        bool popen = true;
+        char pout[128];
+        size_t big_needed = 0;
+        for (int f = 0; f < 3; f++) {
+            cui_begin_frame(u2, 1.0f / 60);
+            cui_file_picker(u2, "bigp", &popen, pout, sizeof pout, .list = fb_big_list, .list_user = big_names, .start = "/big", .multiple = true, .out_needed = &big_needed);
+            cui_end_frame(u2);
+        }
+        /* click row 0 (folder d000) to focus list, then Ctrl+A marks all 19,600 files */
+        cui_push_id(u2, "bigp");
+        cui_push_id_int(u2, (int)(cui_make_id(u2, "Open") ^ 0xD1A106u));
+        cui_push_id(u2, "browser");
+        cui_rect rbig = cui_get_rect(u2, cui_make_id(u2, "rows"));
+        cui_pop_id(u2); cui_pop_id(u2); cui_pop_id(u2);
+        cui_input_mouse_move(u2, rbig.x + 90.0f, rbig.y + 15.0f);
+        cui_input_mouse_button(u2, CUI_MOUSE_LEFT, true);
+        cui_begin_frame(u2, 1.0f / 60);
+        cui_file_picker(u2, "bigp", &popen, pout, sizeof pout, .list = fb_big_list, .list_user = big_names, .start = "/big", .multiple = true, .out_needed = &big_needed);
+        cui_end_frame(u2);
+        cui_input_mouse_button(u2, CUI_MOUSE_LEFT, false);
+        cui_begin_frame(u2, 1.0f / 60);
+        cui_file_picker(u2, "bigp", &popen, pout, sizeof pout, .list = fb_big_list, .list_user = big_names, .start = "/big", .multiple = true, .out_needed = &big_needed);
+        cui_end_frame(u2);
+        cui_input_key(u2, CUI_KEY_A, true, CUI_MOD_PRIMARY);
+        cui_begin_frame(u2, 1.0f / 60);
+        cui_file_picker(u2, "bigp", &popen, pout, sizeof pout, .list = fb_big_list, .list_user = big_names, .start = "/big", .multiple = true, .out_needed = &big_needed);
+        cui_end_frame(u2);
+        cui_input_key(u2, CUI_KEY_A, false, 0);
+        clock_t t0 = clock();
+        for (int f = 0; f < 20; f++) {
+            cui_begin_frame(u2, 1.0f / 60);
+            cui_file_picker(u2, "bigp", &popen, pout, sizeof pout, .list = fb_big_list, .list_user = big_names, .start = "/big", .multiple = true, .out_needed = &big_needed);
+            cui_end_frame(u2);
+        }
+        double ms = (double)(clock() - t0) / CLOCKS_PER_SEC * 1000.0 / 20.0;
+        printf("    file picker (multiple, 20,000 files, all marked): %.2f ms per frame\n", ms);
+        CHECK(ms < 20);
+        /* Verify all 19,600 files were genuinely marked by confirming via Open button (overflows 128-byte buffer) */
+        cui_push_id(u2, "bigp");
+        cui_push_id_int(u2, (int)(cui_make_id(u2, "Open") ^ 0xD1A106u));
+        cui_rect rbig_open = cui_get_rect(u2, cui_make_id(u2, "Open"));
+        cui_pop_id(u2); cui_pop_id(u2);
+        cui_input_mouse_move(u2, rbig_open.x + rbig_open.w / 2, rbig_open.y + rbig_open.h / 2);
+        cui_input_mouse_button(u2, CUI_MOUSE_LEFT, true);
+        cui_begin_frame(u2, 1.0f / 60);
+        cui_file_picker(u2, "bigp", &popen, pout, sizeof pout, .list = fb_big_list, .list_user = big_names, .start = "/big", .multiple = true, .out_needed = &big_needed);
+        cui_end_frame(u2);
+        cui_input_mouse_button(u2, CUI_MOUSE_LEFT, false);
+        cui_begin_frame(u2, 1.0f / 60);
+        bool big_done = cui_file_picker(u2, "bigp", &popen, pout, sizeof pout, .list = fb_big_list, .list_user = big_names, .start = "/big", .multiple = true, .out_needed = &big_needed);
+        cui_end_frame(u2);
+        CHECK(!big_done && popen && big_needed == 19600u * (strlen("/big/f00000.txt") + 1u) + 1u);
+        cui_destroy(u2);
+    }
+    cui_destroy(ui);
+}
+
 /* ---- terminal ---- */
 static const char *tm_text(const cui_terminal_buffer *t, int i) {
     static char out[512];
@@ -21907,6 +22395,7 @@ int main(void) {
     test_wheel_in_moved_node();
     test_files();
     test_fs_list_full_names();
+    test_file_browser_multiple();
     test_terminal();
     test_emoji();
     test_atlas_shrink();

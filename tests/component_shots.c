@@ -2526,6 +2526,43 @@ SCENE(file_browser) {
         cui_file_picker(ui, "save", &open, picked, sizeof picked, .save = true, .name = "report.pdf", .start = "/Users/maya/Documents", .list = demo_fs);
     }
 }
+static void scene_file_browser_multiple(cui_ctx *ui, int f) {
+    static char path[512] = "/Users/maya/Projects/fieldnotes";
+    static const char *const places[] = { "/Users/maya", "/Users/maya/Desktop", "/Users/maya/Documents", "/Users/maya/Projects" };
+    if (f < 0) {
+        int k = -f - 1;
+        cui_push_id(ui, "files-multi");
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "rows"));
+        cui_pop_id(ui);
+        /* rows in /Users/maya/Projects/fieldnotes: 0=assets, 1=build, 2=src, 3=CMakeLists.txt, 4=cover.png, 5=field-report-q3.pdf, 6=main.c, 7=README.md */
+        if (r.w > 0) {
+            float cx = r.x + 22.0f, ry = r.y + 15.0f;
+            if (k == 2) cui_input_mouse_move(ui, cx, ry + 4 * 30.0f);
+            if (k == 3) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+            if (k == 4) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+            if (k == 6) cui_input_mouse_move(ui, cx, ry + 6 * 30.0f);
+            if (k == 7) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+            if (k == 8) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+            if (k == 10) cui_input_mouse_move(ui, cx, ry + 7 * 30.0f);
+            if (k == 11) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+            if (k == 12) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+            if (k == 14) { cui_input_key(ui, CUI_KEY_DOWN, true, 0); cui_input_key(ui, CUI_KEY_DOWN, false, 0); }
+            if (k == 16) cui_input_mouse_leave(ui);
+        }
+        return;
+    }
+    cui_column(ui, .width = CUI_FILL, .height = CUI_FILL, .bg = CUI_COLOR_BACKGROUND, .pad = frame_pad(ui), .gap = 10, .align = CUI_ALIGN_START) {
+        cui_box(ui, UPTO(900), .gap = 10) {
+            cui_file_browser_result r = cui_file_browser(ui, "files-multi", path, sizeof path,
+                .list = demo_fs, .places = places, .place_count = 4, .height = CUI_PX(360), .multiple = true);
+            cui_row(ui, .gap = 8, .align = CUI_ALIGN_CENTER) {
+                char msg[64];
+                snprintf(msg, sizeof msg, "%d files marked", r.marked_count);
+                cui_muted(ui, msg);
+            }
+        }
+    }
+}
 static cui_terminal_buffer g_term;
 static void term_demo_fill(void) {
     static char text[16384];
@@ -4974,7 +5011,7 @@ int main(int argc, char **argv) {
         { "kv-editor", scene_dev_kv, 720, 300, true }, { "problems", scene_dev_problems, 800, 410, true }, { "pipeline", scene_dev_pipeline, 960, 240, true }, { "query-builder", scene_dev_query, 760, 330, true }, { "schedule-picker", scene_dev_schedule, 600, 270, true }, { "keymap", scene_dev_keymap, 960, 420, true }, { "commit-graph", scene_dev_commits, 960, 380, true }, { "graph-view", scene_dev_graph, 1000, 400, true }, { "graph-edges", scene_graph_edges, 1000, 320, true }, { "waterfall", scene_dev_waterfall, 1000, 420, true }, { "trace-view", scene_dev_trace, 1000, 380, true }, { "trace-clock", scene_trace_clock, 1000, 210, true },
         { "heatmap", scene_heatmap, 900, 330, true }, { "calendar-heatmap", scene_calendar_heatmap, 880, 220, true },
         { "treemap-radar", scene_treemap_radar, 1000, 370, true }, { "funnel-split", scene_funnel_split, 1000, 330, true },
-        { "month-calendar", scene_month_calendar, 880, 720, true }, { "file-browser", scene_file_browser, 900, 460, true }, { "image-viewer", scene_image_viewer, 900, 380, true }, { "tour", scene_tour, 820, 420, true }, { "gauges", scene_gauges, 760, 250, true }, { "candlestick", scene_candlestick, 860, 400, true }, { "sankey", scene_sankey, 900, 360, true }, { "bar-list-rings", scene_bar_list_rings, 860, 260, true },
+        { "month-calendar", scene_month_calendar, 880, 720, true }, { "file-browser", scene_file_browser, 900, 460, true }, { "file-browser-multiple", scene_file_browser_multiple, 900, 460, true }, { "image-viewer", scene_image_viewer, 900, 380, true }, { "tour", scene_tour, 820, 420, true }, { "gauges", scene_gauges, 760, 250, true }, { "candlestick", scene_candlestick, 860, 400, true }, { "sankey", scene_sankey, 900, 360, true }, { "bar-list-rings", scene_bar_list_rings, 860, 260, true },
         { "scatter", scene_scatter, 860, 360, true },
         { "text-effects", scene_text_effects, 760, 220, true }, { "loaders", scene_loaders, 520, 110, true },
         { "dock", scene_dock, 760, 200, true }, { "tiles", scene_tiles, 360, 360, true },

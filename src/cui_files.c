@@ -139,6 +139,42 @@ static void cui__path_join(char *out, size_t cap, const char *dir, const char *n
     snprintf(out, cap, "%s%s%s", dir, sep ? (char[2]){ c, 0 } : "", name);
 }
 
+static size_t cui__fb_join_len(const char *dir, const char *name, bool local_disk, bool *sep_out, char *sep_char) {
+    size_t dl = strlen(dir), nl = strlen(name);
+    bool sep;
+    char c;
+#if defined(_WIN32)
+    (void)local_disk;
+    c = strchr(dir, '/') ? '/' : strchr(dir, '\\') ? '\\' : CUI__SEP;
+    sep = dl > 0 && !cui__is_sep(dir[dl - 1]);
+#else
+    if (local_disk) {
+        c = '/';
+        sep = dl > 0 && dir[dl - 1] != '/';
+    } else {
+        c = strchr(dir, '/') ? '/' : strchr(dir, '\\') ? '\\' : CUI__SEP;
+        sep = dl > 0 && dir[dl - 1] != c;
+    }
+#endif
+    if (sep_out) *sep_out = sep;
+    if (sep_char) *sep_char = c;
+    return dl + (sep ? 1u : 0u) + nl;
+}
+
+static const char *cui__fb_join_frame(cui_ctx *ui, const char *dir, const char *name, bool local_disk) {
+    bool sep = false;
+    char c = CUI__SEP;
+    size_t dl = strlen(dir), nl = strlen(name);
+    size_t len = cui__fb_join_len(dir, name, local_disk, &sep, &c);
+    char *buf = cui__frame_alloc(ui, len + 1u);
+    if (!buf) return "";
+    memcpy(buf, dir, dl);
+    size_t k = dl;
+    if (sep) buf[k++] = c;
+    memcpy(buf + k, name, nl + 1u);
+    return buf;
+}
+
 /* a pattern list like "*.png;*.jpg": case-insensitive, * and ? only */
 static bool cui__glob1(const char *p, const char *pe, const char *s) {
     while (p < pe) {
@@ -226,12 +262,18 @@ typedef struct {
     char *names; size_t ncap;
     int *order; int norder;
     uint32_t order_key;
+    bool *marked;                   /* one bool per entry in ent (cap entries) */
+    int marked_count;               /* marked visible non-dir entries */
+    int eligible_count;             /* visible non-dir entries in order */
     int sort; bool desc;            /* 0 name, 1 date, 2 size */
     char query[128];
-    int sel;                        /* index into ent, -1 */
+    int sel;                        /* focused entry index into ent, -1 */
+    int anchor;                     /* Shift-selection anchor index into ent, -1 */
+    cui_id press_id;                /* row or checkbox id pressed on mouse down */
+    int press_mods;                 /* modifiers captured on mouse press */
     char hist[CUI__FB_HIST][CUI__FB_PATH]; int hn, hpos;
     char typed[32]; int typed_n; double typed_at;
-    bool error, init, reload, scroll_to_sel;
+    bool error, nav_error, init, reload, scroll_to_sel;
     cui__fb_place *places;
     int places_n, places_cap;
     bool places_init;
@@ -240,22 +282,75 @@ typedef struct {
 static void cui__fb_dtor(cui_ctx *ui, void *data) {
     cui__fb_state *s = data;
     cui__free(ui, s->ent); cui__free(ui, s->names); cui__free(ui, s->order);
-    cui__free(ui, s->places);
-    s->ent = NULL; s->names = NULL; s->order = NULL;
+    cui__free(ui, s->marked); cui__free(ui, s->places);
+    s->ent = NULL; s->names = NULL; s->order = NULL; s->marked = NULL;
+}
+
+static void cui__fb_clear_marks(cui__fb_state *s) {
+    if (s->marked && s->n > 0) memset(s->marked, 0, (size_t)s->n * sizeof(bool));
+    s->marked_count = 0;
+}
+
+static void cui__fb_set_mark(cui__fb_state *s, int ent_idx, bool on) {
+    if (!s->marked || ent_idx < 0 || ent_idx >= s->n || s->ent[ent_idx].dir) return;
+    if (s->marked[ent_idx] == on) return;
+    s->marked[ent_idx] = on;
+    s->marked_count += on ? 1 : -1;
+}
+
+static int cui__fb_order_pos(const cui__fb_state *s, int ent_idx) {
+    if (ent_idx < 0) return -1;
+    for (int k = 0; k < s->norder; k++) if (s->order[k] == ent_idx) return k;
+    return -1;
+}
+
+static void cui__fb_mark_range(cui__fb_state *s, int pos_a, int pos_b) {
+    cui__fb_clear_marks(s);
+    if (pos_a < 0) pos_a = pos_b;
+    if (pos_b < 0 || s->norder <= 0) return;
+    int lo = CUI_CLAMP(CUI_MIN(pos_a, pos_b), 0, s->norder - 1);
+    int hi = CUI_CLAMP(CUI_MAX(pos_a, pos_b), 0, s->norder - 1);
+    for (int k = lo; k <= hi; k++) cui__fb_set_mark(s, s->order[k], true);
+}
+
+static void cui__fb_mark_all(cui__fb_state *s, bool on) {
+    if (!on) { cui__fb_clear_marks(s); return; }
+    for (int k = 0; k < s->norder; k++) cui__fb_set_mark(s, s->order[k], true);
 }
 
 static void cui__fb_load(cui_ctx *ui, cui__fb_state *s, const char *path, const cui_file_browser_opts *o) {
+    if (strlen(path) >= sizeof s->loaded) {
+        s->error = true;
+        s->nav_error = false;
+        s->n = 0; s->norder = 0; s->order_key = 0;
+        s->eligible_count = 0; s->marked_count = 0;
+        s->sel = -1; s->anchor = -1; s->press_id = 0; s->press_mods = 0;
+        s->loaded[0] = 0;
+        return;
+    }
     int cap = o->max_entries > 0 ? o->max_entries : 20000;
-    if (s->cap < cap) { cui__free(ui, s->ent); s->ent = cui__alloc(ui, sizeof(cui_file_entry) * (size_t)cap); s->cap = s->ent ? cap : 0; }
+    if (s->cap < cap) {
+        cui__free(ui, s->ent); cui__free(ui, s->marked);
+        s->ent = cui__alloc(ui, sizeof(cui_file_entry) * (size_t)cap);
+        s->marked = s->ent ? cui__alloc(ui, sizeof(bool) * (size_t)cap) : NULL;
+        s->cap = s->ent && s->marked ? cap : 0;
+    }
     size_t ncap = (size_t)cap * 40;
     if (s->ncap < ncap) { cui__free(ui, s->names); s->names = cui__alloc(ui, ncap); s->ncap = s->names ? ncap : 0; }
     cui_file_list_fn fn = o->list ? o->list : cui_fs_list;
-    int n = s->ent && s->names ? fn(o->list_user, path, s->ent, s->cap, s->names, s->ncap, o->hidden) : -1;
+    int n = s->ent && s->marked && s->names ? fn(o->list_user, path, s->ent, s->cap, s->names, s->ncap, o->hidden) : -1;
     s->error = n < 0;
+    s->nav_error = false;
     s->n = n < 0 ? 0 : n;
+    if (s->marked && s->cap > 0) memset(s->marked, 0, sizeof(bool) * (size_t)s->cap);
+    s->marked_count = 0;
+    s->eligible_count = 0;
     snprintf(s->loaded, sizeof s->loaded, "%s", path);
     s->order_key = 0;   /* sort again */
     s->sel = -1;
+    s->anchor = -1;
+    s->press_id = 0;
+    s->press_mods = 0;
 }
 
 static cui__fb_state *cui__fb_sorting;   /* qsort has no user pointer; sorting is not reentrant */
@@ -313,18 +408,54 @@ static void cui__fb_order(cui_ctx *ui, cui__fb_state *s, const cui_file_browser_
     qsort(s->order, (size_t)s->norder, sizeof(int), cui__fb_cmp);
     cui__fb_sorting = NULL;
     s->order_key = key;
+    /* Clear cursor, anchor and marks for entries hidden by the current filter. */
+    s->eligible_count = 0;
+    if (s->n > 0) {
+        bool *vis = cui__frame_alloc(ui, sizeof(bool) * (size_t)s->n);
+        if (vis) {
+            memset(vis, 0, sizeof(bool) * (size_t)s->n);
+            for (int k = 0; k < s->norder; k++) {
+                int i = s->order[k];
+                vis[i] = true;
+                if (!s->ent[i].dir) s->eligible_count++;
+            }
+            if (s->sel >= 0 && (s->sel >= s->n || !vis[s->sel])) s->sel = -1;
+            if (s->anchor >= 0 && (s->anchor >= s->n || !vis[s->anchor])) s->anchor = -1;
+            if (s->marked) {
+                s->marked_count = 0;
+                for (int i = 0; i < s->n; i++) {
+                    if (!vis[i] || s->ent[i].dir) s->marked[i] = false;
+                    else if (s->marked[i]) s->marked_count++;
+                }
+            }
+        }
+    } else {
+        s->sel = -1;
+        s->anchor = -1;
+        s->marked_count = 0;
+    }
 }
 
-static void cui__fb_go(cui__fb_state *s, char *path, size_t cap, const char *to, bool record) {
-    if (!to || !*to || !strcmp(path, to)) return;
+static bool cui__fb_go(cui__fb_state *s, char *path, size_t cap, const char *to, bool record) {
+    if (!to || !*to || !strcmp(path, to)) return true;
+    size_t len = strlen(to);
+    if (len >= cap || len >= CUI__FB_PATH) { s->nav_error = true; return false; }
     if (record) {
-        if (s->hn == 0) { snprintf(s->hist[0], CUI__FB_PATH, "%s", path); s->hn = 1; s->hpos = 0; }
-        s->hn = s->hpos + 1;   /* forward history ends here */
-        if (s->hn >= CUI__FB_HIST) { memmove(s->hist[0], s->hist[1], (size_t)(CUI__FB_HIST - 1) * CUI__FB_PATH); s->hn--; }
-        snprintf(s->hist[s->hn], CUI__FB_PATH, "%s", to);
-        s->hpos = s->hn; s->hn++;
+        if (s->hn == 0 && strlen(path) < CUI__FB_PATH) { snprintf(s->hist[0], CUI__FB_PATH, "%s", path); s->hn = 1; s->hpos = 0; }
+        if (s->hn > 0) {
+            s->hn = s->hpos + 1;   /* forward history ends here */
+            if (s->hn >= CUI__FB_HIST) { memmove(s->hist[0], s->hist[1], (size_t)(CUI__FB_HIST - 1) * CUI__FB_PATH); s->hn--; }
+            snprintf(s->hist[s->hn], CUI__FB_PATH, "%s", to);
+            s->hpos = s->hn; s->hn++;
+        }
     }
-    snprintf(path, cap, "%s", to);
+    memcpy(path, to, len + 1u);
+    s->nav_error = false;
+    s->query[0] = 0;
+    cui__fb_clear_marks(s);
+    s->sel = -1;
+    s->anchor = -1;
+    return true;
 }
 
 /** Add a complete, unique path; never expose a truncated navigation target. */
@@ -451,15 +582,43 @@ typedef struct {
     char *path; size_t path_cap;
     cui_rect pr;                       /* the browser, last frame */
     bool narrow, tiny;                 /* narrow drops the places and the date, tiny the size and the filter */
+    bool multi;                        /* multiple file selection active this frame */
     float fs, fx;                      /* text sizes: names, and the small print */
     cui_interact lr;                   /* the list */
     /* what the user asked for this frame, carried out at the end */
-    bool go_back, go_fwd, go_up, reload;
+    bool go_back, go_fwd, go_up, reload, confirm_marked;
     const char *go_to;
     int picked;                        /* an entry opened by Enter or a double click */
     cui_path_bar_result pb;
     int nseg, root_len; size_t plen;   /* the path bar's segments */
 } cui__fb_frame;
+
+typedef struct { float t, mixed; } cui__fb_check_paint;
+static void cui__paint_fb_check(cui_ctx *ui, cui_node *n, void *data) {
+    cui__fb_check_paint *p = data;
+    cui_rect r = n->rect;
+    cui_color on = CUI_C(ui, CONTROL_ON);
+    float t = CUI_MAX(p->t, p->mixed);
+    cui_draw_rect_border(ui, r, CUI_CORNERS(5), cui_mix(CUI_C(ui, SURFACE), on, t), cui_mix(CUI_C(ui, BORDER_STRONG), on, t), 1);
+    if (p->mixed > 0.01f && p->t < 0.5f) {
+        cui_draw_rect(ui, (cui_rect){ r.x + 4, r.y + r.h * 0.5f - 0.8f, r.w - 8, 1.6f }, CUI_CORNERS(0.8f), CUI_C(ui, CONTROL_GLYPH));
+    } else if (p->t > 0.02f) {
+        cui__draw_check(ui, cui__rect_inset(r, 3.5f), p->t, 1.6f, CUI_C(ui, CONTROL_GLYPH));
+    }
+}
+
+static void cui__fb_checkbox(cui_ctx *ui, cui_id id, bool on, bool mixed) {
+    float *t = cui_state(ui, id, sizeof(float) * 2);
+    cui__tween(ui, &t[0], on ? 1.0f : 0.0f, CUI__T_STATE);
+    cui__tween(ui, &t[1], mixed ? 1.0f : 0.0f, CUI__T_STATE);
+    int c = cui__leaf(ui, id, CUI_PX(16), CUI_PX(16));
+    cui__fb_check_paint *p = cui__frame_alloc(ui, sizeof *p);
+    p->t = t[0]; p->mixed = t[1];
+    ui->nodes[c].paint = cui__paint_fb_check;
+    ui->nodes[c].paint_data = p;
+    ui->nodes[c].self_align = CUI_ALIGN_CENTER;
+    cui__mark_interactive(ui, c, 0);
+}
 
 /* the path up to and including segment `seg` of the path bar */
 static void cui__fb_path_prefix(const char *path, int root_len, size_t plen, int seg, char *out, size_t cap) {
@@ -599,12 +758,30 @@ static void cui__fb_build_header(cui__fb_frame *f) {
     ui->nodes[head].pad[1] = 12; ui->nodes[head].pad[3] = 12; ui->nodes[head].gap = 12;
     ui->nodes[head].bg = CUI_C(ui, SURFACE_MUTED);
     cui__open(ui, head);
+    if (f->multi) {
+        int cell = cui__node_new(ui, 0);
+        ui->nodes[cell].w = CUI_PX(18); ui->nodes[cell].h = CUI_FILL;
+        ui->nodes[cell].dir = CUI_ROW; ui->nodes[cell].align = CUI_ALIGN_CENTER; ui->nodes[cell].justify = CUI_JUSTIFY_CENTER;
+        cui__open(ui, cell);
+        cui_id all_id = f->id ^ 0xA11u;
+        cui_interact ar = cui__interact(ui, all_id, CUI_IF_KEEP_FOCUS);
+        if (ar.clicked && s->eligible_count > 0) {
+            s->nav_error = false;
+            cui__fb_mark_all(s, s->marked_count < s->eligible_count);
+            ui->focus = f->lid;
+        }
+        bool all_on = s->eligible_count > 0 && s->marked_count == s->eligible_count;
+        bool mixed = s->marked_count > 0 && s->marked_count < s->eligible_count;
+        cui__fb_checkbox(ui, all_id, all_on, mixed);
+        if (ar.hovered && s->eligible_count > 0) cui__set_cursor(ui, CUI_CURSOR_HAND);
+        cui__close(ui);
+    }
     static const char *titles[3] = { "Name", "Date modified", "Size" };
     for (int k = 0; k < 3; k++) {
         if ((k == 1 && f->narrow) || (k == 2 && f->tiny)) continue;
         cui_id hid = f->id ^ (0x4EAD0u + (unsigned)k);
-        cui_interact hr = cui__interact(ui, hid, 0);
-        if (hr.clicked) { if (s->sort == k) s->desc = !s->desc; else { s->sort = k; s->desc = false; } }
+        cui_interact hr = cui__interact(ui, hid, f->multi ? CUI_IF_KEEP_FOCUS : 0);
+        if (hr.clicked) { s->nav_error = false; if (s->sort == k) s->desc = !s->desc; else { s->sort = k; s->desc = false; } }
         int c = cui__node_new(ui, hid);
         cui_node *hn = &ui->nodes[c];
         hn->dir = CUI_ROW; hn->align = CUI_ALIGN_CENTER; hn->gap = 4; hn->h = CUI_FILL;
@@ -636,31 +813,85 @@ static int cui__fb_type_ahead(cui__fb_state *s, int pos) {
     return -1;
 }
 
+static int cui__fb_nav_key(cui_ctx *ui, cui_key k) {
+    if (cui_shortcut(ui, CUI_MOD_SHIFT, k)) return 2;
+    if (cui_shortcut(ui, 0, k)) return 1;
+    return 0;
+}
+
 /* keys: on the list (arrows, pages, Home, End, Enter, type-ahead, Backspace), and anywhere
  * when nothing else has focus (Alt+arrows for history, F5) */
 static void cui__fb_keys(cui__fb_frame *f) {
     cui_ctx *ui = f->ui;
     cui__fb_state *s = f->s;
-    int pos = -1;
-    for (int k = 0; k < s->norder; k++) if (s->order[k] == s->sel) { pos = k; break; }
-    if (f->lr.focused && s->norder > 0) {
+    int pos = cui__fb_order_pos(s, s->sel);
+    if (!s->error && f->lr.focused && s->norder > 0) {
         int np = pos, page = (int)CUI_MAX(1.0f, (f->pr.h - 80) / CUI__FB_ROW);
-        if (cui_key_pressed(ui, CUI_KEY_DOWN)) np = pos < 0 ? 0 : pos + 1;
-        if (cui_key_pressed(ui, CUI_KEY_UP)) np = pos < 0 ? 0 : pos - 1;
-        if (cui_key_pressed(ui, CUI_KEY_PAGE_DOWN)) np = (pos < 0 ? 0 : pos) + page;
-        if (cui_key_pressed(ui, CUI_KEY_PAGE_UP)) np = (pos < 0 ? 0 : pos) - page;
-        if (cui_key_pressed(ui, CUI_KEY_HOME)) np = 0;
-        if (cui_key_pressed(ui, CUI_KEY_END)) np = s->norder - 1;
-        if (cui_key_pressed(ui, CUI_KEY_ENTER) && pos >= 0) f->picked = s->sel;
-        if (ui->text_in_len > 0 && !(ui->mods & (CUI_MOD_CTRL | CUI_MOD_ALT))) {
-            if (ui->time - s->typed_at > 1.0) s->typed_n = 0;
-            for (int k = 0; k < ui->text_in_len && s->typed_n < 31; k++) s->typed[s->typed_n++] = ui->text_in[k];
-            s->typed[s->typed_n] = 0;
-            s->typed_at = ui->time;
-            int k = cui__fb_type_ahead(s, pos);
-            if (k >= 0) np = k;
+        bool shift_nav = false;
+        if (f->multi) {
+            int dn = cui__fb_nav_key(ui, CUI_KEY_DOWN), up = cui__fb_nav_key(ui, CUI_KEY_UP);
+            int pd = cui__fb_nav_key(ui, CUI_KEY_PAGE_DOWN), pu = cui__fb_nav_key(ui, CUI_KEY_PAGE_UP);
+            int hm = cui__fb_nav_key(ui, CUI_KEY_HOME), en = cui__fb_nav_key(ui, CUI_KEY_END);
+            bool any_nav = dn || up || pd || pu || hm || en;
+            if (dn) np = pos < 0 ? 0 : pos + 1;
+            if (up) np = pos < 0 ? 0 : pos - 1;
+            if (pd) np = (pos < 0 ? 0 : pos) + page;
+            if (pu) np = (pos < 0 ? 0 : pos) - page;
+            if (hm) np = 0;
+            if (en) np = s->norder - 1;
+            shift_nav = dn == 2 || up == 2 || pd == 2 || pu == 2 || hm == 2 || en == 2;
+            if (any_nav) {
+                s->nav_error = false;
+                np = CUI_CLAMP(np, 0, s->norder - 1);
+                if (shift_nav) {
+                    int ap = cui__fb_order_pos(s, s->anchor);
+                    if (ap < 0) { ap = pos >= 0 ? pos : np; s->anchor = s->order[ap]; }
+                    s->sel = s->order[np]; pos = np; s->scroll_to_sel = true;
+                    cui__fb_mark_range(s, ap, np);
+                } else if (np != pos) {
+                    s->sel = s->order[np]; pos = np; s->anchor = s->sel; s->scroll_to_sel = true;
+                }
+            }
+            if (cui_shortcut(ui, 0, CUI_KEY_SPACE) && pos >= 0 && !s->ent[s->sel].dir) {
+                s->nav_error = false;
+                cui__fb_set_mark(s, s->sel, !s->marked[s->sel]);
+                s->anchor = s->sel;
+            }
+            if (cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_A)) { s->nav_error = false; cui__fb_mark_all(s, true); }
+            if (cui_shortcut(ui, 0, CUI_KEY_ESCAPE)) { s->nav_error = false; cui__fb_clear_marks(s); }
+            if (cui_shortcut(ui, 0, CUI_KEY_ENTER)) {
+                s->nav_error = false;
+                if (pos >= 0 && s->ent[s->sel].dir) f->picked = s->sel;
+                else if (s->marked_count > 0) f->confirm_marked = true;
+            }
+            if (ui->text_in_len > 0 && !(ui->mods & (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER)) &&
+                !cui_key_pressed(ui, CUI_KEY_SPACE)) {
+                s->nav_error = false;
+                if (ui->time - s->typed_at > 1.0) s->typed_n = 0;
+                for (int k = 0; k < ui->text_in_len && s->typed_n < 31; k++) s->typed[s->typed_n++] = ui->text_in[k];
+                s->typed[s->typed_n] = 0;
+                s->typed_at = ui->time;
+                int k = cui__fb_type_ahead(s, pos);
+                if (k >= 0 && k != pos) { s->sel = s->order[k]; pos = k; s->anchor = s->sel; s->scroll_to_sel = true; }
+            }
+        } else {
+            if (cui_key_pressed(ui, CUI_KEY_DOWN)) np = pos < 0 ? 0 : pos + 1;
+            if (cui_key_pressed(ui, CUI_KEY_UP)) np = pos < 0 ? 0 : pos - 1;
+            if (cui_key_pressed(ui, CUI_KEY_PAGE_DOWN)) np = (pos < 0 ? 0 : pos) + page;
+            if (cui_key_pressed(ui, CUI_KEY_PAGE_UP)) np = (pos < 0 ? 0 : pos) - page;
+            if (cui_key_pressed(ui, CUI_KEY_HOME)) np = 0;
+            if (cui_key_pressed(ui, CUI_KEY_END)) np = s->norder - 1;
+            if (cui_key_pressed(ui, CUI_KEY_ENTER) && pos >= 0) { s->nav_error = false; f->picked = s->sel; }
+            if (ui->text_in_len > 0 && !(ui->mods & (CUI_MOD_CTRL | CUI_MOD_ALT))) {
+                if (ui->time - s->typed_at > 1.0) s->typed_n = 0;
+                for (int k = 0; k < ui->text_in_len && s->typed_n < 31; k++) s->typed[s->typed_n++] = ui->text_in[k];
+                s->typed[s->typed_n] = 0;
+                s->typed_at = ui->time;
+                int k = cui__fb_type_ahead(s, pos);
+                if (k >= 0) np = k;
+            }
+            if (np != pos) { s->nav_error = false; np = CUI_CLAMP(np, 0, s->norder - 1); s->sel = s->order[np]; pos = np; s->scroll_to_sel = true; }
         }
-        if (np != pos) { np = CUI_CLAMP(np, 0, s->norder - 1); s->sel = s->order[np]; pos = np; s->scroll_to_sel = true; }
     }
     if (f->lr.focused || ui->focus == 0) {
         if (cui_key_pressed(ui, CUI_KEY_BACKSPACE) && f->lr.focused) f->go_up = true;
@@ -694,21 +925,107 @@ static void cui__fb_build_rows(cui__fb_frame *f) {
     int first, last;
     cui_virtual_list_begin(ui, "rows", s->norder, CUI__FB_ROW, CUI_FILL, &first, &last);
     time_t now = time(NULL);
+    if (!ui->mdown[0] && !ui->mreleased[0]) s->press_id = 0;
     for (int k = first; k < last; k++) {
         int i = s->order[k];
         const cui_file_entry *e = &s->ent[i];
         cui_id rid = cui__hash(&i, sizeof i, f->id ^ 0x20E5u);
+        cui_id cid = rid ^ 0xC4Eu;
         cui_interact rr = cui__interact(ui, rid, CUI_IF_KEEP_FOCUS);
-        if (rr.clicked || (rr.pressed && ui->mpressed[0])) { s->sel = i; ui->focus = f->lid; }
-        if (rr.clicked && ui->click_count >= 2) f->picked = i;
+        cui_interact cr;
+        memset(&cr, 0, sizeof cr);
+        bool check_clicked = false;
+        if (f->multi && !e->dir) {
+            cr = cui__interact(ui, cid, CUI_IF_KEEP_FOCUS);
+            if (cr.hovered && ui->mpressed[0]) { s->press_id = cid; s->press_mods = ui->mods; }
+            if (cr.clicked) {
+                check_clicked = true;
+                s->nav_error = false;
+                int mods = s->press_id == cid ? s->press_mods : ui->mods;
+                ui->focus = f->lid;
+                s->sel = i;
+                if (mods & CUI_MOD_SHIFT) {
+                    int ap = cui__fb_order_pos(s, s->anchor);
+                    if (ap < 0) { ap = k; s->anchor = i; }
+                    cui__fb_mark_range(s, ap, k);
+                } else {
+                    cui__fb_set_mark(s, i, !(s->marked && s->marked[i]));
+                    s->anchor = i;
+                }
+                if (s->press_id == cid) s->press_id = 0;
+            }
+        }
+        if (f->multi) {
+            if (!check_clicked && rr.hovered && ui->mpressed[0]) { s->press_id = rid; s->press_mods = ui->mods; }
+            if (!check_clicked && rr.clicked) {
+                s->nav_error = false;
+                int mods = s->press_id == rid ? s->press_mods : ui->mods;
+                ui->focus = f->lid;
+                s->sel = i;
+                if (e->dir) {
+                    if (ui->click_count >= 2 && !(mods & (CUI_MOD_PRIMARY | CUI_MOD_SHIFT))) {
+                        f->picked = i;
+                    } else if (mods & CUI_MOD_SHIFT) {
+                        int ap = cui__fb_order_pos(s, s->anchor);
+                        if (ap >= 0) cui__fb_mark_range(s, ap, k);
+                    } else if (!(mods & CUI_MOD_PRIMARY)) {
+                        cui__fb_clear_marks(s);
+                        s->anchor = -1;
+                    }
+                } else {
+                    if (ui->click_count >= 2 && !(mods & (CUI_MOD_PRIMARY | CUI_MOD_SHIFT))) {
+                        cui__fb_clear_marks(s);
+                        cui__fb_set_mark(s, i, true);
+                        s->anchor = i;
+                        f->picked = i;
+                    } else if (mods & CUI_MOD_SHIFT) {
+                        int ap = cui__fb_order_pos(s, s->anchor);
+                        if (ap < 0) { ap = k; s->anchor = i; }
+                        cui__fb_mark_range(s, ap, k);
+                    } else if (mods & CUI_MOD_PRIMARY) {
+                        cui__fb_set_mark(s, i, !(s->marked && s->marked[i]));
+                        s->anchor = i;
+                    } else {
+                        cui__fb_clear_marks(s);
+                        cui__fb_set_mark(s, i, true);
+                        s->anchor = i;
+                    }
+                }
+                if (s->press_id == rid) s->press_id = 0;
+            }
+        } else {
+            if (rr.clicked || (rr.pressed && ui->mpressed[0])) { s->sel = i; ui->focus = f->lid; }
+            if (rr.clicked && ui->click_count >= 2) f->picked = i;
+        }
         bool sel = i == s->sel;
+        bool marked = f->multi && !e->dir && s->marked && s->marked[i];
         int row = cui__node_new(ui, rid);
         cui_node *rn = &ui->nodes[row];
         rn->dir = CUI_ROW; rn->gap = 12; rn->align = CUI_ALIGN_CENTER; rn->w = CUI_FILL; rn->h = CUI_PX(CUI__FB_ROW);
         rn->pad[1] = rn->pad[3] = 12;
-        rn->bg = sel ? (f->lr.focused ? cui_mix(CUI_C(ui, SURFACE), cui__emphasis(ui), ui->accent == CUI_ACCENT_NEUTRAL ? 0.08f : 0.16f) : CUI_C(ui, ACTIVE)) : rr.hovered ? CUI_C(ui, HOVER) : cui__rgba(0, 0, 0, 0);
+        if (f->multi) {
+            cui_color active_tint = f->lr.focused ? cui_mix(CUI_C(ui, SURFACE), cui__emphasis(ui), ui->accent == CUI_ACCENT_NEUTRAL ? 0.08f : 0.16f) : CUI_C(ui, ACTIVE);
+            rn->bg = marked ? active_tint : (sel && e->dir) ? CUI_C(ui, ACTIVE) : (rr.hovered || cr.hovered) ? CUI_C(ui, HOVER) : cui__rgba(0, 0, 0, 0);
+        } else {
+            rn->bg = sel ? (f->lr.focused ? cui_mix(CUI_C(ui, SURFACE), cui__emphasis(ui), ui->accent == CUI_ACCENT_NEUTRAL ? 0.08f : 0.16f) : CUI_C(ui, ACTIVE)) : rr.hovered ? CUI_C(ui, HOVER) : cui__rgba(0, 0, 0, 0);
+        }
         cui__mark_interactive(ui, row, 0);
         cui__open(ui, row);
+        if (f->multi && f->lr.focused && f->lr.focus_visible && sel) {
+            int bar = cui__absolute(ui, 0, 0, 0, 2, CUI__FB_ROW);
+            ui->nodes[bar].bg = cui__emphasis(ui);
+        }
+        if (f->multi) {
+            int cell = cui__node_new(ui, 0);
+            ui->nodes[cell].w = CUI_PX(18); ui->nodes[cell].h = CUI_FILL;
+            ui->nodes[cell].dir = CUI_ROW; ui->nodes[cell].align = CUI_ALIGN_CENTER; ui->nodes[cell].justify = CUI_JUSTIFY_CENTER;
+            cui__open(ui, cell);
+            if (!e->dir) {
+                cui__fb_checkbox(ui, cid, marked, false);
+                if (cr.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
+            }
+            cui__close(ui);
+        }
         int nm = cui__node_new(ui, 0);
         ui->nodes[nm].dir = CUI_ROW; ui->nodes[nm].gap = 8; ui->nodes[nm].align = CUI_ALIGN_CENTER; ui->nodes[nm].w = CUI_FILL;
         cui__open(ui, nm);
@@ -737,11 +1054,11 @@ static void cui__fb_navigate(cui__fb_frame *f, cui_file_browser_result *res) {
     size_t path_cap = f->path_cap;
     char target[CUI__FB_PATH];
     target[0] = 0;
-    if (f->picked >= 0) {
+    if (f->picked >= 0 && f->picked < s->n) {
         const cui_file_entry *e = &s->ent[f->picked];
-        cui__path_join(target, sizeof target, path, e->name);
-        if (e->dir) cui__fb_go(s, path, path_cap, target, true);
-        else res->picked = cui__frame_strdup(f->ui, target, -1);
+        const char *joined = cui__fb_join_frame(f->ui, path, e->name, !f->o->list || f->o->list == cui_fs_list);
+        if (e->dir) cui__fb_go(s, path, path_cap, joined, true);
+        else res->picked = joined;
     }
     if (f->pb.clicked >= 0 && f->pb.clicked < f->nseg - 1) {
         cui__fb_path_prefix(path, f->root_len, f->plen, f->pb.clicked, target, sizeof target);
@@ -749,30 +1066,52 @@ static void cui__fb_navigate(cui__fb_frame *f, cui_file_browser_result *res) {
     }
     if (f->pb.submitted) cui__fb_go(s, path, path_cap, f->pb.submitted, true);
     if (f->go_to) cui__fb_go(s, path, path_cap, f->go_to, true);
-    if (f->go_up) { snprintf(target, sizeof target, "%s", path); if (cui__path_up(target)) cui__fb_go(s, path, path_cap, target, true); }
-    if (f->go_back && s->hpos > 0) { s->hpos--; snprintf(path, path_cap, "%s", s->hist[s->hpos]); }
-    if (f->go_fwd && s->hpos < s->hn - 1) { s->hpos++; snprintf(path, path_cap, "%s", s->hist[s->hpos]); }
-    if (f->reload) s->reload = true;
+    if (f->go_up) {
+        if (strlen(path) < sizeof target) {
+            snprintf(target, sizeof target, "%s", path);
+            if (cui__path_up(target)) cui__fb_go(s, path, path_cap, target, true);
+        } else s->nav_error = true;
+    }
+    if (f->go_back && s->hpos > 0) {
+        const char *prev = s->hist[s->hpos - 1];
+        if (strlen(prev) < path_cap) {
+            s->hpos--; snprintf(path, path_cap, "%s", prev);
+            s->nav_error = false; s->query[0] = 0; cui__fb_clear_marks(s); s->sel = -1; s->anchor = -1;
+        } else s->nav_error = true;
+    }
+    if (f->go_fwd && s->hpos < s->hn - 1) {
+        const char *next = s->hist[s->hpos + 1];
+        if (strlen(next) < path_cap) {
+            s->hpos++; snprintf(path, path_cap, "%s", next);
+            s->nav_error = false; s->query[0] = 0; cui__fb_clear_marks(s); s->sel = -1; s->anchor = -1;
+        } else s->nav_error = true;
+    }
+    if (f->reload) { s->nav_error = false; s->reload = true; }
 }
 
-cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, char *path, size_t path_cap, const cui_file_browser_opts *o) {
+static cui_file_browser_result cui__file_browser_ex(cui_ctx *ui, const char *id_str, char *path, size_t path_cap,
+                                                    const cui_file_browser_opts *o, bool build_marked, bool *out_confirm_marked) {
     cui_file_browser_opts d;
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
-    cui_file_browser_result res = { NULL, NULL, false, false };
+    cui_file_browser_result res = { NULL, NULL, false, false, NULL, 0 };
+    if (out_confirm_marked) *out_confirm_marked = false;
     if (!path || path_cap < 2) return res;
     cui__fb_frame f;
     memset(&f, 0, sizeof f);
     f.ui = ui; f.o = o; f.path = path; f.path_cap = path_cap; f.picked = -1;
+    f.multi = o->multiple && !o->folders_only;
     f.id = cui_make_id(ui, id_str ? id_str : "files");
     cui__fb_state *s = f.s = cui_state(ui, f.id, sizeof *s);
     cui__state_set_dtor(ui, f.id, cui__fb_dtor);
     if (!*path) snprintf(path, path_cap, ".");
-    if (!s->init) { s->sel = -1; s->init = true; }
+    if (!s->init) { s->sel = -1; s->anchor = -1; s->init = true; }
+    if (!f.multi && s->marked_count > 0) cui__fb_clear_marks(s);
     char before[CUI__FB_PATH];
-    snprintf(before, sizeof before, "%s", path);
+    bool before_ok = strlen(path) < sizeof before;
+    if (before_ok) snprintf(before, sizeof before, "%s", path);
     if (s->reload) s->places_init = false;
-    if (s->reload || strcmp(s->loaded, path) != 0) { cui__fb_load(ui, s, path, o); s->reload = false; }
+    if (s->reload || !before_ok || strcmp(s->loaded, path) != 0) { cui__fb_load(ui, s, path, o); s->reload = false; }
     cui__fb_order(ui, s, o);
     cui_push_id(ui, id_str ? id_str : "files");
     f.pr = cui__prev_rect(ui, f.id);
@@ -805,6 +1144,7 @@ cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, cha
     cui__open(ui, list);
     f.fs = cui__fs(ui, ui->theme.text_sm); f.fx = cui__fs(ui, ui->theme.text_xs);
     cui__fb_build_header(&f);
+    cui__fb_order(ui, s, o);   /* reflect toolbar filter or header sort edits in the same frame */
     cui__fb_keys(&f);
     cui__fb_build_rows(&f);
     cui__close(ui);   /* list */
@@ -813,39 +1153,121 @@ cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, cha
     cui_pop_id(ui);
 
     cui__fb_navigate(&f, &res);
-    res.navigated = strcmp(before, path) != 0;
-    if (res.navigated) s->query[0] = 0;
-    if (s->sel >= 0 && s->sel < s->n && !res.navigated) {
-        char target[CUI__FB_PATH];
-        cui__path_join(target, sizeof target, path, s->ent[s->sel].name);
-        res.selected = cui__frame_strdup(ui, target, -1);
+    res.navigated = before_ok ? strcmp(before, path) != 0 : false;
+    if (res.navigated) {
+        s->query[0] = 0;
+        cui__fb_clear_marks(s);
+        s->sel = -1;
+        s->anchor = -1;
     }
-    res.error = s->error;
+    bool local_disk = !o->list || o->list == cui_fs_list;
+    if (!s->error && !res.navigated) {
+        if (s->sel >= 0 && s->sel < s->n) {
+            res.selected = cui__fb_join_frame(ui, path, s->ent[s->sel].name, local_disk);
+        }
+        if (f.multi && s->marked_count > 0) {
+            if (build_marked) {
+                const char **arr = cui__frame_alloc(ui, sizeof(const char *) * (size_t)s->marked_count);
+                if (arr) {
+                    int m = 0;
+                    for (int k = 0; k < s->norder && m < s->marked_count; k++) {
+                        int i = s->order[k];
+                        if (!s->ent[i].dir && s->marked && s->marked[i]) arr[m++] = cui__fb_join_frame(ui, path, s->ent[i].name, local_disk);
+                    }
+                    res.marked = arr;
+                    res.marked_count = m;
+                    if (f.confirm_marked && m > 0 && !res.picked) res.picked = arr[0];
+                }
+            } else {
+                res.marked_count = s->marked_count;
+                if (out_confirm_marked && f.confirm_marked) *out_confirm_marked = true;
+            }
+        }
+    } else if (s->error) {
+        res.picked = NULL;
+    }
+    res.error = s->error || s->nav_error;
     ui->last_id = f.lid;
     return res;
+}
+
+cui_file_browser_result cui_file_browser_ex(cui_ctx *ui, const char *id_str, char *path, size_t path_cap, const cui_file_browser_opts *o) {
+    return cui__file_browser_ex(ui, id_str, path, path_cap, o, true, NULL);
 }
 
 /* ------------------------------------------------------------------------ */
 /* Open and save dialog                                                     */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { char path[CUI__FB_PATH]; char name[256]; uint32_t sel_hash; bool init; } cui__fp_state;
+typedef struct { char path[CUI__FB_PATH]; char name[256]; uint32_t sel_hash; int last_marked; bool init, overflow_err, path_error; } cui__fp_state;
+
+/* Pack all marked files in visible order as '\0'-separated paths ending with an empty string ("\0\0"). */
+static bool cui__fp_pack_marked(const cui__fb_state *bs, const char *dir, bool local_disk, char *out, size_t out_cap, size_t *out_needed) {
+    size_t needed = 1u;   /* terminating empty string */
+    bool arith_overflow = false;
+    int count = 0;
+    for (int k = 0; k < bs->norder; k++) {
+        int i = bs->order[k];
+        if (bs->ent[i].dir || !bs->marked || !bs->marked[i]) continue;
+        size_t len = cui__fb_join_len(dir, bs->ent[i].name, local_disk, NULL, NULL);
+        if (len >= SIZE_MAX - needed) { arith_overflow = true; break; }
+        needed += len + 1u;
+        count++;
+    }
+    if (count == 0) return false;
+    if (arith_overflow) {
+        if (out_needed) *out_needed = SIZE_MAX;
+        if (out && out_cap > 0) out[0] = '\0';
+        return false;
+    }
+    if (out_needed) *out_needed = needed;
+    if (!out || out_cap < needed || out_cap < 2u) {
+        if (out && out_cap > 0) out[0] = '\0';
+        return false;
+    }
+    size_t pos = 0;
+    for (int k = 0; k < bs->norder; k++) {
+        int i = bs->order[k];
+        if (bs->ent[i].dir || !bs->marked || !bs->marked[i]) continue;
+        bool sep = false;
+        char c = CUI__SEP;
+        size_t dl = strlen(dir), nl = strlen(bs->ent[i].name);
+        cui__fb_join_len(dir, bs->ent[i].name, local_disk, &sep, &c);
+        memcpy(out + pos, dir, dl); pos += dl;
+        if (sep) out[pos++] = c;
+        memcpy(out + pos, bs->ent[i].name, nl + 1u); pos += nl + 1u;
+    }
+    out[pos] = '\0';
+    return true;
+}
 
 bool cui_file_picker_ex(cui_ctx *ui, const char *id_str, bool *open, char *out, size_t out_cap, const cui_file_picker_opts *o) {
     cui_file_picker_opts d;
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
+    if (o->out_needed) *o->out_needed = 0;
     if (!open) return false;
     cui_id id = cui_make_id(ui, id_str ? id_str : "file-dialog");
     cui__fp_state *s = cui_state(ui, id, sizeof *s);
-    if (!*open) { s->init = false; }
+    if (!*open) { s->init = false; s->overflow_err = false; s->path_error = false; }
     bool opening = *open && !s->init;
     if (opening) {
-        snprintf(s->path, sizeof s->path, "%s", o->start && *o->start ? o->start : ".");
+        const char *start = o->start && *o->start ? o->start : ".";
+        size_t slen = strlen(start);
+        if (slen >= sizeof s->path) {
+            s->path[0] = 0;
+            s->path_error = true;
+        } else {
+            memcpy(s->path, start, slen + 1u);
+            s->path_error = false;
+        }
         snprintf(s->name, sizeof s->name, "%s", o->name ? o->name : "");
+        s->overflow_err = false;
+        s->last_marked = -1;
         s->init = true;
     }
     bool done = false;
+    bool multi = o->multiple && !o->save && !o->folders;
     const char *title = o->title ? o->title : o->save ? "Save" : o->folders ? "Choose a folder" : "Open";
     cui_dialog_opts dopt;
     memset(&dopt, 0, sizeof dopt);
@@ -856,15 +1278,34 @@ bool cui_file_picker_ex(cui_ctx *ui, const char *id_str, bool *open, char *out, 
         memset(&bo, 0, sizeof bo);
         bo.height = CUI_PX(CUI_MIN(400.0f, ui->vh - 260));
         bo.filter = o->filter; bo.folders_only = o->folders; bo.list = o->list; bo.list_user = o->list_user;
-        if (opening) {
-            cui__fb_state *bs = cui_state(ui, cui_make_id(ui, "browser"), sizeof *bs);
-            bs->reload = true;
+        bo.multiple = multi;
+        cui__fb_state *bs = cui_state(ui, cui_make_id(ui, "browser"), sizeof *bs);
+        if (opening) { bs->reload = true; bs->nav_error = false; }
+        bool confirm_marked = false;
+        cui_file_browser_result r;
+        if (s->path_error) {
+            memset(&r, 0, sizeof r);
+            r.error = true;
+            int box = cui__node_new(ui, 0);
+            ui->nodes[box].w = CUI_FILL; ui->nodes[box].h = bo.height;
+            ui->nodes[box].align = CUI_ALIGN_CENTER; ui->nodes[box].justify = CUI_JUSTIFY_CENTER;
+            ui->nodes[box].border = 1; ui->nodes[box].border_color = CUI_C(ui, BORDER);
+            ui->nodes[box].radius = CUI_CORNERS(ui->theme.radius_control);
+            ui->nodes[box].bg = CUI_C(ui, SURFACE);
+            cui__open(ui, box);
+            cui__text_node(ui, "This folder could not be read", -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, TEXT_MUTED), false);
+            cui__close(ui);
+        } else {
+            r = cui__file_browser_ex(ui, "browser", s->path, sizeof s->path, &bo, false, &confirm_marked);
+            bs = cui_state(ui, cui_make_id(ui, "browser"), sizeof *bs);
         }
-        cui_file_browser_result r = cui_file_browser_ex(ui, "browser", s->path, sizeof s->path, &bo);
+        if (r.navigated || r.marked_count != s->last_marked) {
+            s->overflow_err = false;
+            s->last_marked = r.marked_count;
+        }
         /* save: selecting a file puts its name in the field */
         uint32_t selh = r.selected ? cui__hash_str(r.selected, 0x5E1u) : 0;
         if (o->save && r.selected && selh != s->sel_hash) {
-            cui__fb_state *bs = cui_state(ui, cui_make_id(ui, "browser"), sizeof(cui__fb_state));
             if (bs->sel >= 0 && bs->sel < bs->n && bs->ent && !bs->ent[bs->sel].dir) {
                 const char *nm = r.selected + strlen(r.selected);
                 while (nm > r.selected && !cui__is_sep(nm[-1])) nm--;
@@ -885,35 +1326,64 @@ bool cui_file_picker_ex(cui_ctx *ui, const char *id_str, bool *open, char *out, 
             ui->nodes[ui->last_node].min_w = 160;
         } else {
             const char *fl = o->folders ? NULL : o->filter_label ? o->filter_label : o->filter;
-            int t = cui__text_node(ui, fl ? fl : "", -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), CUI_C(ui, TEXT_SECONDARY), false);
+            const char *foot_text = fl ? fl : "";
+            cui_color foot_color = CUI_C(ui, TEXT_SECONDARY);
+            if (multi && s->overflow_err) {
+                foot_text = "Selection does not fit in buffer";
+                foot_color = CUI_C(ui, DANGER);
+            } else if (!s->path_error && bs->nav_error) {
+                foot_text = "Path is too long";
+                foot_color = CUI_C(ui, DANGER);
+            } else if (multi && r.marked_count > 0) {
+                foot_text = fl && *fl
+                    ? cui__frame_printf(ui, "%d selected \xc2\xb7 %s", r.marked_count, fl)
+                    : cui__frame_printf(ui, "%d selected", r.marked_count);
+            }
+            int t = cui__text_node(ui, foot_text, -1, CUI_FONT_BODY, cui__fs(ui, ui->theme.text_sm), foot_color, false);
             ui->nodes[t].w = CUI_FILL; ui->nodes[t].min_w = 0;
         }
         cui_button_opts cb;
         memset(&cb, 0, sizeof cb);
         if (cui_button_ex(ui, "Cancel", &cb)) *open = false;
-        bool can = o->save ? s->name[0] != 0 : o->folders ? true : r.selected != NULL;   /* Open on a folder goes into it */
+        bool sel_dir = !s->path_error && !bs->error && bs->sel >= 0 && bs->sel < bs->n && bs->ent && bs->ent[bs->sel].dir;
+        bool can = o->save ? (s->name[0] != 0 && !s->path_error) : o->folders ? !s->path_error : multi ? (!bs->error && (r.marked_count > 0 || sel_dir)) : (!bs->error && r.selected != NULL);
         cb.variant = CUI_BUTTON_PRIMARY; cb.disabled = !can;
         bool confirm = cui_button_ex(ui, o->save ? "Save" : o->folders ? "Choose" : "Open", &cb) || submit;
         cui__close(ui);
-        if (r.picked && !o->save && !o->folders) { snprintf(out, out_cap, "%s", r.picked); done = true; }
-        else if (r.picked && o->save) {
+        bool local_disk = !o->list || o->list == cui_fs_list;
+        if (multi) {
+            if (confirm && r.marked_count == 0 && sel_dir && r.selected) {
+                cui__fb_go(bs, s->path, sizeof s->path, r.selected, true);
+            } else if (r.picked || confirm_marked || (confirm && r.marked_count > 0)) {
+                if (cui__fp_pack_marked(bs, s->path, local_disk, out, out_cap, o->out_needed)) {
+                    s->overflow_err = false;
+                    done = true;
+                } else {
+                    s->overflow_err = true;
+                }
+            }
+        } else if (r.picked && !o->save && !o->folders) {
+            snprintf(out, out_cap, "%s", r.picked); done = true;
+        } else if (r.picked && o->save) {
             const char *nm = r.picked + strlen(r.picked);
             while (nm > r.picked && !cui__is_sep(nm[-1])) nm--;
             snprintf(s->name, sizeof s->name, "%s", nm);
         } else if (confirm) {
-            if (o->save) { cui__path_join(out, out_cap, s->path, s->name); done = true; }
-            else if (o->folders) { snprintf(out, out_cap, "%s", r.selected ? r.selected : s->path); done = true; }
+            if (o->save) {
+                const char *joined = cui__fb_join_frame(ui, s->path, s->name, local_disk);
+                snprintf(out, out_cap, "%s", joined);
+                done = true;
+            } else if (o->folders) { snprintf(out, out_cap, "%s", r.selected ? r.selected : s->path); done = true; }
             else if (r.selected) {
                 /* Open on a folder enters it; on a file picks it */
-                cui__fb_state *bs = cui_state(ui, cui_make_id(ui, "browser"), sizeof(cui__fb_state));
-                bool dir = bs->sel >= 0 && bs->sel < bs->n && bs->ent && bs->ent[bs->sel].dir;
-                if (dir) cui__fb_go(bs, s->path, sizeof s->path, r.selected, true);
+                if (sel_dir) cui__fb_go(bs, s->path, sizeof s->path, r.selected, true);
                 else { snprintf(out, out_cap, "%s", r.selected); done = true; }
             }
         }
         if (done) *open = false;
         cui_dialog_end(ui);
     }
+    if (!*open) { s->init = false; s->overflow_err = false; s->path_error = false; }
     cui_pop_id(ui);
     return done;
 }
