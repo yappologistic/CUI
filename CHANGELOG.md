@@ -36,6 +36,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Knobs and faders: holding the second press of a double-click now suppresses pointer drag until the button is released instead of dragging back from the previous value. See [Knob, fader and level meter](docs/components-more.md#knob-fader-and-level-meter).
 - Text area: Enter at the end of the text moves the caret down one line. It went down two, and back up one with the next letter. The chat composer grew by two lines in the same way ([#365](https://github.com/yappologistic/CUI/pull/365)).
 - Tooltip: a button shows none while the menu or popover that it opened is open ([#366](https://github.com/yappologistic/CUI/pull/366)).
 - Spotlight card: the light under the pointer stays inside the rounded corners, and the lit edge fades out smoothly instead of in steps ([#363](https://github.com/yappologistic/CUI/pull/363)).

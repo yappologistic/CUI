@@ -17321,6 +17321,75 @@ static void test_dial_scroll_axis(void) {
     cui_destroy(ui);
 }
 
+static void test_dial_held_double_click(void) {
+    printf("knob and fader: holding the second press of a double-click keeps reset\n");
+    cui_ctx *ui = new_ctx();
+    dial_ctx d = { 25, 20, 0, -24, { 0, 0 } };
+    run(ui, build_dials, &d, 3);
+
+    /* knob: double-click with second press held and pointer moving stays at reset */
+    cui_vec2 kc = center(d.kr);
+    click_at(ui, build_dials, &d, kc.x, kc.y);
+    d.knob = 25;
+    run(ui, build_dials, &d, 1);
+    cui_input_mouse_move(ui, kc.x, kc.y); run(ui, build_dials, &d, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_dials, &d, 1);
+    CHECK_NEAR(d.knob, 50, 0.01);
+    run(ui, build_dials, &d, 3);   /* stationary hold */
+    CHECK_NEAR(d.knob, 50, 0.01);
+    cui_input_mouse_move(ui, kc.x, kc.y - 40); run(ui, build_dials, &d, 2);   /* moved while held */
+    CHECK_NEAR(d.knob, 50, 0.01);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_dials, &d, 1);
+    CHECK_NEAR(d.knob, 50, 0.01);
+    /* next single press after release drags normally from reset */
+    run(ui, build_dials, &d, 30);
+    cui_input_mouse_move(ui, kc.x, kc.y); run(ui, build_dials, &d, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_dials, &d, 1);
+    cui_input_mouse_move(ui, kc.x, kc.y - 50); run(ui, build_dials, &d, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_dials, &d, 1);
+    CHECK_NEAR(d.knob, 75, 0.6);
+
+    /* fader: held double-click on the track away from the thumb */
+    float travel = 160 - 16, top = d.fr.y + 8;
+    float fx = d.fr.x + d.fr.w * 0.5f;
+    float track_y = top + travel * 0.75f;
+    d.fader = -24;
+    run(ui, build_dials, &d, 30);
+    click_at(ui, build_dials, &d, fx, track_y);
+    cui_input_mouse_move(ui, fx, track_y); run(ui, build_dials, &d, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_dials, &d, 1);
+    CHECK_NEAR(d.fader, 0, 0.01);
+    run(ui, build_dials, &d, 3);
+    CHECK_NEAR(d.fader, 0, 0.01);
+    cui_input_mouse_move(ui, fx, track_y - 30); run(ui, build_dials, &d, 2);
+    CHECK_NEAR(d.fader, 0, 0.01);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_dials, &d, 1);
+    CHECK_NEAR(d.fader, 0, 0.01);
+
+    /* fader: held double-click on the thumb itself, then normal drag after release */
+    d.fader = -24;
+    run(ui, build_dials, &d, 30);
+    float thumb_y = top + travel * (6.0f - d.fader) / 54.0f;
+    click_at(ui, build_dials, &d, fx, thumb_y);
+    cui_input_mouse_move(ui, fx, thumb_y); run(ui, build_dials, &d, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_dials, &d, 1);
+    CHECK_NEAR(d.fader, 0, 0.01);
+    run(ui, build_dials, &d, 3);
+    CHECK_NEAR(d.fader, 0, 0.01);
+    cui_input_mouse_move(ui, fx, thumb_y + 25); run(ui, build_dials, &d, 2);
+    CHECK_NEAR(d.fader, 0, 0.01);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_dials, &d, 1);
+    CHECK_NEAR(d.fader, 0, 0.01);
+    run(ui, build_dials, &d, 30);
+    float zero_y = top + travel * 6.0f / 54.0f;
+    cui_input_mouse_move(ui, fx, zero_y); run(ui, build_dials, &d, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true); run(ui, build_dials, &d, 1);
+    cui_input_mouse_move(ui, fx, zero_y + travel * 0.5f); run(ui, build_dials, &d, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false); run(ui, build_dials, &d, 1);
+    CHECK_NEAR(d.fader, -27, 0.5);
+    cui_destroy(ui);
+}
+
 /* ---- radial gauge and candlestick chart ---- */
 typedef struct { cui_candle *c; int n; int hover; float value; cui_rect r; } cs_ctx;
 static void build_cs(cui_ctx *ui, void *u) {
@@ -21891,6 +21960,7 @@ int main(void) {
     test_diff();
     test_dials();
     test_dial_scroll_axis();
+    test_dial_held_double_click();
     test_candles();
     test_disabled_candlestick_wheel();
     test_candlestick_focus_ring();

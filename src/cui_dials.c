@@ -78,7 +78,7 @@ static void cui__dl_caption(cui_ctx *ui, const char *text, float size, cui_color
 
 /* ---- knob ---- */
 
-typedef struct { cui_spring shown; float ref_y, ref_t, hover, active, focus; bool init, dragging, fine; } cui__knob_state;
+typedef struct { cui_spring shown; float ref_y, ref_t, hover, active, focus; bool init, dragging, fine, reset_hold; } cui__knob_state;
 typedef struct { float t, base, hover, active, focus; cui_color arc, track, body, edge, pointer; cui_id wheel; bool wheel_on; } cui__knob_paint;
 
 static void cui__dl_cap(cui_ctx *ui, cui_vec2 c, float rad, float a, float th, cui_color col) {
@@ -138,7 +138,9 @@ bool cui_knob_ex(cui_ctx *ui, const char *id_str, float *value, float min, float
     float reset_t = cui__dl_reset_t(min, max, o->reset, lg);
     /* drag up to turn right: 200 points for the whole range, Shift for a tenth of that */
     bool fine = (ui->mods & CUI_MOD_SHIFT) != 0;
-    if (r.active && ui->mdown[0] && !disabled) {
+    if (r.double_clicked && !disabled) { st->reset_hold = true; st->dragging = false; }
+    else if (!r.active || !ui->mdown[0] || disabled) st->reset_hold = false;
+    if (r.active && ui->mdown[0] && !disabled && !st->reset_hold) {
         if (ui->mpressed[0] || !st->dragging) { st->ref_y = ui->my; st->ref_t = t; st->fine = fine; }
         else if (fine != st->fine) { st->ref_y = ui->pmy; st->ref_t = t; st->fine = fine; }   /* Shift changes the rate from here on */
         st->dragging = true;
@@ -290,7 +292,7 @@ static void cui__meter_colors(cui_ctx *ui, cui__meter_paint *p) {
 
 /* ---- fader ---- */
 
-typedef struct { cui_spring shown; float ref_px, ref_t, hover, active, focus; bool init, dragging, fine, minit; cui__meter_ch mch[CUI__METER_MAXCH]; } cui__fader_state;
+typedef struct { cui_spring shown; float ref_px, ref_t, hover, active, focus; bool init, dragging, fine, reset_hold, minit; cui__meter_ch mch[CUI__METER_MAXCH]; } cui__fader_state;
 typedef struct {
     float t, hover, active, focus, lw;
     bool horizontal;
@@ -380,7 +382,9 @@ bool cui_fader_ex(cui_ctx *ui, const char *id_str, float *value, float min, floa
     cui__fader_travel(pr, hz, lw, &a, &b, &cr);
     float reset_t = cui__dl_reset_t(min, max, o->reset, false);
     bool fine = (ui->mods & CUI_MOD_SHIFT) != 0;
-    if (r.active && ui->mdown[0] && !disabled && pr.w > 0 && fabsf(b - a) > 1) {
+    if (r.double_clicked && !disabled) { st->reset_hold = true; st->dragging = false; }
+    else if (!r.active || !ui->mdown[0] || disabled) st->reset_hold = false;
+    if (r.active && ui->mdown[0] && !disabled && !st->reset_hold && pr.w > 0 && fabsf(b - a) > 1) {
         float px = hz ? ui->mx : ui->my;
         if (ui->mpressed[0]) {
             /* a press on the thumb takes it where it is; on the track the thumb jumps there first */
