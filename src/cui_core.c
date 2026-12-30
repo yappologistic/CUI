@@ -750,6 +750,11 @@ void cui_input_scroll(cui_ctx *ui, float dx, float dy) {
     }
     ui->scroll_dx += dx;
     ui->scroll_dy += dy;
+    if (!(ui->mods_next & (CUI_MOD_CTRL | CUI_MOD_ALT | CUI_MOD_SUPER))) {
+        cui_vec2 *dst = (ui->mods_next & CUI_MOD_SHIFT) ? &ui->scroll_shift : &ui->scroll_plain;
+        dst->x += dx;
+        dst->y += dy;
+    }
     cui__poke(ui);
 }
 
@@ -1005,7 +1010,8 @@ bool cui_wheel_take(cui_ctx *ui, cui_id id, cui_vec2 *delta) {
      * aimed by the previous frame's region */
     if (!id || cui_is_disabled(ui) || ui->scroll_target != id || (ui->scroll_dx == 0 && ui->scroll_dy == 0)) return false;
     if (delta) { delta->x = ui->scroll_dx; delta->y = ui->scroll_dy; }
-    ui->scroll_dx = ui->scroll_dy = 0;   /* consumed */
+    ui->scroll_dx = ui->scroll_dy = 0;
+    ui->scroll_plain = ui->scroll_shift = (cui_vec2){ 0, 0 };   /* consumed */
     return true;
 }
 float cui__take_pinch(cui_ctx *ui, cui_id id) {
@@ -1597,6 +1603,7 @@ void cui_end_frame(cui_ctx *ui) {
     cui__pointer_away(ui);
     for (int i = 0; i < CUI_TOUCH_MAX; i++) { ui->tpressed[i] = false; ui->treleased[i] = false; }
     ui->scroll_dx = ui->scroll_dy = 0;
+    ui->scroll_plain = ui->scroll_shift = (cui_vec2){ 0, 0 };
     ui->trackpad.cancelled = 0;
     ui->pinch = 0;
     memset(ui->kpressed, 0, sizeof ui->kpressed);

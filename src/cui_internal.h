@@ -712,6 +712,7 @@ struct cui_ctx {
         float first_x, first_y, last_x, last_y;
     } pending_clicks;               /* input collected before the frame clock advances */
     float scroll_dx, scroll_dy;
+    cui_vec2 scroll_plain, scroll_shift;   /* per-event wheel sums without Ctrl/Alt/Super */
     float pinch;                   /* the logarithm of this frame's pinch factor, 0 for none */
     /* multi-touch; fingers land in slot 0..CUI_TOUCH_MAX-1 as the platform
      * reports them, and the per-frame pressed/released flags reset each frame */

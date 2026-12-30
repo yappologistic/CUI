@@ -34,6 +34,16 @@ static const char *cui__dl_text(cui_ctx *ui, const char *fmt, const char *unit, 
     return unit && *unit ? cui__frame_printf(ui, "%s %s", s, unit) : s;
 }
 
+static int cui__dl_key(cui_ctx *ui, cui_key key) {
+    if (cui_shortcut(ui, CUI_MOD_SHIFT, key)) return 10;
+    if (cui_shortcut(ui, 0, key)) return 1;
+    return 0;
+}
+
+static float cui__dl_scroll_delta(cui_vec2 s) {
+    return fabsf(s.x) > fabsf(s.y) ? -s.x : s.y;   /* a swipe on a trackpad drifts a little */
+}
+
 /* Keys, double-click and the wheel, shared by knobs and faders. The wheel
  * only turns a focused control, so scrolling a page past a mixer never
  * changes a level by accident. */
@@ -41,19 +51,25 @@ static float cui__dl_input(cui_ctx *ui, cui_interact r, cui_id wheel_id, float t
     float k = step > 0 && hi > lo ? step / (hi - lo) : 0.01f;
     if (r.double_clicked) t = reset_t;
     if (r.focused) {
-        float big = (ui->mods & CUI_MOD_SHIFT) ? 10.0f : 1.0f;
-        if (cui_key_pressed(ui, CUI_KEY_UP) || cui_key_pressed(ui, CUI_KEY_RIGHT)) t += k * big;
-        if (cui_key_pressed(ui, CUI_KEY_DOWN) || cui_key_pressed(ui, CUI_KEY_LEFT)) t -= k * big;
-        if (cui_key_pressed(ui, CUI_KEY_PAGE_UP)) t += k * 10;
-        if (cui_key_pressed(ui, CUI_KEY_PAGE_DOWN)) t -= k * 10;
-        if (cui_key_pressed(ui, CUI_KEY_HOME)) t = 0;
-        if (cui_key_pressed(ui, CUI_KEY_END)) t = 1;
-        if (cui_key_pressed(ui, CUI_KEY_DELETE) || cui_key_pressed(ui, CUI_KEY_BACKSPACE)) t = reset_t;
+        int up = cui__dl_key(ui, CUI_KEY_UP), right = cui__dl_key(ui, CUI_KEY_RIGHT);
+        if (up || right) t += k * (float)CUI_MAX(up, right);
+        int down = cui__dl_key(ui, CUI_KEY_DOWN), left = cui__dl_key(ui, CUI_KEY_LEFT);
+        if (down || left) t -= k * (float)CUI_MAX(down, left);
+        if (cui__dl_key(ui, CUI_KEY_PAGE_UP)) t += k * 10;
+        if (cui__dl_key(ui, CUI_KEY_PAGE_DOWN)) t -= k * 10;
+        if (cui__dl_key(ui, CUI_KEY_HOME)) t = 0;
+        if (cui__dl_key(ui, CUI_KEY_END)) t = 1;
+        if (cui__dl_key(ui, CUI_KEY_DELETE) || cui__dl_key(ui, CUI_KEY_BACKSPACE)) t = reset_t;
     }
-    if (ui->scroll_target == wheel_id && (ui->scroll_dy != 0 || ui->scroll_dx != 0)) {
-        float d = fabsf(ui->scroll_dx) > fabsf(ui->scroll_dy) ? -ui->scroll_dx : ui->scroll_dy;   /* a swipe on a trackpad drifts a little */
-        t += d * k * ((ui->mods & CUI_MOD_SHIFT) ? 0.25f : 1.0f);
-        ui->scroll_dy = ui->scroll_dx = 0;   /* consumed */
+    if (ui->scroll_target == wheel_id &&
+        (ui->scroll_plain.x != 0 || ui->scroll_plain.y != 0 ||
+         ui->scroll_shift.x != 0 || ui->scroll_shift.y != 0)) {
+        float d = cui__dl_scroll_delta(ui->scroll_plain) +
+                  cui__dl_scroll_delta(ui->scroll_shift) * 0.25f;
+        t += d * k;
+        ui->scroll_dx -= ui->scroll_plain.x + ui->scroll_shift.x;
+        ui->scroll_dy -= ui->scroll_plain.y + ui->scroll_shift.y;
+        ui->scroll_plain = ui->scroll_shift = (cui_vec2){ 0, 0 };   /* consumed */
     }
     return cui__clampf(t, 0, 1);
 }

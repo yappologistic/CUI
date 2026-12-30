@@ -17321,6 +17321,150 @@ static void test_dial_scroll_axis(void) {
     cui_destroy(ui);
 }
 
+static void test_dial_modifier_keys(void) {
+    printf("knob and fader: Ctrl/Alt/Super chords leave focused dials alone\n");
+    cui_ctx *ui = new_ctx();
+    dial_ctx d = { 50, 20, 0, -12, { 0, 0 } };
+    run(ui, build_dials, &d, 3);
+    for (int fader = 0; fader < 2; fader++) {
+        const cui_vec2 at = center(fader ? d.fr : d.kr);
+        float *val = fader ? &d.fader : &d.knob;
+        const float step = fader ? 0.54f : 1.0f;
+        const float start = fader ? -12.0f : 50.0f;
+        const float reset = fader ? 0.0f : 50.0f;
+        click_at(ui, build_dials, &d, at.x, at.y);
+        *val = start;
+        run(ui, build_dials, &d, 1);
+
+        /* non-Shift modifier chords are ignored */
+        key(ui, build_dials, &d, CUI_KEY_HOME, CUI_MOD_CTRL);
+        CHECK_NEAR(*val, start, 0.001);
+        key(ui, build_dials, &d, CUI_KEY_END, CUI_MOD_SUPER);
+        CHECK_NEAR(*val, start, 0.001);
+        key(ui, build_dials, &d, CUI_KEY_DOWN, CUI_MOD_ALT);
+        CHECK_NEAR(*val, start, 0.001);
+        key(ui, build_dials, &d, CUI_KEY_PAGE_UP, CUI_MOD_ALT);
+        CHECK_NEAR(*val, start, 0.001);
+        *val = start - 5 * step;
+        run(ui, build_dials, &d, 1);
+        key(ui, build_dials, &d, CUI_KEY_DELETE, CUI_MOD_CTRL);
+        CHECK_NEAR(*val, start - 5 * step, 0.001);
+        key(ui, build_dials, &d, CUI_KEY_BACKSPACE, CUI_MOD_CTRL);
+        CHECK_NEAR(*val, start - 5 * step, 0.001);
+
+        /* Ctrl/Alt/Super wheel leaves focused dial unchanged */
+        cui_input_mouse_move(ui, at.x, at.y); run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_CTRL);
+        cui_input_scroll(ui, 0, 2); run(ui, build_dials, &d, 1);
+        CHECK_NEAR(*val, start - 5 * step, 0.001);
+        cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_ALT);
+        cui_input_scroll(ui, 0, 2); run(ui, build_dials, &d, 1);
+        CHECK_NEAR(*val, start - 5 * step, 0.001);
+        cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_SUPER);
+        cui_input_scroll(ui, 0, 2); run(ui, build_dials, &d, 1);
+        CHECK_NEAR(*val, start - 5 * step, 0.001);
+        cui_input_key(ui, CUI_KEY_NONE, true, 0);
+
+        /* mixed same-frame wheel + key batches preserve wheel-time modifiers */
+        *val = start;
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_CTRL);
+        cui_input_scroll(ui, 0, 2);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        cui_input_key(ui, CUI_KEY_A, true, 0);
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_A, false, 0);
+        CHECK_NEAR(*val, start, 0.001);
+
+        cui_input_scroll(ui, 0, 2);
+        cui_input_key(ui, CUI_KEY_A, true, CUI_MOD_CTRL);
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_A, false, CUI_MOD_CTRL);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        CHECK_NEAR(*val, start + 2 * step, 0.01);
+
+        *val = start;
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_SHIFT);
+        cui_input_scroll(ui, 0, 2);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        cui_input_key(ui, CUI_KEY_A, true, 0);
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_A, false, 0);
+        CHECK_NEAR(*val, start + 0.5f * step, 0.01);
+
+        /* two wheel ticks with different modifiers in one frame keep per-tick eligibility and scale */
+        *val = start;
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_CTRL);
+        cui_input_scroll(ui, 0, 1);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        cui_input_scroll(ui, 0, 1);
+        run(ui, build_dials, &d, 1);
+        CHECK_NEAR(*val, start + step, 0.01);
+
+        *val = start;
+        run(ui, build_dials, &d, 1);
+        cui_input_scroll(ui, 0, 1);
+        cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_CTRL);
+        cui_input_scroll(ui, 0, 1);
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        CHECK_NEAR(*val, start + step, 0.01);
+
+        *val = start;
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_CTRL);
+        cui_input_scroll(ui, 0, 1);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        cui_input_scroll(ui, 0, -1);
+        run(ui, build_dials, &d, 1);
+        CHECK_NEAR(*val, start - step, 0.01);
+
+        *val = start;
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_SHIFT);
+        cui_input_scroll(ui, 0, 1);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        cui_input_scroll(ui, 0, 1);
+        run(ui, build_dials, &d, 1);
+        CHECK_NEAR(*val, start + 1.25f * step, 0.01);
+
+        *val = start;
+        run(ui, build_dials, &d, 1);
+        cui_input_scroll(ui, 0, 1);
+        cui_input_key(ui, CUI_KEY_NONE, true, CUI_MOD_SHIFT);
+        cui_input_scroll(ui, 0, 1);
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_NONE, false, 0);
+        CHECK_NEAR(*val, start + 1.25f * step, 0.01);
+
+        /* mixed same-frame key batches respect per-key modifiers */
+        *val = start;
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_HOME, true, CUI_MOD_CTRL);
+        cui_input_key(ui, CUI_KEY_A, true, 0);
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_A, false, 0);
+        cui_input_key(ui, CUI_KEY_HOME, false, 0);
+        CHECK_NEAR(*val, start, 0.001);
+
+        cui_input_key(ui, CUI_KEY_UP, true, CUI_MOD_SHIFT);
+        cui_input_key(ui, CUI_KEY_A, true, 0);
+        run(ui, build_dials, &d, 1);
+        cui_input_key(ui, CUI_KEY_A, false, 0);
+        cui_input_key(ui, CUI_KEY_UP, false, 0);
+        CHECK_NEAR(*val, start + 10 * step, 0.01);
+
+        /* plain keys and reset still act normally */
+        key(ui, build_dials, &d, CUI_KEY_DOWN, 0);
+        CHECK_NEAR(*val, start + 9 * step, 0.01);
+        key(ui, build_dials, &d, CUI_KEY_DELETE, 0);
+        CHECK_NEAR(*val, reset, 0.01);
+    }
+    cui_destroy(ui);
+}
+
 /* ---- radial gauge and candlestick chart ---- */
 typedef struct { cui_candle *c; int n; int hover; float value; cui_rect r; } cs_ctx;
 static void build_cs(cui_ctx *ui, void *u) {
@@ -21891,6 +22035,7 @@ int main(void) {
     test_diff();
     test_dials();
     test_dial_scroll_axis();
+    test_dial_modifier_keys();
     test_candles();
     test_disabled_candlestick_wheel();
     test_candlestick_focus_ring();

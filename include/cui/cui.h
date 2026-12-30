@@ -3293,7 +3293,8 @@ CUI_API bool cui_histogram_slider_ex(cui_ctx *ui, const char *label, const float
  * focused knob or fader. Double-click, Delete or Backspace go back to `reset`
  * (0 unless set, kept within the range: 0 dB, the middle of -1..1, or the
  * minimum of 20..20000). Arrows step, Shift+arrows and Page Up/Down step ten
- * times as far, Home and End go to the ends. */
+ * times as far, Home and End go to the ends. Chords with Ctrl, Alt or Super
+ * are ignored on focused keys and wheel. */
 typedef struct cui_knob_opts {
     int _;
     const char *label;         /* under the knob; the id when NULL */
