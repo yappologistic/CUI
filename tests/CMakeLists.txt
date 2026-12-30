@@ -21,6 +21,10 @@ add_executable(cui_test_semantics test_semantics.c)
 target_link_libraries(cui_test_semantics PRIVATE cui::cui)
 add_test(NAME cui_test_semantics COMMAND cui_test_semantics)
 
+add_executable(cui_test_close_tabs test_close_tabs.c)
+target_link_libraries(cui_test_close_tabs PRIVATE cui::cui)
+add_test(NAME cui_test_close_tabs COMMAND cui_test_close_tabs)
+
 add_executable(cui_test_file_places test_file_places.c)
 target_link_libraries(cui_test_file_places PRIVATE cui::cui)
 add_test(NAME cui_test_file_places COMMAND cui_test_file_places)

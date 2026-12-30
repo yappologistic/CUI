@@ -903,6 +903,10 @@ typedef struct cui_tabs_opts {
     bool full_width;
     const char *const *badges; /* optional text badges after each label (`NULL` or empty entries are omitted) */
     cui_control_size size;     /* CUI_SIZE_MD (default), CUI_SIZE_SM, or CUI_SIZE_LG */
+    const bool *closable;      /* per-item close button after the label and badge; `NULL` or a false
+                                * entry draws no close button. Clicking one does not change `index` */
+    int *closed;               /* receives the index of the item whose close button was clicked this
+                                * frame (-1 otherwise); the app removes the item from its own list */
 } cui_tabs_opts;
 CUI_API bool cui_tabs_ex(cui_ctx *ui, const char *id, const char *const *items, int count, int *index, const cui_tabs_opts *opts);
 

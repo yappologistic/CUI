@@ -542,7 +542,7 @@ bool cui_chip_ex(cui_ctx *ui, const char *label, bool *selected, const cui_chip_
 /* Segmented control and tabs                                               */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { cui_spring x, w, l, r; bool init; float hover[32]; float focus; } cui__seg_state;
+typedef struct { cui_spring x, w, l, r; bool init; float hover[32]; float close_hover[32]; float focus; } cui__seg_state;
 
 typedef struct { cui_color bg, ring; float radius; bool shadow; bool underline; } cui__hl_paint;
 
@@ -563,7 +563,8 @@ static void cui__paint_highlight(cui_ctx *ui, cui_node *n, void *data) {
 
 /* Shared builder for segmented controls and tabs. kind: 0 segmented, 1 tabs underline, 2 tabs pill */
 static bool cui__segments(cui_ctx *ui, const char *id_str, const char *const *items, const char *const *icons,
-                          const char *const *badges, int count, int *index, int kind, cui_control_size size, bool full_width) {
+                          const char *const *badges, int count, int *index, int kind, cui_control_size size, bool full_width,
+                          const bool *closable, int *closed) {
     if (count <= 0) return false;
     if (count > 32) count = 32;
     cui_id id = cui_make_id(ui, id_str);
@@ -621,12 +622,14 @@ static bool cui__segments(cui_ctx *ui, const char *id_str, const char *const *it
             bool lab = items && items[k] && cui__display_len(items[k]) > 0;
             bool ic = icons && icons[k];
             bool has_b = badges && badges[k] && badges[k][0] != '\0';
+            bool has_x = closable && closable[k] && closed && !(ic && !lab && !has_b);   /* icon-only tabs carry no close button (a square tab has no room for one) */
             float iw = ic ? ceilf(cui__text_width(ui, CUI_FONT_ICONS, icon_sz, icons[k], -1, false) * 4) / 4 : 0;
             float lw = lab ? ceilf(cui__text_width(ui, CUI_FONT_MEDIUM, lfs, items[k], cui__display_len(items[k]), false) * 4) / 4 : 0;
             float bw = has_b ? CUI_MAX(bh, ceilf(cui__text_width(ui, CUI_FONT_MEDIUM, bfs, badges[k], -1, true) * 4) / 4 + 2 * bpad) : 0;
+            float xw = has_x ? icon_sz + 8 : 0;
             int parts = (ic ? 1 : 0) + (lab ? 1 : 0) + (has_b ? 1 : 0);
             float gaps = parts > 1 ? 6.0f * (float)(parts - 1) : 0;
-            natural += (lab || has_b) ? 2 * seg_pad + iw + lw + bw + gaps : (kind == 1 ? h : h - (kind == 0 ? 6 : 4));
+            natural += (lab || has_b) ? 2 * seg_pad + iw + lw + bw + gaps + xw : (kind == 1 ? h : h - (kind == 0 ? 6 : 4)) + xw;
         }
         natural += kind == 0 ? 6 : 4 * (float)(count - 1);
         tight = cr.w > 0 && cr.w < natural - 0.5f;
@@ -713,6 +716,29 @@ static bool cui__segments(cui_ctx *ui, const char *id_str, const char *const *it
             ui->nodes[bt].line_height = 1.0f;
             cui__close(ui);
         }
+        if (closable && closable[k] && closed && !icon_only) {
+            /* the close button lives inside the tab: a child node after the label and
+             * badge, with its own interact. The pointer over it takes `hot`, so the
+             * tab item itself does not treat the press as a selection */
+            cui_id xid = item_ids[k] ^ 0xC105E42Du;
+            cui_interact xr = cui__interact(ui, xid, 0);
+            if (xr.clicked && *closed < 0) *closed = k;   /* one close per frame */
+            cui__tween(ui, &st->close_hover[k], xr.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
+            float xh = icon_sz + 8;
+            int xn = cui__node_new(ui, xid);
+            cui_node *xnode = &ui->nodes[xn];
+            xnode->dir = CUI_ROW; xnode->align = CUI_ALIGN_CENTER; xnode->justify = CUI_JUSTIFY_CENTER;
+            xnode->h = CUI_PX(xh); xnode->w = CUI_PX(xh);
+            xnode->flags |= CUI_NF_KEEP_W;   /* a squeezed tab truncates its label, never its close button */
+            xnode->radius = CUI_CORNERS(CUI_MIN(ui->theme.radius_control, xh * 0.5f));
+            xnode->bg = cui_alpha(CUI_C(ui, FOREGROUND), 0.12f * st->close_hover[k]);
+            cui__mark_interactive(ui, xn, 0);
+            if (xr.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
+            cui__open(ui, xn);
+            cui_color xfg = cui_mix(CUI_C(ui, TEXT_MUTED), CUI_C(ui, FOREGROUND), st->close_hover[k]);
+            cui__icon_node(ui, CUI_ICON_X, icon_sz - 2, xfg);
+            cui__close(ui);
+        }
         cui__close(ui);
         if (ir[k].focus_visible) {
             ui->nodes[it].flags |= CUI_NF_PAINT_AFTER;
@@ -747,7 +773,7 @@ bool cui_segmented_ex(cui_ctx *ui, const char *id, const char *const *items, int
     cui_segmented_opts d;
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
-    return cui__segments(ui, id, items, o->icons, NULL, count, index, 0, o->size, o->full_width);
+    return cui__segments(ui, id, items, o->icons, NULL, count, index, 0, o->size, o->full_width, NULL, NULL);
 }
 
 /** Scroll a newly selected tab into view once the strip and the tab have been laid out. */
@@ -755,8 +781,9 @@ bool cui_tabs_ex(cui_ctx *ui, const char *id, const char *const *items, int coun
     cui_tabs_opts d;
     memset(&d, 0, sizeof d);
     if (!o) o = &d;
+    if (o->closed) *o->closed = -1;   /* the app reads it right after the call; a close click sets it below */
     bool pill = o->variant == CUI_TABS_PILL;
-    if (pill && o->full_width) return cui__segments(ui, id, items, o->icons, o->badges, count, index, 2, o->size, true);
+    if (pill && o->full_width) return cui__segments(ui, id, items, o->icons, o->badges, count, index, 2, o->size, true, o->closable, o->closed);
     /* Tabs never truncate: when they are wider than their container the
      * strip scrolls sideways, fades at the edge with more, and brings a newly
      * selected tab into view. */
@@ -792,7 +819,7 @@ bool cui_tabs_ex(cui_ctx *ui, const char *id, const char *const *items, int coun
         ui->nodes[col].paint = cui__paint_tab_strip;
         ui->nodes[col].paint_data = sp;
     }
-    bool r = cui__segments(ui, id, items, o->icons, o->badges, count, index, pill ? 2 : 1, o->size, o->full_width);
+    bool r = cui__segments(ui, id, items, o->icons, o->badges, count, index, pill ? 2 : 1, o->size, o->full_width, o->closable, o->closed);
     cui__scroll_end_ex(ui);
     return r;
 }
