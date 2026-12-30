@@ -968,6 +968,7 @@ void cui_input_focus(cui_ctx *ui, bool focused) {
     if (cui__input_handled(ui, &event)) return;
     ui->window_focused = focused;
     if (!focused) {
+        ui->focus_lost_seq++;
         memset(ui->kdown, 0, sizeof ui->kdown);
         memset(ui->component_input.blocked_keys, 0, sizeof ui->component_input.blocked_keys);
         /* a held left button counts as released where the pointer was last seen */

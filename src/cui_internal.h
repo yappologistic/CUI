@@ -754,6 +754,7 @@ struct cui_ctx {
         bool doc_password;         /* the published document is a placeholder mirror */
     } ime;
     bool window_focused;
+    uint32_t focus_lost_seq;        /* incremented each time the window loses focus */
     bool input_this_frame;
     struct {                        /* cui_input_scroll_phase */
         cui_scroll_phase phase;

@@ -3290,7 +3290,8 @@ CUI_API bool cui_histogram_slider_ex(cui_ctx *ui, const char *label, const float
  *     cui_level_meter(ui, "vu", peaks, 2, .scale = true);   // peaks: linear sample peaks, 1.0 = 0 dBFS
  *
  * Knobs turn by dragging up and down (Shift for fine steps); the wheel turns a
- * focused knob or fader. Double-click, Delete or Backspace go back to `reset`
+ * focused knob or fader (Shift for quarter steps, accumulated across ticks on
+ * linear stepped controls when `step > 0`). Double-click, Delete or Backspace go back to `reset`
  * (0 unless set, kept within the range: 0 dB, the middle of -1..1, or the
  * minimum of 20..20000). Arrows step, Shift+arrows and Page Up/Down step ten
  * times as far, Home and End go to the ends. */

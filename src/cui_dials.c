@@ -37,25 +37,45 @@ static const char *cui__dl_text(cui_ctx *ui, const char *fmt, const char *unit, 
 /* Keys, double-click and the wheel, shared by knobs and faders. The wheel
  * only turns a focused control, so scrolling a page past a mixer never
  * changes a level by accident. */
-static float cui__dl_input(cui_ctx *ui, cui_interact r, cui_id wheel_id, float t, float lo, float hi, float step, float reset_t) {
+static float cui__dl_input(cui_ctx *ui, cui_interact r, cui_id wheel_id, float t, float lo, float hi, float step, float reset_t, float *wheel_acc) {
     float k = step > 0 && hi > lo ? step / (hi - lo) : 0.01f;
-    if (r.double_clicked) t = reset_t;
+    bool acted = false;
+    if (r.double_clicked) { t = reset_t; acted = true; }
     if (r.focused) {
         float big = (ui->mods & CUI_MOD_SHIFT) ? 10.0f : 1.0f;
-        if (cui_key_pressed(ui, CUI_KEY_UP) || cui_key_pressed(ui, CUI_KEY_RIGHT)) t += k * big;
-        if (cui_key_pressed(ui, CUI_KEY_DOWN) || cui_key_pressed(ui, CUI_KEY_LEFT)) t -= k * big;
-        if (cui_key_pressed(ui, CUI_KEY_PAGE_UP)) t += k * 10;
-        if (cui_key_pressed(ui, CUI_KEY_PAGE_DOWN)) t -= k * 10;
-        if (cui_key_pressed(ui, CUI_KEY_HOME)) t = 0;
-        if (cui_key_pressed(ui, CUI_KEY_END)) t = 1;
-        if (cui_key_pressed(ui, CUI_KEY_DELETE) || cui_key_pressed(ui, CUI_KEY_BACKSPACE)) t = reset_t;
+        if (cui_key_pressed(ui, CUI_KEY_UP) || cui_key_pressed(ui, CUI_KEY_RIGHT)) { t += k * big; acted = true; }
+        if (cui_key_pressed(ui, CUI_KEY_DOWN) || cui_key_pressed(ui, CUI_KEY_LEFT)) { t -= k * big; acted = true; }
+        if (cui_key_pressed(ui, CUI_KEY_PAGE_UP)) { t += k * 10; acted = true; }
+        if (cui_key_pressed(ui, CUI_KEY_PAGE_DOWN)) { t -= k * 10; acted = true; }
+        if (cui_key_pressed(ui, CUI_KEY_HOME)) { t = 0; acted = true; }
+        if (cui_key_pressed(ui, CUI_KEY_END)) { t = 1; acted = true; }
+        if (cui_key_pressed(ui, CUI_KEY_DELETE) || cui_key_pressed(ui, CUI_KEY_BACKSPACE)) { t = reset_t; acted = true; }
     }
+    if (acted && wheel_acc) *wheel_acc = 0;
     if (ui->scroll_target == wheel_id && (ui->scroll_dy != 0 || ui->scroll_dx != 0)) {
         float d = fabsf(ui->scroll_dx) > fabsf(ui->scroll_dy) ? -ui->scroll_dx : ui->scroll_dy;   /* a swipe on a trackpad drifts a little */
-        t += d * k * ((ui->mods & CUI_MOD_SHIFT) ? 0.25f : 1.0f);
+        float scale = (ui->mods & CUI_MOD_SHIFT) ? 0.25f : 1.0f;
+        if (step > 0 && hi > lo && wheel_acc) {
+            if ((t <= 0 && d < 0) || (t >= 1 && d > 0)) {
+                *wheel_acc = 0;
+            } else if (d != 0) {
+                if (*wheel_acc != 0 && (*wheel_acc > 0) != (d > 0)) *wheel_acc = 0;
+                *wheel_acc += d * scale;
+                float whole = truncf(*wheel_acc);
+                if (whole != 0) {
+                    *wheel_acc -= whole;
+                    t += whole * k;
+                }
+            }
+        } else {
+            if (wheel_acc) *wheel_acc = 0;
+            t += d * k * scale;
+        }
         ui->scroll_dy = ui->scroll_dx = 0;   /* consumed */
     }
-    return cui__clampf(t, 0, 1);
+    t = cui__clampf(t, 0, 1);
+    if (wheel_acc && ((t <= 0 && *wheel_acc < 0) || (t >= 1 && *wheel_acc > 0))) *wheel_acc = 0;
+    return t;
 }
 
 /* width that every value of the control fits in, so neighbours never shift as it turns */
@@ -78,7 +98,7 @@ static void cui__dl_caption(cui_ctx *ui, const char *text, float size, cui_color
 
 /* ---- knob ---- */
 
-typedef struct { cui_spring shown; float ref_y, ref_t, hover, active, focus; bool init, dragging, fine; } cui__knob_state;
+typedef struct { cui_spring shown; float ref_y, ref_t, hover, active, focus, wheel_acc, wheel_val; uint32_t wheel_focus_seq; bool init, dragging, fine; } cui__knob_state;
 typedef struct { float t, base, hover, active, focus; cui_color arc, track, body, edge, pointer; cui_id wheel; bool wheel_on; } cui__knob_paint;
 
 static void cui__dl_cap(cui_ctx *ui, cui_vec2 c, float rad, float a, float th, cui_color col) {
@@ -134,7 +154,7 @@ bool cui_knob_ex(cui_ctx *ui, const char *id_str, float *value, float min, float
     cui__knob_state *st = cui_state(ui, id, sizeof *st);
     bool lg = o->log_scale && min > 0;
     float old = *value, t = cui__dl_pos(*value, min, max, lg);
-    if (!st->init) { st->shown.x = t; st->init = true; }
+    if (!st->init) { st->shown.x = t; st->wheel_val = *value; st->wheel_focus_seq = ui->focus_lost_seq; st->init = true; }
     float reset_t = cui__dl_reset_t(min, max, o->reset, lg);
     /* drag up to turn right: 200 points for the whole range, Shift for a tenth of that */
     bool fine = (ui->mods & CUI_MOD_SHIFT) != 0;
@@ -144,9 +164,14 @@ bool cui_knob_ex(cui_ctx *ui, const char *id_str, float *value, float min, float
         st->dragging = true;
         t = cui__clampf(st->ref_t + (st->ref_y - ui->my) / (fine ? 2000.0f : 200.0f), 0, 1);
     } else st->dragging = false;
-    if (!disabled) t = cui__dl_input(ui, r, wid, t, min, max, lg ? 0 : o->step, reset_t);
+    if (!r.focused || !ui->window_focused || disabled || st->dragging || *value != st->wheel_val || st->wheel_focus_seq != ui->focus_lost_seq) {
+        st->wheel_acc = 0;
+        st->wheel_focus_seq = ui->focus_lost_seq;
+    }
+    if (!disabled) t = cui__dl_input(ui, r, wid, t, min, max, lg ? 0 : o->step, reset_t, &st->wheel_acc);
     float v = cui__dl_value(t, min, max, o->step, lg);
     *value = v;
+    st->wheel_val = v;
     t = cui__dl_pos(v, min, max, lg);
     if (st->dragging) { st->shown.x = t; st->shown.v = 0; }
     else cui__spring(ui, &st->shown, t, 0.26f, 0.0f);
@@ -290,7 +315,7 @@ static void cui__meter_colors(cui_ctx *ui, cui__meter_paint *p) {
 
 /* ---- fader ---- */
 
-typedef struct { cui_spring shown; float ref_px, ref_t, hover, active, focus; bool init, dragging, fine, minit; cui__meter_ch mch[CUI__METER_MAXCH]; } cui__fader_state;
+typedef struct { cui_spring shown; float ref_px, ref_t, hover, active, focus, wheel_acc, wheel_val; uint32_t wheel_focus_seq; bool init, dragging, fine, minit; cui__meter_ch mch[CUI__METER_MAXCH]; } cui__fader_state;
 typedef struct {
     float t, hover, active, focus, lw;
     bool horizontal;
@@ -361,7 +386,7 @@ bool cui_fader_ex(cui_ctx *ui, const char *id_str, float *value, float min, floa
     cui_pop_disabled(ui);
     cui__fader_state *st = cui_state(ui, id, sizeof *st);
     float old = *value, t = cui__dl_norm(*value, min, max);
-    if (!st->init) { st->shown.x = t; st->init = true; }
+    if (!st->init) { st->shown.x = t; st->wheel_val = *value; st->wheel_focus_seq = ui->focus_lost_seq; st->init = true; }
     bool hz = o->horizontal;
     const char *fmt = o->format ? o->format : "%.1f";
     float fx = cui__fs(ui, ui->theme.text_xs) * 0.92f;
@@ -392,9 +417,14 @@ bool cui_fader_ex(cui_ctx *ui, const char *id_str, float *value, float min, floa
         st->dragging = true;
         t = cui__clampf(st->ref_t + (px - st->ref_px) / (b - a) * (fine ? 0.1f : 1.0f), 0, 1);
     } else st->dragging = false;
-    if (!disabled) t = cui__dl_input(ui, r, wid, t, min, max, o->step, reset_t);
+    if (!r.focused || !ui->window_focused || disabled || st->dragging || *value != st->wheel_val || st->wheel_focus_seq != ui->focus_lost_seq) {
+        st->wheel_acc = 0;
+        st->wheel_focus_seq = ui->focus_lost_seq;
+    }
+    if (!disabled) t = cui__dl_input(ui, r, wid, t, min, max, o->step, reset_t, &st->wheel_acc);
     float v = cui__dl_value(t, min, max, o->step, false);
     *value = v;
+    st->wheel_val = v;
     t = cui__dl_norm(v, min, max);
     if (st->dragging) { st->shown.x = t; st->shown.v = 0; }
     else cui__spring(ui, &st->shown, t, 0.26f, 0.0f);
