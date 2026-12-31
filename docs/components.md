@@ -636,6 +636,8 @@ The arrow follows the sign of `delta`; the color says whether that is good. Set 
 
 Cards rest on a hairline border with no shadow. Card options: `pad` (24), `pad_x`, `pad_y`, `gap`, `dir`, `align`, `width`, `height`, `min_width`, `max_width`, `wrap` (row cards), `hoverable`, `muted`, `selected`. `.width = CUI_FILL, .max_width = 520` fills a phone and stops at 520 on a wide window.
 
+A `hoverable` card rises by 2 while the pointer is on it. Only the drawing moves: the card and what is in it take the pointer where they rest.
+
 Keyboard: a `hoverable` card takes Tab, and Enter or Space clicks it. Other cards and metrics only display.
 
 ## Empty state

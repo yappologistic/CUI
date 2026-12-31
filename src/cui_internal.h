@@ -219,7 +219,8 @@ void cui__fonts_upload(cui_ctx *ui);
 cui_font cui__resolve_font(cui_ctx *ui, cui_font f);
 
 /* ---- draw list ---- */
-typedef struct cui_xform { float scale, ox, oy, alpha, tx, ty; } cui_xform;
+/* lift: how many pixels higher it is drawn than it is hit tested, see cui_node */
+typedef struct cui_xform { float scale, ox, oy, alpha, lift; } cui_xform;
 
 enum { CUI__MAX_SCROLL_BLITS = 4 };
 #define CUI__SCROLLBAR_ZONE 12.0f
@@ -230,6 +231,7 @@ typedef struct cui_draw_list {
     cui_draw_cmd *cmd; int cmd_count, cmd_cap;
     cui_scroll_blit scroll_blits[CUI__MAX_SCROLL_BLITS]; int scroll_blit_count;
     cui_rect clip_stack[64]; int clip_depth;
+    cui_rect hit_clip_stack[64];   /* the same clips where they rest, for what is hit tested: see lift in cui_node */
     int clip_overflow;   /* pushes past the stack's capacity: their pops must not pop a parent */
     cui_xform xform_stack[32]; int xform_depth;
     cui_texture cur_tex;
@@ -238,6 +240,7 @@ typedef struct cui_draw_list {
 void cui__draw_reset(cui_ctx *ui);
 int cui__draw_split(cui_ctx *ui);
 void cui__push_xform(cui_ctx *ui, float scale, float ox, float oy, float alpha, float tx, float ty);
+void cui__push_lift(cui_ctx *ui, float lift);
 void cui__pop_xform(cui_ctx *ui);
 void cui__draw_glyph_quad(cui_ctx *ui, float x0, float y0, float x1, float y1,
                           float u0, float v0, float u1, float v1, cui_color c);
@@ -363,6 +366,8 @@ typedef struct cui_node {
     float opacity;
     float scale;              /* transform around center, 1 = none */
     float tx, ty;             /* translation */
+    float lift;               /* drawn this much higher, with its children, but hit tested where it rests:
+                               * a hover that lifts a node must not move it away from the pointer */
     float move_x, move_y;     /* moves the node from where its parent placed it; unlike tx and ty, its rectangle and its children's move too */
 
     /* custom paint */
@@ -442,6 +447,7 @@ int cui__float_begin(cui_ctx *ui, cui_id id, int z, cui_id anchor, int placement
 void cui__float_end(cui_ctx *ui);
 int cui__absolute(cui_ctx *ui, cui_id id, float x, float y, float w, float h);
 cui_rect cui__xform_rect(cui_ctx *ui, cui_rect r);
+cui_rect cui__paint_visible(cui_ctx *ui, cui_rect r);
 void cui__paint_add_hit(cui_ctx *ui, cui_id id, cui_rect r, uint32_t flags);
 /* From a paint callback: the wheel over r (inside the current clip) goes to id, ahead of any scroll area under it. */
 void cui__paint_wheel_hit(cui_ctx *ui, cui_id id, cui_rect r);

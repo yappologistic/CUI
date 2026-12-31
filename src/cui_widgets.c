@@ -638,7 +638,7 @@ bool cui_card_begin(cui_ctx *ui, const cui_card_opts *o) {
         r = cui__interact(ui, id, CUI_IF_FOCUSABLE);
         st = cui_state(ui, id, sizeof *st);
         cui__tween(ui, &st->hover, r.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
-        cui__spring(ui, &st->lift, r.hovered ? -2.0f : 0.0f, CUI_SPRING_SMOOTH);
+        cui__spring(ui, &st->lift, r.hovered ? 2.0f : 0.0f, CUI_SPRING_SMOOTH);
         hover = st->hover;
         clicked = r.clicked;
     }
@@ -666,7 +666,7 @@ bool cui_card_begin(cui_ctx *ui, const cui_card_opts *o) {
     if (o->hoverable) {
         n->elevation = CUI_ELEVATION_RAISED;
         n->elevation_alpha = hover;
-        n->ty = st->lift.x;
+        n->lift = st->lift.x;
         cui__mark_interactive(ui, i, CUI_IF_FOCUSABLE);
         if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
     }

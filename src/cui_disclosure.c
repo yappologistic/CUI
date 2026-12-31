@@ -707,12 +707,7 @@ static void cui__paint_veil(cui_ctx *ui, cui_node *n, void *data) {
     cui__veil_paint *p = data;
     cui_rect r = n->rect;
     if (p->q < 1 && r.w > 0 && r.h > 0) {
-        if (p->catch_clicks) {
-            cui_rect clip = ui->dl.clip_stack[ui->dl.clip_depth - 1];
-            float s = ui->scale;
-            cui_rect cp = { clip.x / s, clip.y / s, clip.w / s, clip.h / s };
-            cui__paint_add_hit(ui, p->id, cui__rect_intersect(cui__xform_rect(ui, r), cp), CUI_NF_INTERACTIVE | CUI_NF_FOCUSABLE);
-        }
+        if (p->catch_clicks) cui__paint_add_hit(ui, p->id, cui__paint_visible(ui, r), CUI_NF_INTERACTIVE | CUI_NF_FOCUSABLE);
         cui__dither d;
         memset(&d, 0, sizeof d);
         d.origin = (cui_vec2){ r.x, r.y };

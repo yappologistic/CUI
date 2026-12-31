@@ -336,11 +336,7 @@ static void cui__paint_scrollable_edit(cui_ctx *ui, cui_node *n, void *data) {
     uint32_t wheel = p->scroll_y > 0.5f ? CUI_HIT_WHEEL_UP : 0;
     if (bottom - p->scroll_y > 0.5f) wheel |= CUI_HIT_WHEEL_DOWN;
     if (wheel) {
-        const cui_rect clip = ui->dl.clip_stack[ui->dl.clip_depth - 1];
-        const float s = ui->scale;
-        const cui_rect visible = { clip.x / s, clip.y / s, clip.w / s, clip.h / s };
-        const cui_rect field = cui__xform_rect(ui, ui->nodes[n->parent].rect);
-        cui__paint_add_hit(ui, n->id, cui__rect_intersect(field, visible), wheel);
+        cui__paint_add_hit(ui, n->id, cui__paint_visible(ui, ui->nodes[n->parent].rect), wheel);
     }
 }
 
