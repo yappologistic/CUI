@@ -11383,6 +11383,53 @@ static void test_node_editor_plain(void) {
     }
 }
 
+typedef struct { bool hoverable, muted; int clicks; cui_id id; } card_focus_app;
+static void build_card_focus(cui_ctx *ui, void *user) {
+    card_focus_app *a = user;
+    cui_column(ui, .pad = 40, .width = CUI_FILL, .height = CUI_FILL, .bg = PLAIN_BACKDROP) {
+        a->id = cui_make_id(ui, "card");
+        if (cui_card_begin(ui, &(cui_card_opts){ .id = "card", .width = CUI_PX(200), .height = CUI_PX(80), .hoverable = a->hoverable, .muted = a->muted })) a->clicks++;
+        cui_text(ui, "Project");
+        cui_card_end(ui);
+    }
+}
+
+/** How many of the card's four sides have the ring, 3 out from the edge and 2 wide. */
+static int card_ring_sides(cui_ctx *ui, cui_rect r) {
+    cui_vec2 c = center(r);
+    return !shows_backdrop(ui, r.x - 2, c.y) + !shows_backdrop(ui, r.x + r.w + 1, c.y) +
+           !shows_backdrop(ui, c.x, r.y - 2) + !shows_backdrop(ui, c.x, r.y + r.h + 1);
+}
+
+static void test_card_focus_ring(void) {
+    printf("card: a hoverable card shows the keyboard focus\n");
+    for (int muted = 0; muted < 2; muted++) {
+        cui_ctx *ui = new_ctx();
+        card_focus_app a = { .hoverable = true, .muted = muted != 0 };
+        run(ui, build_card_focus, &a, 3);
+        cui_rect r = cui_get_rect(ui, a.id);
+        CHECK(r.w == 200 && card_ring_sides(ui, r) == 0);
+        key(ui, build_card_focus, &a, CUI_KEY_TAB, 0);
+        run(ui, build_card_focus, &a, 2);
+        CHECK(cui_focus_visible(ui, a.id) && card_ring_sides(ui, r) == 4);
+        key(ui, build_card_focus, &a, CUI_KEY_ENTER, 0);
+        CHECK(a.clicks == 1);
+
+        /* the pointer needs no ring */
+        click_at(ui, build_card_focus, &a, r.x + 20, r.y + 20);
+        cui_input_mouse_move(ui, 700, 500);
+        run(ui, build_card_focus, &a, 60);
+        CHECK(a.clicks == 2 && card_ring_sides(ui, r) == 0);
+
+        /* a card that is not hoverable takes no focus */
+        a.hoverable = false;
+        key(ui, build_card_focus, &a, CUI_KEY_TAB, 0);
+        run(ui, build_card_focus, &a, 2);
+        CHECK(card_ring_sides(ui, r) == 0);
+        cui_destroy(ui);
+    }
+}
+
 static void test_node_editor(void) {
     printf("node editor: select, drag, links, detach, zoom, hosted controls, delete, marquee\n");
     cui_ctx *ui = new_ctx();
@@ -21978,6 +22025,7 @@ int main(void) {
     test_stepper_width_isolation();
     test_pagination_unnamed_width();
     test_navigation_focus_visible();
+    test_card_focus_ring();
     test_ai();
     test_system_cjk_fallback();
     test_text_capacity();

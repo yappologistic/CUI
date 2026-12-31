@@ -96,6 +96,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - Syntax highlighting: `/*/` now starts a block comment instead of immediately closing it ([#348](https://github.com/yappologistic/CUI/pull/348)).
 - Diff viewer: with a `language`, the lines of a block comment that begin with a space are drawn. They were empty. Code block: text after a tab in a comment and text after the 256th word of a line are drawn too ([#348](https://github.com/yappologistic/CUI/pull/348)).
 - Code editor: an undo or redo to a text that no longer fits in `cap` is refused and reported in `refused`. It was cut off before ([#244](https://github.com/yappologistic/CUI/pull/244)).
+- Card: a hoverable card shows the focus ring when Tab reaches it, as buttons do ([#391](https://github.com/yappologistic/CUI/pull/391), [#390](https://github.com/yappologistic/CUI/issues/390)).
 - Command palette: an open menu or popover closes when the palette opens, instead of taking the arrow keys, Enter and Esc as well ([#368](https://github.com/yappologistic/CUI/pull/368)).
 - Software renderer: an image that shows a texture past its edge (coordinates outside 0 to 1) is painted again when that texture changes; an incremental frame kept the old pixels ([#356](https://github.com/yappologistic/CUI/pull/356)).
 

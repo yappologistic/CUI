@@ -668,6 +668,7 @@ bool cui_card_begin(cui_ctx *ui, const cui_card_opts *o) {
         n->elevation_alpha = hover;
         n->ty = st->lift.x;
         cui__mark_interactive(ui, i, CUI_IF_FOCUSABLE);
+        cui__focus_ring(ui, i, r.focus_visible ? 1.0f : 0.0f);
         if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
     }
     cui__open(ui, i);
