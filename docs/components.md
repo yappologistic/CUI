@@ -215,7 +215,7 @@ You own the buffer; CUI never writes past `cap`. Returns flags: `CUI_CHANGED`, `
 | `badge`, `badge_tone` | Small tinted badge at the trailing edge of the field (after `suffix`, before trailing action buttons), colored by `badge_tone` (`CUI_TONE_NEUTRAL` by default); `NULL` or empty omits it. Also works on `cui_search` and `cui_textarea` |
 | `autofocus`, `read_only`, `disabled`, `size`, `width` | |
 
-Editing: click to place the caret, drag or Shift+arrows to select, double click selects a word, triple click selects everything. Ctrl (Option on macOS) with arrows or Backspace moves or deletes by word. Home/End, Ctrl+A, cut, copy, paste, undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y; Cmd on macOS). Esc clears the selection, then leaves the field. Full UTF-8.
+Editing: click to place the caret, drag or Shift+arrows to select, double click selects a word, triple click selects everything. Ctrl (Option on macOS) with arrows or Backspace moves or deletes by word. Home and End go to the ends of the line, as Cmd with Left and Right does on macOS. Ctrl+A, cut, copy, paste, undo and redo (Ctrl+Z, Ctrl+Shift+Z or Ctrl+Y; Cmd on macOS). Esc clears the selection, then leaves the field. Full UTF-8.
 
 With `CUI_TEXT_SHAPING=ON`, a field holding right-to-left or mixed text (Persian, Arabic, Hebrew) edits it by reading order: the text starts at the right edge, Left and Right follow the reading direction, the caret steps over a letter with its marks and joiners, and a selection across a change of direction is drawn as one box per run. Masked passwords keep the plain path. See [Optional Arabic-script text shaping](integration.md#optional-arabic-script-text-shaping) for what is covered.
 
