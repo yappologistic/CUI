@@ -494,7 +494,25 @@ bool cui_rating(cui_ctx *ui, const char *id_str, int *value, int max) {
 /* Chips                                                                    */
 /* ------------------------------------------------------------------------ */
 
-typedef struct { float hover, sel, focus; cui_spring press; } cui__chip_state;
+/* mark: the room for the icon, 0 closed to 1 open; checked: what it shows is the check */
+typedef struct { float hover, sel, focus; cui_spring press, mark; bool checked; } cui__chip_state;
+
+/** The check, or the chip's own icon. A chip without an icon opens the room for the check little by
+ * little and closes it again, so neither the chip nor what comes after it jumps. */
+static void cui__chip_mark(cui_ctx *ui, float open, const char *icon, bool sel, cui_color fg) {
+    if (open <= 0) return;
+    bool check = sel || !icon;   /* without an icon the check stays while its room closes */
+    if (check) icon = CUI_ICON_CHECK;
+    float w = ceilf(cui__text_width(ui, CUI_FONT_ICONS, 14, icon, (int)strlen(icon), false) * 4) / 4;   /* as the layout measures text */
+    int room = cui__leaf(ui, 0, CUI_PX(w * open), CUI_PX(14));
+    cui_node *n = &ui->nodes[room];
+    n->dir = CUI_STACK; n->align = CUI_ALIGN_CENTER; n->justify = CUI_JUSTIFY_CENTER;
+    n->self_align = CUI_ALIGN_CENTER;
+    n->opacity = open; n->scale = open;
+    cui__open(ui, room);
+    cui__icon_node(ui, icon, 14, check ? fg : CUI_C(ui, TEXT_SECONDARY));
+    cui__close(ui);
+}
 
 bool cui_chip_ex(cui_ctx *ui, const char *label, bool *selected, const cui_chip_opts *o) {
     cui_chip_opts d;
@@ -512,11 +530,16 @@ bool cui_chip_ex(cui_ctx *ui, const char *label, bool *selected, const cui_chip_
     cui__tween(ui, &st->hover, r.hovered ? 1.0f : 0.0f, CUI__T_HOVER);
     cui__tween(ui, &st->sel, sel ? 1.0f : 0.0f, CUI__T_STATE);
     cui__tween(ui, &st->focus, r.focus_visible ? 1.0f : 0.0f, CUI__T_FOCUS);
-    if (st->press.x == 0 && st->press.v == 0) st->press.x = 1;
+    float mark = sel || o->icon ? 1.0f : 0.0f;
+    if (st->press.x == 0 && st->press.v == 0) { st->press.x = 1; st->mark.x = mark; }   /* new: nothing to open yet */
     cui__spring(ui, &st->press, r.pressed ? CUI__PRESS : 1.0f, CUI_SPRING_SNAPPY);
+    if (mark > 0) st->checked = sel;
+    else if (!st->checked) st->mark = (cui_spring){ 0 };   /* the app took the chip's own icon away: only a check closes its room */
+    cui__spring(ui, &st->mark, mark, CUI__SPRING_EXPAND);
+    float open = CUI_CLAMP(st->mark.x, 0, 1);
     int i = cui__node_new(ui, id);
     cui_node *n = &ui->nodes[i];
-    n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 6;
+    n->dir = CUI_ROW; n->align = CUI_ALIGN_CENTER; n->gap = 6 * open;
     n->h = CUI_PX(30); n->pad[1] = n->pad[3] = 12;
     n->radius = CUI_CORNERS(15);
     n->self_align = CUI__ALIGN_NOSTRETCH;
@@ -530,8 +553,7 @@ bool cui_chip_ex(cui_ctx *ui, const char *label, bool *selected, const cui_chip_
     if (r.hovered) cui__set_cursor(ui, CUI_CURSOR_HAND);
     cui__open(ui, i);
     cui_color fg = cui_mix(CUI_C(ui, FOREGROUND), CUI_C(ui, ACCENT_STRONG), st->sel);
-    if (sel) cui__icon_node(ui, CUI_ICON_CHECK, 14, fg);
-    else if (o->icon) cui__icon_node(ui, o->icon, 14, CUI_C(ui, TEXT_SECONDARY));
+    cui__chip_mark(ui, open, o->icon, sel, fg);
     cui__label_text(ui, label, CUI_FONT_MEDIUM, cui__fs(ui, ui->theme.text_sm + 0.5f), fg);
     cui__close(ui);
     ui->last_id = id;

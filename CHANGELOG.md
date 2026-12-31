@@ -98,6 +98,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 - Code editor: an undo or redo to a text that no longer fits in `cap` is refused and reported in `refused`. It was cut off before ([#244](https://github.com/yappologistic/CUI/pull/244)).
 - Command palette: an open menu or popover closes when the palette opens, instead of taking the arrow keys, Enter and Esc as well ([#368](https://github.com/yappologistic/CUI/pull/368)).
 - Software renderer: an image that shows a texture past its edge (coordinates outside 0 to 1) is painted again when that texture changes; an incremental frame kept the old pixels ([#356](https://github.com/yappologistic/CUI/pull/356)).
+- Chip: selecting or deselecting one opens and closes the room for its check smoothly, and the chips after it glide along. They jumped before ([#387](https://github.com/yappologistic/CUI/pull/387), [#386](https://github.com/yappologistic/CUI/issues/386)).
 
 ## 2026-12-24 · 1.6: a board, fullscreen windows and native Wayland
 

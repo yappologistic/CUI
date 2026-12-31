@@ -750,6 +750,78 @@ static void test_nav_highlight(void) {
     cui_destroy(ui);
 }
 
+/* Chips: the room for the check opens and closes in steps, so the chips after it glide. */
+typedef struct { bool on[2]; const char *icon; cui_id id[2]; } chips_ctx;
+static void build_chips(cui_ctx *ui, void *u) {
+    chips_ctx *c = u;
+    static const char *const names[] = { "Design", "Sales" };
+    cui_row(ui, .pad = 20, .gap = 8, .wrap = true) {
+        for (int k = 0; k < 2; k++) {
+            cui_chip(ui, names[k], &c->on[k], .icon = c->icon);
+            c->id[k] = cui_last_id(ui);
+        }
+    }
+}
+/** Click the first chip and return how far the second one moved, and its longest way in one frame. */
+static float chip_glide(cui_ctx *ui, chips_ctx *c, float *step) {
+    float from = rect_of(ui, c->id[1]).x, last = from;
+    cui_vec2 p = center(rect_of(ui, c->id[0]));
+    *step = 0;
+    click_at(ui, build_chips, c, p.x, p.y);
+    for (int f = 0; f < 60; f++) {
+        float x = rect_of(ui, c->id[1]).x;
+        *step = fmaxf(*step, fabsf(x - last));
+        last = x;
+        run(ui, build_chips, c, 1);
+    }
+    return last - from;
+}
+static void test_chip_mark(void) {
+    printf("chips: the check opens and closes its room without a jump\n");
+    float step;
+    cui_ctx *ui = new_ctx();
+    cui_set_reduced_motion(ui, false);
+    chips_ctx c = { .on = { false, true } };
+    run(ui, build_chips, &c, 60);
+    float off = rect_of(ui, c.id[0]).w;
+    float way = chip_glide(ui, &c, &step);
+    CHECK(c.on[0] && way > 15 && step < way * 0.3f);
+    CHECK(fabsf(rect_of(ui, c.id[0]).w - off - way) < 0.01f);
+    CHECK(fabsf(chip_glide(ui, &c, &step) + way) < 0.01f);
+    CHECK(!c.on[0] && step < way * 0.3f);
+    CHECK(!cui_needs_redraw(ui));
+    /* one that appears selected has its room from the start */
+    cui_begin_frame(ui, 1.0f / 60.0f);
+    bool on = true;
+    cui_chip(ui, "Late", &on);
+    cui_id late = cui_last_id(ui);
+    cui_end_frame(ui);
+    float w = rect_of(ui, late).w;
+    for (int f = 0; f < 30; f++) { cui_begin_frame(ui, 1.0f / 60.0f); cui_chip(ui, "Late", &on); cui_end_frame(ui); }
+    CHECK(fabsf(rect_of(ui, late).w - w) < 0.01f);
+    cui_destroy(ui);
+    /* the check takes the place of an icon: nothing moves */
+    ui = new_ctx();
+    cui_set_reduced_motion(ui, false);
+    chips_ctx icons = { .icon = CUI_ICON_TAG };
+    run(ui, build_chips, &icons, 60);
+    CHECK(fabsf(chip_glide(ui, &icons, &step)) < 0.01f && step < 0.01f && icons.on[0]);
+    /* an icon that the app takes away goes at once: no check in the room it leaves, as the chip is not selected */
+    icons.on[0] = false;
+    run(ui, build_chips, &icons, 60);
+    icons.icon = NULL;
+    run(ui, build_chips, &icons, 1);
+    CHECK(fabsf(rect_of(ui, icons.id[0]).w - off) < 0.01f);
+    cui_destroy(ui);
+    /* reduced motion: at once */
+    ui = new_ctx();
+    chips_ctx still = { 0 };
+    run(ui, build_chips, &still, 4);
+    way = chip_glide(ui, &still, &step);
+    CHECK(way > 15 && step == way);
+    cui_destroy(ui);
+}
+
 /* A click focuses without a ring; the next key shows the ring and acts on
  * that control, unless an open popup above it owns the keyboard. */
 typedef struct { int clicks, sel; cui_id button, select; } ck_ctx;
@@ -21746,6 +21818,7 @@ int main(void) {
     test_keyboard_nav();
     test_copy_button_focus();
     test_nav_highlight();
+    test_chip_mark();
     test_clipboard_api();
     test_clip_stack_overflow();
     test_disabled_scope_overflow();
