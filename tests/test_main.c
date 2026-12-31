@@ -2897,12 +2897,16 @@ static void test_range_slider_context_menu(void) {
     cui_destroy(ui);
 }
 
-typedef struct { float w; cui_rect area; } wide_menu_ctx;
+typedef struct { float w; cui_rect area; bool shown; } wide_menu_ctx;
 static void build_wide_menu(cui_ctx *ui, void *user) {
     wide_menu_ctx *c = user;
     cui_button(ui, "Area", .width = CUI_PX(c->w));
     c->area = cui_last_rect(ui);
-    cui_context_menu(ui, "menu") cui_menu_item(ui, "Copy");
+    c->shown = false;
+    cui_context_menu(ui, "menu") {
+        c->shown = true;
+        cui_menu_item(ui, "Copy");
+    }
 }
 
 /** A context menu opens at the pointer, as wide as its items, whatever was clicked. */
@@ -2911,7 +2915,7 @@ static void test_context_menu_width(void) {
     float w[2];
     for (int k = 0; k < 2; k++) {
         cui_ctx *ui = new_ctx();
-        wide_menu_ctx c = { k ? 600.0f : 100.0f, { 0 } };
+        wide_menu_ctx c = { k ? 600.0f : 100.0f, { 0 }, false };
         run(ui, build_wide_menu, &c, 3);
         cui_input_mouse_move(ui, c.area.x + 50, c.area.y + c.area.h / 2);
         run(ui, build_wide_menu, &c, 1);
@@ -2924,6 +2928,30 @@ static void test_context_menu_width(void) {
     }
     CHECK(w[0] > 100);
     CHECK_NEAR(w[1], w[0], 0.5);
+}
+
+/** A click on the component of an open context menu closes it, and a right click there moves it to the pointer. */
+static void test_context_menu_click_on_component(void) {
+    printf("context menu: a click on its component closes it\n");
+    cui_ctx *ui = new_ctx();
+    wide_menu_ctx c = { 600, { 0 }, false };
+    run(ui, build_wide_menu, &c, 3);
+    cui_id menu = cui_make_id(ui, "menu") ^ 0xC7Cu;
+    float x = 0;
+    for (int k = 0; k < 3; k++) {
+        cui_mouse_button button = k < 2 ? CUI_MOUSE_RIGHT : CUI_MOUSE_LEFT;
+        /* left of the menu that is open, still on the component */
+        cui_input_mouse_move(ui, c.area.x + 300 - 100 * (float)k, c.area.y + c.area.h / 2);
+        run(ui, build_wide_menu, &c, 1);
+        cui_input_mouse_button(ui, button, true);
+        run(ui, build_wide_menu, &c, 1);
+        cui_input_mouse_button(ui, button, false);
+        run(ui, build_wide_menu, &c, 60);
+        CHECK(c.shown == (k < 2));
+        if (k == 1) CHECK_NEAR(rect_of(ui, menu).x, x - 100, 0.5);
+        x = rect_of(ui, menu).x;
+    }
+    cui_destroy(ui);
 }
 
 /** Draw the scrub alone to drive its native edit-and-commit path. */
@@ -21785,6 +21813,7 @@ int main(void) {
     test_range_slider_keyboard();
     test_range_slider_context_menu();
     test_context_menu_width();
+    test_context_menu_click_on_component();
     test_swipe();
     test_scroll_swipe();
     test_swipe_fingers();
