@@ -949,7 +949,9 @@ int cui__grab_edges(cui_rect r, float x, float y, float in, float out);
 void cui__draw_dashed_rrect(cui_ctx *ui, cui_rect r, float rad, cui_color c, float th, float dash, float gap);
 typedef struct {
     int highlight, item_count, prev_item_count;
+    int left;                  /* the row that was highlighted when the pointer left the menu, or -1: the keys go on from it */
     bool keyboard;             /* the keys moved the highlight last, not the pointer */
+    bool pointer_in;           /* the pointer was over the menu, or over a popup opened from it, in the last frame */
     bool reveal;               /* scroll to the highlighted row, in this frame and the next */
     uint64_t reveal_frame;
 } cui__menu_nav;

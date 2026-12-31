@@ -7758,6 +7758,52 @@ static void test_menu(void) {
     cui_destroy(ui);
 }
 
+/** The highlight of the pointer goes when the pointer leaves the menu; that of the keys stays. */
+static void test_menu_pointer_leaves(void) {
+    printf("overlays: a menu row lets go of the highlight when the pointer leaves the menu\n");
+    cui_ctx *ui = new_ctx();
+    menu_ctx m = { 0, 0 };
+    run(ui, build_menu, &m, 2);
+    cui_rect tr = rect_of(ui, m.trigger);
+    float x = tr.x + 40, second = tr.y + tr.h + 6 + 6 + 32 + 16;
+    click_at(ui, build_menu, &m, tr.x + 10, tr.y + 10);
+    cui_input_mouse_move(ui, 700, 550);
+    run(ui, build_menu, &m, 60);
+    uint32_t none = frame_hash(ui);
+    cui_input_mouse_move(ui, x, second);
+    run(ui, build_menu, &m, 60);
+    CHECK(frame_hash(ui) != none);
+    cui_input_mouse_move(ui, 700, 550);
+    run(ui, build_menu, &m, 60);
+    CHECK(frame_hash(ui) == none);
+    key(ui, build_menu, &m, CUI_KEY_ENTER, 0);
+    CHECK(m.chosen == 0);
+
+    /* the keys take over from the pointer: the row they reach stays when it leaves */
+    cui_input_mouse_move(ui, x, second - 32);
+    run(ui, build_menu, &m, 2);
+    key(ui, build_menu, &m, CUI_KEY_DOWN, 0);
+    cui_input_mouse_move(ui, 700, 550);
+    run(ui, build_menu, &m, 2);
+    key(ui, build_menu, &m, CUI_KEY_ENTER, 0);
+    CHECK(m.chosen == 2);
+
+    /* the pointer leaves the first row, then crosses the padding above it: the keys still go on from that row */
+    m.chosen = 0;
+    run(ui, build_menu, &m, 60);
+    click_at(ui, build_menu, &m, tr.x + 10, tr.y + 10);
+    run(ui, build_menu, &m, 2);
+    const float ys[] = { second - 32, 550, tr.y + tr.h + 6 + 3, 550 };
+    for (int k = 0; k < 4; k++) {
+        cui_input_mouse_move(ui, x, ys[k]);
+        run(ui, build_menu, &m, 2);
+    }
+    key(ui, build_menu, &m, CUI_KEY_DOWN, 0);
+    key(ui, build_menu, &m, CUI_KEY_ENTER, 0);
+    CHECK(m.chosen == 2);
+    cui_destroy(ui);
+}
+
 typedef struct { int count, chosen; cui_id trigger; } menu_scroll_ctx;
 
 static void build_menu_scroll(cui_ctx *ui, void *u) {
@@ -8052,6 +8098,34 @@ static void test_menu_wheel_cancels_reveal(void) {
     run(ui, build_menu_scroll, &m, 2);
     CHECK_NEAR(rect_of(ui, menu_scroll_item(ui, 1)).y, row_before.y - 88, 0.6f);
     cui_destroy(ui);
+}
+
+/** The keys begin at the chosen row of a list, or go on from the row that the pointer was on when it left. */
+static void test_select_pointer_leaves(void) {
+    printf("overlays: the keys begin at the chosen row of a list, or where the pointer left it\n");
+    for (int over = 0; over < 2; over++) {
+        cui_ctx *ui = new_ctx();
+        select_scroll_ctx s = { .count = 8, .index = 4 };
+        for (int k = 0; k < s.count; k++) {
+            snprintf(s.labels[k], sizeof s.labels[k], "Option %03d", k);
+            s.items[k] = s.labels[k];
+        }
+        run(ui, build_select_scroll, &s, 2);
+        cui_rect tr = rect_of(ui, s.trigger);
+        click_at(ui, build_select_scroll, &s, tr.x + 10, tr.y + 10);
+        run_until_idle(ui, build_select_scroll, &s);
+        if (over) {
+            cui_vec2 c = center(rect_of(ui, select_row_id(ui, &s, 2)));
+            cui_input_mouse_move(ui, c.x, c.y);
+            run(ui, build_select_scroll, &s, 2);
+        }
+        cui_input_mouse_move(ui, 790, 590);
+        run(ui, build_select_scroll, &s, 2);
+        key(ui, build_select_scroll, &s, CUI_KEY_DOWN, 0);
+        key(ui, build_select_scroll, &s, CUI_KEY_ENTER, 0);
+        CHECK(s.index == (over ? 3 : 5));
+        cui_destroy(ui);
+    }
 }
 
 static void test_select_keyboard_reveal(void) {
@@ -21990,11 +22064,13 @@ int main(void) {
     test_dialog_moved_contents();
     test_dialog_dragged_paint();
     test_menu();
+    test_menu_pointer_leaves();
     test_menu_scroll();
     test_select_scroll();
     test_menu_reveal_after_resize();
     test_menu_reveal_on_open();
     test_menu_wheel_cancels_reveal();
+    test_select_pointer_leaves();
     test_select_keyboard_reveal();
     test_multi_select_keyboard_reveal();
     test_select_scope_balance();

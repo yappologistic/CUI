@@ -36,6 +36,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Menus, selects and the menu bar: a row that the pointer highlighted lets go of the highlight when the pointer leaves the menu. It stayed, and Enter chose it. A row that the arrow keys reached stays highlighted ([#381](https://github.com/yappologistic/CUI/issues/381)).
 - Text area: Enter at the end of the text moves the caret down one line. It went down two, and back up one with the next letter. The chat composer grew by two lines in the same way ([#365](https://github.com/yappologistic/CUI/pull/365)).
 - Tooltip: a button shows none while the menu or popover that it opened is open ([#366](https://github.com/yappologistic/CUI/pull/366)).
 - Spotlight card: the light under the pointer stays inside the rounded corners, and the lit edge fades out smoothly instead of in steps ([#363](https://github.com/yappologistic/CUI/pull/363)).
