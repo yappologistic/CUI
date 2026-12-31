@@ -1446,6 +1446,8 @@ int cui_split_bar_ex(cui_ctx *ui, const char *id_str, const cui_viz_item *items_
 
 #define CUI__BL_ROW 34.0f
 #define CUI__BL_GAP 6.0f
+#define CUI__BL_OUT_X 6.0f   /* how far the highlight of a row reaches past it */
+#define CUI__BL_OUT_Y 2.0f
 
 typedef struct { cui_spring y, w; float hover; bool init; } cui__bl_item_state;
 typedef struct { const char *label; const char *value; float y, w, hover; cui_color c; } cui__bl_row;
@@ -1456,13 +1458,20 @@ static void cui__paint_bar_list(cui_ctx *ui, cui_node *n, void *data) {
     cui_rect r = n->rect;
     float fs = cui__fs(ui, ui->theme.text_sm);
     float bw = r.w - p->vw - 16;
-    cui_push_clip(ui, r);
+    /* the highlight reaches past its row, so it gets room around the list */
+    cui_push_clip(ui, (cui_rect){ r.x - CUI__BL_OUT_X, r.y - CUI__BL_OUT_Y, r.w + 2 * CUI__BL_OUT_X, r.h + 2 * CUI__BL_OUT_Y });
+    for (int k = 0; k < p->n; k++) {
+        cui__bl_row *row = &p->rows[k];
+        float y = r.y + row->y;
+        if (row->hover > 0.01f) cui_draw_rect(ui, (cui_rect){ r.x - CUI__BL_OUT_X, y - CUI__BL_OUT_Y, r.w + 2 * CUI__BL_OUT_X, CUI__BL_ROW + 2 * CUI__BL_OUT_Y }, CUI_CORNERS(10), cui_alpha(CUI_C(ui, HOVER), row->hover));
+    }
+    cui_pop_clip(ui);
+    cui_push_clip(ui, r);   /* hides the rows that slide out below */
     for (int k = 0; k < p->n; k++) {
         cui__bl_row *row = &p->rows[k];
         float y = r.y + row->y;
         cui_rect bar = { r.x, y, CUI_MAX(row->w * bw, 4.0f), CUI__BL_ROW };
         cui_color fill = cui_alpha(row->c, (ui->mode == CUI_THEME_DARK ? 0.26f : 0.16f) + 0.1f * row->hover);
-        if (row->hover > 0.01f) cui_draw_rect(ui, (cui_rect){ r.x - 6, y - 2, r.w + 12, CUI__BL_ROW + 4 }, CUI_CORNERS(10), cui_alpha(CUI_C(ui, HOVER), row->hover));
         cui_draw_rect(ui, bar, CUI_CORNERS(8), fill);
         cui_push_clip(ui, (cui_rect){ r.x, y, bw, CUI__BL_ROW });
         cui__draw_text_at(ui, CUI_FONT_MEDIUM, fs, r.x + 12, y + CUI__BL_ROW * 0.5f, CUI__AT_LEFT, CUI_C(ui, FOREGROUND), row->label, false);

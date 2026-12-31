@@ -1997,7 +1997,7 @@ static const cui_viz_item rings[] = { { "Move", 0.82f }, { "Exercise", 1.24f }, 
 cui_activity_rings(ui, "rings", rings, 3, .size = 180, .legend = true);
 ```
 
-Bar list rows are keyed by their label: when the values change, the bars grow or shrink and the rows slide to their new rank. `max_rows` keeps the top few. Ring values are fractions of a goal; past 1 a ring keeps winding, with a shadow under its tip so the overlap reads. `legend` lists each ring's name and share beside it, outer ring first, and hovering a row picks out its ring; without it, `center` and `caption` put a single figure in the middle.
+Bar list rows are keyed by their label: when the values change, the bars grow or shrink and the rows slide to their new rank. `max_rows` keeps the top few. The row under the pointer gets a rounded highlight that reaches 6 past the list at the sides and 2 above and below, so leave that much room around a list in a box that clips. Ring values are fractions of a goal; past 1 a ring keeps winding, with a shadow under its tip so the overlap reads. `legend` lists each ring's name and share beside it, outer ring first, and hovering a row picks out its ring; without it, `center` and `caption` put a single figure in the middle.
 
 ### Scatter and bubble
 

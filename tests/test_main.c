@@ -13958,6 +13958,59 @@ static void test_rings_center(void) {
     cui_destroy(ui);
 }
 
+typedef struct { int max_rows; cui_id id; float dev; } bar_list_app;
+static void build_bar_list(cui_ctx *ui, void *u) {
+    bar_list_app *a = u;
+    cui_viz_item items[] = { { "Forum", 34 }, { "GitHub", 19 }, { "DEV", 2 + a->dev } };
+    cui_column(ui, .pad = 40, .width = CUI_GROW(1), .height = CUI_GROW(1), .bg = PLAIN_BACKDROP) {
+        cui_bar_list(ui, "places", items, 3, .width = CUI_PX(300), .max_rows = a->max_rows);
+        a->id = cui_last_id(ui);
+    }
+}
+
+static void test_bar_list_highlight(void) {
+    printf("bar list: the highlight of a row is not cut off at the edges of the list\n");
+    cui_ctx *ui = new_ctx();
+    bar_list_app a = { 0 };
+    run(ui, build_bar_list, &a, 3);
+    cui_rect r = rect_of(ui, a.id);
+    CHECK(shows_backdrop(ui, r.x - 4, r.y + 17) && shows_backdrop(ui, r.x + r.w + 3, r.y + 17));
+    for (int k = 0; k < 3; k++) {
+        float y = r.y + k * 40.0f;
+        cui_input_mouse_move(ui, r.x + 100, y + 17);
+        run(ui, build_bar_list, &a, 3);
+        CHECK(!shows_backdrop(ui, r.x - 4, y + 17));
+        CHECK(!shows_backdrop(ui, r.x + r.w + 3, y + 17));
+        CHECK(!shows_backdrop(ui, r.x + 100, y - 1) && !shows_backdrop(ui, r.x + 100, y + 35));
+        /* its corners are round */
+        CHECK(shows_backdrop(ui, r.x - 6, y - 2) && shows_backdrop(ui, r.x + r.w + 5, y - 2));
+        CHECK(shows_backdrop(ui, r.x - 6, y + 35) && shows_backdrop(ui, r.x + r.w + 5, y + 35));
+    }
+
+    /* rows past `max_rows` slide out below, where the list still hides them */
+    cui_set_reduced_motion(ui, false);
+    cui_input_mouse_move(ui, 700, 500);
+    run(ui, build_bar_list, &a, 60);
+    a.max_rows = 1;
+    for (int i = 0; i < 60; i++) {
+        run(ui, build_bar_list, &a, 1);
+        r = rect_of(ui, a.id);
+        CHECK(shows_backdrop(ui, r.x + 2, r.y + r.h + 3) && shows_backdrop(ui, r.x + 2, r.y + r.h + 20));
+    }
+
+    /* the first row makes way for another one: its bar goes at the edge of the list, without
+     * showing where the highlight has room */
+    a.dev = 50;
+    int below = 0;
+    for (int i = 0; i < 60; i++) {
+        run(ui, build_bar_list, &a, 1);
+        r = rect_of(ui, a.id);
+        if (!shows_backdrop(ui, r.x + 20, r.y + r.h + 1)) below++;
+    }
+    CHECK(below == 0);
+    cui_destroy(ui);
+}
+
 /* pinch ----------------------------------------------------------------- */
 
 enum { PINCH_BOARD, PINCH_NODES, PINCH_GRAPH, PINCH_FLAME, PINCH_TRACE, PINCH_TIMELINE, PINCH_CANDLES, PINCH_VIEWER, PINCH_KINDS };
@@ -21958,6 +22011,7 @@ int main(void) {
     test_card_stack_hidden();
     test_viz();
     test_rings_center();
+    test_bar_list_highlight();
     test_pinch_components();
     test_pinch_routing();
     test_pinch_while_dragging();
