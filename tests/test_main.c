@@ -4992,6 +4992,86 @@ static void test_palette_over_menu(void) {
     }
 }
 
+typedef struct { int kind; bool open, before, after; } open_query_case;
+
+enum { OPEN_MENU, OPEN_POPOVER, OPEN_SELECT, OPEN_COLOR, OPEN_HOVER_CARD, OPEN_DIALOG, OPEN_SHEET, OPEN_PALETTE, OPEN_KINDS };
+
+/** One thing that opens, with the query for its kind before and after it. */
+static void build_open_query(cui_ctx *ui, void *user) {
+    open_query_case *c = user;
+    static const char *const items[] = { "One", "Two" };
+    int index = 0;
+    cui_color color = cui_oklch(0.6f, 0.2f, 290, 1);
+    cui_command command = { .title = "Settings" };
+    bool modal = c->kind >= OPEN_DIALOG;
+    CHECK(!(modal ? cui_popup_is_open(ui) : cui_modal_is_open(ui)));
+    c->before = modal ? cui_modal_is_open(ui) : cui_popup_is_open(ui);
+    switch (c->kind) {
+        case OPEN_MENU: cui_menu(ui, "Widget") cui_menu_item(ui, "One"); break;
+        case OPEN_POPOVER:
+            if (cui_button(ui, "Widget")) cui_popover_open(ui, "popover");
+            cui_popover(ui, "popover") cui_text(ui, "Text");
+            break;
+        case OPEN_SELECT: cui_select(ui, "Widget", items, 2, &index); break;
+        case OPEN_COLOR: cui_color_picker(ui, "Widget", &color); break;
+        case OPEN_HOVER_CARD:
+            cui_button(ui, "Widget");
+            c->open = false;
+            cui_hover_card(ui, "card") { c->open = true; cui_text(ui, "Text"); }
+            break;
+        case OPEN_DIALOG: cui_dialog(ui, "Dialog", &c->open) cui_text(ui, "Text"); break;
+        case OPEN_SHEET: cui_sheet(ui, "Sheet", &c->open) cui_text(ui, "Text"); break;
+        case OPEN_PALETTE: cui_command_palette(ui, &c->open, &command, 1); break;
+    }
+    c->after = modal ? cui_modal_is_open(ui) : cui_popup_is_open(ui);
+}
+
+/** The app can ask what is open anywhere in a frame, also in the one that closes it. */
+static void test_open_queries(void) {
+    printf("popups and modals: the app can ask whether one is open\n");
+    for (int kind = 0; kind < OPEN_KINDS; kind++) {
+        cui_ctx *ui = new_ctx();
+        open_query_case c = { .kind = kind };
+        run(ui, build_open_query, &c, 2);
+        CHECK(!c.before && !c.after);
+        if (kind == OPEN_HOVER_CARD) {
+            cui_input_mouse_move(ui, 20, 14);
+            run(ui, build_open_query, &c, 60);
+            CHECK(c.open && !c.before && !c.after);
+            cui_destroy(ui);
+            continue;
+        }
+        if (kind >= OPEN_DIALOG) c.open = true;
+        else click_at(ui, build_open_query, &c, 20, 14);
+        run(ui, build_open_query, &c, 2);
+        CHECK(c.before && c.after);
+        cui_input_key(ui, CUI_KEY_ESCAPE, true, 0);
+        cui_input_key(ui, CUI_KEY_ESCAPE, false, 0);
+        run(ui, build_open_query, &c, 1);
+        CHECK(c.before && c.after);   /* it closed in this frame */
+        CHECK(!cui_popup_is_open(ui));
+        run(ui, build_open_query, &c, kind >= OPEN_DIALOG ? 2 : 1);
+        CHECK(!c.before && !c.after);
+        cui_destroy(ui);
+    }
+}
+
+/** A popover that one frame's keys open and close was open in that frame. */
+static void test_open_query_within_frame(void) {
+    printf("popups: the query counts one that opens and closes in the same frame\n");
+    cui_ctx *ui = new_ctx();
+    open_query_case c = { .kind = OPEN_POPOVER };
+    run(ui, build_open_query, &c, 2);
+    key(ui, build_open_query, &c, CUI_KEY_TAB, 0);
+    cui_input_key(ui, CUI_KEY_SPACE, true, 0);
+    cui_input_key(ui, CUI_KEY_ESCAPE, true, 0);
+    run(ui, build_open_query, &c, 1);
+    CHECK(!c.before && c.after && !cui_popup_is_open(ui));
+    run(ui, build_open_query, &c, 1);
+    CHECK(!c.before && !c.after);
+    cui_destroy(ui);
+}
+
 typedef struct { bool open; int selected; char query[1100]; char after[1100]; char trace[1100 + 5]; } palette_query_case;   /* trace: "Open " and the query */
 
 /** Read the query first, then offer a command built from it, as an app adding "Open <query>" does. */
@@ -21856,6 +21936,8 @@ int main(void) {
     test_expandable_focus();
     test_palette_close();
     test_palette_over_menu();
+    test_open_queries();
+    test_open_query_within_frame();
     test_palette_query();
     test_confirm_popover_keyboard();
     test_checklist();

@@ -1462,6 +1462,7 @@ void cui_begin_frame(cui_ctx *ui, float dt) {
     { cui__focus_entry *t = ui->prev_focus_order; ui->prev_focus_order = ui->focus_order; ui->focus_order = t;
       int c = ui->prev_focus_cap; ui->prev_focus_cap = ui->focus_cap; ui->focus_cap = c;
       ui->prev_focus_count = ui->focus_count; ui->focus_count = 0; }
+    for (int i = 0; i < ui->popup_count; i++) ui->popups[i].open_in_frame = ui->popups[i].open;
     ui->prev_modal = ui->modal;
     ui->modal = (cui_modal_layer){0};
     ui->prev_active_focus_scope = ui->active_focus_scope;

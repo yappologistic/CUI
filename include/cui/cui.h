@@ -451,6 +451,14 @@ CUI_API bool cui_mouse_clicked(cui_ctx *ui, cui_mouse_button b);
  * typing as shortcuts). Safe to call at any point in a frame, including before
  * the focused text field is built. */
 CUI_API bool cui_wants_keyboard(cui_ctx *ui);
+/* What is open above the page, so that a shortcut of the app does not reach behind it. Both
+ * work anywhere in a frame, also before what is open is built, and are still true in the frame
+ * that closes it, whose key the app sees too. cui_popup_is_open: any menu, popover, or list or
+ * calendar of a control, also inside larger components; not a tooltip or a hover card.
+ * cui_modal_is_open: any dialog, sheet or command palette, from the first time it is built with
+ * its `open` set, so until then ask that flag. One that closes itself counts for one frame more. */
+CUI_API bool cui_popup_is_open(cui_ctx *ui);
+CUI_API bool cui_modal_is_open(cui_ctx *ui);
 CUI_API bool cui_wants_mouse(cui_ctx *ui);
 
 /* ------------------------------------------------------------------------ */

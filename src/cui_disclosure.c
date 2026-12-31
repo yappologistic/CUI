@@ -20,6 +20,7 @@ bool cui_hover_card_begin(cui_ctx *ui, const char *id_str, const cui_hover_card_
     cui_id anchor = ui->last_id;
     cui_popup *p = cui__popup_get(ui, pid, true);
     if (!p) return false;
+    p->passive = true;
     bool on_anchor = anchor && ui->hot == anchor;
     bool on_card = p->open && (ui->hot_layer == pid);
     if (!on_anchor) st->dismissed = false;

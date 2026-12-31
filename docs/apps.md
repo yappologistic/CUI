@@ -236,6 +236,15 @@ if (!cui_wants_keyboard(ui) && cui_shortcut(ui, CUI_MOD_PRIMARY, CUI_KEY_S)) sav
 
 `cui_wants_keyboard` answers the same anywhere in the frame function, also before the field that has the focus is built, so a shortcut checked at the top of the frame stays quiet while the user types.
 
+Keys such as Delete, Enter or a single letter also mean something to an open menu or dialog. `cui_popup_is_open` is true while any menu, popover, or list or calendar of a control is open, and `cui_modal_is_open` while a dialog, a sheet or the command palette is:
+
+```c
+bool behind = cui_popup_is_open(ui) || cui_modal_is_open(ui);
+if (!behind && !cui_wants_keyboard(ui) && cui_key_pressed(ui, CUI_KEY_DELETE)) delete_selected();
+```
+
+Both still say so in the frame that closes it, so the Enter that chose a menu item does not also run a shortcut. Tooltips and hover cards do not count. A dialog counts from the first time it is built with its `open` set: a shortcut that is checked above it in the frame should ask that flag too.
+
 To move the cursor into a field from a shortcut, such as `/` for search, pass the field's id to `cui_focus_id`. Any focusable control takes the focus when it is next built, in this frame or a later one, and `cui_focus_id(ui, 0)` clears the focus:
 
 ```c
