@@ -2926,6 +2926,50 @@ static void test_context_menu_width(void) {
     CHECK_NEAR(w[1], w[0], 0.5);
 }
 
+/** A button with a context menu that asks for a minimum width. */
+typedef struct { float min_width; bool plain; cui_rect area; } min_menu_ctx;
+
+static void build_min_menu(cui_ctx *ui, void *user) {
+    min_menu_ctx *c = user;
+    cui_button(ui, "Area", .width = CUI_PX(100));
+    c->area = cui_last_rect(ui);
+    if (c->plain) {
+        if (cui_context_menu_begin(ui, "menu")) {
+            cui_menu_item(ui, "Copy");
+            cui_context_menu_end(ui);
+        }
+    } else {
+        cui_context_menu(ui, "menu", .min_width = c->min_width) cui_menu_item(ui, "Copy");
+    }
+}
+
+/** Returns the width of the context menu after a right click. */
+static float min_menu_width(float min_width, bool plain) {
+    cui_ctx *ui = new_ctx();
+    min_menu_ctx c = { min_width, plain, { 0 } };
+    run(ui, build_min_menu, &c, 3);
+    cui_input_mouse_move(ui, c.area.x + 50, c.area.y + c.area.h / 2);
+    run(ui, build_min_menu, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, true);
+    run(ui, build_min_menu, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_RIGHT, false);
+    run(ui, build_min_menu, &c, 30);
+    float w = rect_of(ui, cui_make_id(ui, "menu") ^ 0xC7Cu).w;
+    cui_destroy(ui);
+    return w;
+}
+
+/** The minimum width of a context menu can be smaller or larger than the usual one, and its items always fit. */
+static void test_context_menu_min_width(void) {
+    printf("context menu: its minimum width\n");
+    CHECK_NEAR(min_menu_width(0, true), 180, 0.5);
+    CHECK_NEAR(min_menu_width(0, false), 180, 0.5);
+    CHECK_NEAR(min_menu_width(130, false), 130, 0.5);
+    CHECK_NEAR(min_menu_width(300, false), 300, 0.5);
+    float items = min_menu_width(1, false);
+    CHECK(items > 40 && items < 130);
+}
+
 /** Draw the scrub alone to drive its native edit-and-commit path. */
 static void build_scrub_commit(cui_ctx *ui, void *user) {
     cui_scrub(ui, "Level", user, 0, 100);
@@ -21785,6 +21829,7 @@ int main(void) {
     test_range_slider_keyboard();
     test_range_slider_context_menu();
     test_context_menu_width();
+    test_context_menu_min_width();
     test_swipe();
     test_scroll_swipe();
     test_swipe_fingers();

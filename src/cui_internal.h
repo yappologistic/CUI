@@ -551,6 +551,7 @@ typedef struct cui_popup {
     cui_rect anchor_rect;
     bool open;
     bool at_mouse;
+    float min_w;               /* of a menu, 0 = the usual one */
     cui_vec2 mouse;
     uint64_t opened_frame;
     int z;                     /* stacking order: later opens are on top */

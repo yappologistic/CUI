@@ -138,7 +138,7 @@ bool cui__popup_begin_ex(cui_ctx *ui, cui_id id, cui_id anchor, int placement, f
     n->flags |= CUI_NF_HIT_OPAQUE;
     if (width > 0) n->w = CUI_PX(width);
     else if (!p->at_mouse && anchor && cui__has_prev_rect(ui, anchor)) n->min_w = cui__prev_rect(ui, anchor).w;
-    n->min_w = CUI_MAX(n->min_w, menu ? 180.0f : 0.0f);
+    if (menu) n->min_w = CUI_MAX(n->min_w, p->min_w > 0 ? p->min_w : 180.0f);
     n->max_h = menu ? CUI_MAX(1.0f, ui->vh - 2.0f * CUI__FLOAT_MARGIN) : 420;
     n->opacity = t;
     n->scale = CUI__ENTER_SCALE + (1.0f - CUI__ENTER_SCALE) * t;
@@ -265,7 +265,9 @@ bool cui_menu_begin(cui_ctx *ui, const char *label, const cui_menu_opts *o) {
 
 void cui_menu_end(cui_ctx *ui) { cui__popup_end(ui); }
 
-bool cui_context_menu_begin(cui_ctx *ui, const char *id) {
+bool cui_context_menu_begin(cui_ctx *ui, const char *id) { return cui_context_menu_begin_ex(ui, id, NULL); }
+
+bool cui_context_menu_begin_ex(cui_ctx *ui, const char *id, const cui_context_menu_opts *o) {
     cui_id pid = cui_make_id(ui, id) ^ 0xC7Cu;
     cui_id anchor = ui->last_id;
     if (anchor && ui->hot == anchor && ui->mpressed[CUI_MOUSE_RIGHT]) {
@@ -274,7 +276,9 @@ bool cui_context_menu_begin(cui_ctx *ui, const char *id) {
         cui_popup *p = cui__popup_get(ui, pid, false);
         if (p) { p->at_mouse = true; p->mouse.x = ui->mx; p->mouse.y = ui->my; }
     }
-    if (!cui__popup_get(ui, pid, false)) return false;
+    cui_popup *p = cui__popup_get(ui, pid, false);
+    if (!p) return false;
+    p->min_w = o ? o->min_width : 0;
     return cui__popup_begin(ui, pid, anchor, CUI_PLACE_BOTTOM_START, 0, 6, 0, true);
 }
 

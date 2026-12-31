@@ -993,6 +993,11 @@ CUI_API bool cui_menu_begin(cui_ctx *ui, const char *label, const cui_menu_opts 
 CUI_API void cui_menu_end(cui_ctx *ui);
 /* Context menu: opens on right click over the previous component. */
 CUI_API bool cui_context_menu_begin(cui_ctx *ui, const char *id);
+typedef struct cui_context_menu_opts {
+    int _;
+    float min_width;           /* 0 = 180. The menu is as wide as its items, but not narrower than this. */
+} cui_context_menu_opts;
+CUI_API bool cui_context_menu_begin_ex(cui_ctx *ui, const char *id, const cui_context_menu_opts *opts);
 CUI_API void cui_context_menu_end(cui_ctx *ui);
 
 typedef struct cui_menu_item_opts {
@@ -5834,7 +5839,7 @@ CUI_API const cui_draw_data *cui_get_draw_data(cui_ctx *ui);
 #define cui_cropper(ui, id, tex, w, h, crop, ...) cui_cropper_ex((ui), (id), (tex), (w), (h), (crop), CUI__OPTS(cui_cropper_opts, __VA_ARGS__))
 #define cui_tour(ui, id, steps, count, step, ...) cui_tour_ex((ui), (id), (steps), (count), (step), CUI__OPTS(cui_tour_opts, __VA_ARGS__))
 #define cui_menu(ui, label, ...)            CUI__SCOPE_IF(cui_menu_begin((ui), (label), CUI__OPTS(cui_menu_opts, __VA_ARGS__)), cui_menu_end(ui))
-#define cui_context_menu(ui, id)            CUI__SCOPE_IF(cui_context_menu_begin((ui), (id)), cui_context_menu_end(ui))
+#define cui_context_menu(ui, id, ...)       CUI__SCOPE_IF(cui_context_menu_begin_ex((ui), (id), CUI__OPTS(cui_context_menu_opts, __VA_ARGS__)), cui_context_menu_end(ui))
 #define cui_tree_table_menu(ui, id, node)  CUI__SCOPE_IF(cui_tree_table_menu_begin((ui), (id), (node)), cui_tree_table_menu_end(ui))
 #define cui_menu_item(ui, label, ...)       cui_menu_item_ex((ui), (label), CUI__OPTS(cui_menu_item_opts, __VA_ARGS__))
 #define cui_dialog(ui, title, open, ...)    CUI__SCOPE_IF(cui_dialog_begin((ui), (title), (open), CUI__OPTS(cui_dialog_opts, __VA_ARGS__)), cui_dialog_end(ui))
