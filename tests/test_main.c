@@ -1300,6 +1300,54 @@ static void test_password_text_area(void) {
     cui_destroy(ui);
 }
 
+#if defined(__APPLE__)
+/** Command with Left and Right goes to the ends of the line, as Home and End do. */
+static void test_text_area_command_arrows(void) {
+    printf("text area: Command+Left and Command+Right stay on the line\n");
+    cui_ctx *ui = new_ctx();
+    password_area_ctx p = { "one\ntwo\nsix", false, 0 };
+    run(ui, build_password_area, &p, 2);
+    cui_rect r = rect_of(ui, p.id);
+    click_at(ui, build_password_area, &p, r.x + 14, r.y + 14);
+    key(ui, build_password_area, &p, CUI_KEY_DOWN, 0);
+    key(ui, build_password_area, &p, CUI_KEY_RIGHT, CUI_MOD_SUPER);
+    type(ui, build_password_area, &p, "2");
+    key(ui, build_password_area, &p, CUI_KEY_LEFT, CUI_MOD_SUPER);
+    type(ui, build_password_area, &p, "1");
+    CHECK(strcmp(p.text, "one\n1two2\nsix") == 0);
+    /* Shift selects up to there, and without it a selection collapses to the end of its line */
+    key(ui, build_password_area, &p, CUI_KEY_RIGHT, CUI_MOD_SUPER | CUI_MOD_SHIFT);
+    type(ui, build_password_area, &p, "3");
+    CHECK(strcmp(p.text, "one\n13\nsix") == 0);
+    key(ui, build_password_area, &p, CUI_KEY_LEFT, CUI_MOD_SHIFT);
+    key(ui, build_password_area, &p, CUI_KEY_LEFT, CUI_MOD_SUPER);
+    type(ui, build_password_area, &p, "0");
+    CHECK(strcmp(p.text, "one\n013\nsix") == 0);
+    cui_destroy(ui);
+
+    /* a line that wraps ends where it does on screen */
+    int at[2][2];
+    for (int command = 0; command < 2; command++) {
+        ui = new_ctx();
+        cui_set_viewport(ui, 320, 100, 1);
+        password_area_ctx w = { "several short words that do not fit on a line of this text area at all", false, 0 };
+        run(ui, build_password_area, &w, 2);
+        r = rect_of(ui, w.id);
+        click_at(ui, build_password_area, &w, r.x + 14, r.y + 14);
+        key(ui, build_password_area, &w, CUI_KEY_DOWN, 0);
+        key(ui, build_password_area, &w, command ? CUI_KEY_RIGHT : CUI_KEY_END, command ? CUI_MOD_SUPER : 0);
+        type(ui, build_password_area, &w, "X");
+        at[command][1] = (int)strcspn(w.text, "X");
+        key(ui, build_password_area, &w, command ? CUI_KEY_LEFT : CUI_KEY_HOME, command ? CUI_MOD_SUPER : 0);
+        type(ui, build_password_area, &w, "Y");
+        at[command][0] = (int)strcspn(w.text, "Y");
+        CHECK(at[command][0] > 0);
+        cui_destroy(ui);
+    }
+    CHECK(at[0][0] == at[1][0] && at[0][1] == at[1][1]);
+}
+#endif
+
 typedef struct { char text[512]; cui_id id; } long_password_ctx;
 
 /** Draw a single-line password field for text longer than one measuring buffer. */
@@ -1328,6 +1376,83 @@ static void test_long_password_positions(void) {
     CHECK(at > 380);
     cui_destroy(ui);
 }
+
+#if defined(__APPLE__)
+/** Command+Backspace deletes back to the start of the line, and at the start of one the newline before it. */
+static void test_text_area_command_backspace(void) {
+    printf("text area: Command+Backspace stays on the line\n");
+    cui_ctx *ui = new_ctx();
+    password_area_ctx p = { "one\ntwo\nsix", false, 0 };
+    run(ui, build_password_area, &p, 2);
+    cui_rect r = rect_of(ui, p.id);
+    click_at(ui, build_password_area, &p, r.x + 14, r.y + 14);
+    key(ui, build_password_area, &p, CUI_KEY_DOWN, 0);
+    key(ui, build_password_area, &p, CUI_KEY_END, 0);
+    key(ui, build_password_area, &p, CUI_KEY_LEFT, 0);
+    key(ui, build_password_area, &p, CUI_KEY_BACKSPACE, CUI_MOD_SUPER);
+    CHECK(strcmp(p.text, "one\no\nsix") == 0);
+    key(ui, build_password_area, &p, CUI_KEY_BACKSPACE, CUI_MOD_SUPER);
+    CHECK(strcmp(p.text, "oneo\nsix") == 0);
+    key(ui, build_password_area, &p, CUI_KEY_Z, CUI_MOD_PRIMARY);
+    CHECK(strncmp(p.text, "one\n", 4) == 0);
+
+    /* three presses in one frame look at the lines of the text as each leaves it */
+    strcpy(p.text, "one\ntwo\nsix");
+    run(ui, build_password_area, &p, 1);
+    key(ui, build_password_area, &p, CUI_KEY_END, CUI_MOD_PRIMARY);
+    for (int i = 0; i < 3; i++) cui_input_key(ui, CUI_KEY_BACKSPACE, true, CUI_MOD_SUPER);
+    cui_input_key(ui, CUI_KEY_BACKSPACE, false, CUI_MOD_SUPER);
+    run(ui, build_password_area, &p, 1);
+    CHECK(strcmp(p.text, "one\n") == 0);
+    cui_destroy(ui);
+
+    /* a line that wraps starts where it does on screen */
+    ui = new_ctx();
+    cui_set_viewport(ui, 320, 100, 1);
+    password_area_ctx w = { "several short words that do not fit on a line of this text area at all", false, 0 };
+    run(ui, build_password_area, &w, 2);
+    r = rect_of(ui, w.id);
+    click_at(ui, build_password_area, &w, r.x + 14, r.y + 14);
+    key(ui, build_password_area, &w, CUI_KEY_END, CUI_MOD_PRIMARY);
+    key(ui, build_password_area, &w, CUI_KEY_BACKSPACE, CUI_MOD_SUPER);
+    CHECK(w.text[0] && strncmp(w.text, "several short words", 19) == 0 && strlen(w.text) < 70);
+    cui_destroy(ui);
+
+    /* the caret at the end of a line that breaks inside a word is on that line */
+    ui = new_ctx();
+    cui_set_viewport(ui, 320, 100, 1);
+    password_area_ctx l = { "", false, 0 };
+    memset(l.text, 'a', 80);
+    run(ui, build_password_area, &l, 2);
+    r = rect_of(ui, l.id);
+    click_at(ui, build_password_area, &l, r.x + 14, r.y + 14);
+    key(ui, build_password_area, &l, CUI_KEY_RIGHT, CUI_MOD_SUPER);
+    key(ui, build_password_area, &l, CUI_KEY_BACKSPACE, CUI_MOD_SUPER);
+    int left = (int)strlen(l.text);
+    CHECK(left > 0 && left < 60);
+    key(ui, build_password_area, &l, CUI_KEY_BACKSPACE, CUI_MOD_SUPER);
+    CHECK((int)strlen(l.text) == left);   /* nothing before the caret */
+    /* undo puts the caret back at the end of that line, so the next press deletes the line again */
+    key(ui, build_password_area, &l, CUI_KEY_Z, CUI_MOD_PRIMARY);
+    CHECK(strlen(l.text) == 80);
+    key(ui, build_password_area, &l, CUI_KEY_BACKSPACE, CUI_MOD_SUPER);
+    CHECK((int)strlen(l.text) == left);
+    cui_destroy(ui);
+
+    /* a field of one line loses all before the caret, as before */
+    ui = new_ctx();
+    edit_ctx e;
+    memset(&e, 0, sizeof e);
+    run(ui, build_edit, &e, 2);
+    cui_vec2 c = center(rect_of(ui, e.id));
+    click_at(ui, build_edit, &e, c.x, c.y);
+    type(ui, build_edit, &e, "one two");
+    key(ui, build_edit, &e, CUI_KEY_LEFT, 0);
+    key(ui, build_edit, &e, CUI_KEY_BACKSPACE, CUI_MOD_SUPER);
+    CHECK(strcmp(e.buf, "o") == 0);
+    cui_destroy(ui);
+}
+#endif
 
 static void test_text_input(void) {
     printf("text input: typing, editing, selection, clipboard, undo\n");
@@ -1565,6 +1690,173 @@ static void test_textarea_and_clear(void) {
 static cui_rect g_ime_caret;
 static int g_ime_calls;
 static void ime_rect(void *u, cui_rect r) { (void)u; g_ime_caret = r; g_ime_calls++; }
+
+/** A line that breaks inside a word has its end after its last character, though the next line starts at the same offset. */
+static void test_text_area_long_word_ends(void) {
+    printf("text area: the end of a line that breaks inside a word\n");
+#if defined(__APPLE__)
+    enum { WAYS = 2 };   /* also with Command and the arrows */
+#else
+    enum { WAYS = 1 };
+#endif
+    for (int way = 0; way < WAYS * 2; way++) {
+        bool command = way > 1;
+        cui_key end = command ? CUI_KEY_RIGHT : CUI_KEY_END, home = command ? CUI_KEY_LEFT : CUI_KEY_HOME;
+        int mods = command ? CUI_MOD_SUPER : 0;
+        cui_ctx *ui = new_ctx();
+        cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = ime_rect });
+        cui_set_viewport(ui, 320, 100, 1);
+        password_area_ctx p = { "", way % 2 == 1, 0 };
+        memset(p.text, 'a', 80);
+        run(ui, build_password_area, &p, 2);
+        cui_rect r = rect_of(ui, p.id);
+        click_at(ui, build_password_area, &p, r.x + 14, r.y + 14);
+        key(ui, build_password_area, &p, home, mods);
+        cui_rect first = g_ime_caret;
+        key(ui, build_password_area, &p, end, mods);
+        cui_rect last = g_ime_caret;
+        CHECK_NEAR(last.y, first.y, 0.01);
+        CHECK(last.x > first.x + 100);
+        /* it stays there, and one character back is on the same line */
+        key(ui, build_password_area, &p, end, mods);
+        CHECK_NEAR(g_ime_caret.x, last.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+        key(ui, build_password_area, &p, CUI_KEY_LEFT, 0);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+        CHECK(g_ime_caret.x < last.x);
+        /* back to the start, and down from there to the same offset, which is now the start of the second line */
+        key(ui, build_password_area, &p, end, mods);
+        key(ui, build_password_area, &p, home, mods);
+        CHECK_NEAR(g_ime_caret.x, first.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+        key(ui, build_password_area, &p, CUI_KEY_DOWN, 0);
+        CHECK_NEAR(g_ime_caret.x, first.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y + first.h, 0.01);
+        type(ui, build_password_area, &p, "X");
+        int down = (int)strcspn(p.text, "X");
+        key(ui, build_password_area, &p, CUI_KEY_BACKSPACE, 0);
+        key(ui, build_password_area, &p, CUI_KEY_UP, 0);
+        key(ui, build_password_area, &p, end, mods);
+        type(ui, build_password_area, &p, "X");
+        CHECK((int)strcspn(p.text, "X") == down);
+        cui_destroy(ui);
+    }
+}
+
+/** Starts over with `text` in a text area 200 wide, the caret at its start, whose place is returned. */
+static cui_rect line_end_start(cui_ctx *ui, password_area_ctx *p, const char *text) {
+    snprintf(p->text, sizeof p->text, "%s", text);
+    run(ui, build_password_area, p, 2);
+    cui_rect r = rect_of(ui, p->id);
+    click_at(ui, build_password_area, p, r.x + 14, r.y + 14);
+    key(ui, build_password_area, p, CUI_KEY_HOME, CUI_MOD_PRIMARY);
+    return g_ime_caret;
+}
+
+/** The end of a wrapped line is kept by selections, vertical moves, undo and replacements of the input method. */
+static void test_text_area_line_end_kept(void) {
+    printf("text area: what keeps the caret at the end of a wrapped line\n");
+    for (int masked = 0; masked < 2; masked++) {
+        cui_ctx *ui = new_ctx();
+        cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = ime_rect });
+        cui_set_viewport(ui, 200, 200, 1);
+        password_area_ctx p = { "", masked == 1, 0 };
+        char word[91];
+        memset(word, 'a', 90); word[90] = 0;
+        cui_rect first = line_end_start(ui, &p, word);
+        key(ui, build_password_area, &p, CUI_KEY_END, 0);
+        cui_rect last = g_ime_caret;
+        type(ui, build_password_area, &p, "X");
+        int n = (int)strcspn(p.text, "X");   /* characters on a line */
+        CHECK(n > 4 && n < 45);
+
+        /* down and up keep the column */
+        first = line_end_start(ui, &p, word);
+        key(ui, build_password_area, &p, CUI_KEY_END, 0);
+        key(ui, build_password_area, &p, CUI_KEY_DOWN, 0);
+        CHECK_NEAR(g_ime_caret.x, last.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y + first.h, 0.01);
+        key(ui, build_password_area, &p, CUI_KEY_UP, 0);
+        CHECK_NEAR(g_ime_caret.x, last.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+
+        /* a selection from the end of the line goes back to it, not to the start of the next */
+        key(ui, build_password_area, &p, CUI_KEY_LEFT, CUI_MOD_SHIFT);
+        key(ui, build_password_area, &p, CUI_KEY_RIGHT, 0);
+        CHECK_NEAR(g_ime_caret.x, last.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+#if defined(__APPLE__)
+        key(ui, build_password_area, &p, CUI_KEY_LEFT, CUI_MOD_SHIFT);
+        key(ui, build_password_area, &p, CUI_KEY_RIGHT, CUI_MOD_SUPER);
+        CHECK_NEAR(g_ime_caret.x, last.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+#endif
+        /* and one from the start of a line back to that */
+        first = line_end_start(ui, &p, word);
+        key(ui, build_password_area, &p, CUI_KEY_DOWN, 0);
+        key(ui, build_password_area, &p, CUI_KEY_DOWN, 0);
+        key(ui, build_password_area, &p, CUI_KEY_UP, CUI_MOD_SHIFT);
+        key(ui, build_password_area, &p, CUI_KEY_LEFT, CUI_MOD_SHIFT);
+        key(ui, build_password_area, &p, CUI_KEY_END, CUI_MOD_SHIFT);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+        key(ui, build_password_area, &p, CUI_KEY_RIGHT, 0);
+        CHECK_NEAR(g_ime_caret.x, first.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y + 2 * first.h, 0.01);
+
+        /* undo puts the caret back at the end of the line */
+        first = line_end_start(ui, &p, word);
+        key(ui, build_password_area, &p, CUI_KEY_END, 0);
+        key(ui, build_password_area, &p, CUI_KEY_BACKSPACE, 0);
+        CHECK(strlen(p.text) == 89);
+        key(ui, build_password_area, &p, CUI_KEY_Z, CUI_MOD_PRIMARY);
+        CHECK(strlen(p.text) == 90);
+        CHECK_NEAR(g_ime_caret.x, last.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+
+        /* a letter that no longer fits leaves the caret where it is */
+        char full[sizeof p.text];
+        memset(full, 'a', sizeof full - 1); full[sizeof full - 1] = 0;
+        first = line_end_start(ui, &p, full);
+        key(ui, build_password_area, &p, CUI_KEY_END, 0);
+        type(ui, build_password_area, &p, "X");
+        CHECK(strcmp(p.text, full) == 0);
+        CHECK_NEAR(g_ime_caret.x, last.x, 0.01);
+        CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+
+        /* a replacement puts the caret at the start of the third line; Home and End in the same frame go from there */
+        for (int end = 0; end < 2; end++) {
+            first = line_end_start(ui, &p, word);
+            key(ui, build_password_area, &p, CUI_KEY_END, 0);
+            cui_input_replace_sel(ui, 0, 1, "a", 2 * n, 2 * n);
+            key(ui, build_password_area, &p, end ? CUI_KEY_END : CUI_KEY_HOME, 0);
+            CHECK_NEAR(g_ime_caret.y, first.y + 2 * first.h, 0.01);
+            CHECK(end ? g_ime_caret.x > first.x + 10 : g_ime_caret.x < first.x + 0.01f);
+        }
+
+        /* a line that is full up to the space or the tab that it wraps at: the caret is after that, on the line and in the area */
+        for (int tab = 0; tab < 2 && !masked; tab++) {
+            char text[64];
+            snprintf(text, sizeof text, "%.*s%cbbbb", n, word, tab ? '\t' : ' ');
+            enum { KEYS = 2 };
+            static const struct { cui_key key; int mods; } to_end[KEYS] = { { CUI_KEY_END, 0 }, { CUI_KEY_RIGHT, CUI_MOD_SUPER } };
+#if defined(__APPLE__)
+            int ways = KEYS;
+#else
+            int ways = 1;
+#endif
+            for (int way = 0; way < ways; way++) {
+                first = line_end_start(ui, &p, text);
+                key(ui, build_password_area, &p, to_end[way].key, to_end[way].mods);
+                cui_rect area = rect_of(ui, p.id);
+                CHECK_NEAR(g_ime_caret.y, first.y, 0.01);
+                CHECK(g_ime_caret.x >= last.x - 0.5f && g_ime_caret.x + g_ime_caret.w <= area.x + area.w - (first.x - area.x) + 0.01f);
+                type(ui, build_password_area, &p, "X");
+                CHECK((int)strcspn(p.text, "X") == n + 1);
+            }
+        }
+        cui_destroy(ui);
+    }
+}
 
 static void test_textarea_ime_caret(void) {
     printf("text area: the IME is told the caret's line, not the whole area\n");
@@ -21752,14 +22044,22 @@ int main(void) {
     test_id_stack_overflow();
     test_clock_step_bound();
     test_toggles_and_slider();
+#if defined(__APPLE__)
+    test_text_area_command_backspace();
+#endif
     test_text_input();
     test_disabled_password_reveal();
     test_input_badge();
     test_password_text_area();
+#if defined(__APPLE__)
+    test_text_area_command_arrows();
+#endif
     test_long_password_positions();
     test_empty_field_caret();
     test_textarea_and_clear();
     test_textarea_ime_caret();
+    test_text_area_long_word_ends();
+    test_text_area_line_end_kept();
     test_nested_textarea_wheel();
     test_scroll_reveal();
     test_scroll_reveal_fractional();

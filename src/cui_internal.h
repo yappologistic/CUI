@@ -1063,12 +1063,16 @@ static inline void cui__shear_text(cui_ctx *ui, int v0, float base) {
 #define CUI__UNDO_MAX 48
 typedef struct cui_edit_state {
     int cursor, anchor;        /* byte offsets */
+    /* A wrapped line can end at the offset where the next one starts. These tell that the caret, or the
+     * anchor, is after the last character of the one and not at the start of the other. */
+    bool line_end, anchor_line_end;
     float scroll_x, scroll_y;  /* single line horizontal scroll / textarea vertical */
     float preferred_x;         /* for up/down in text areas */
     bool selecting;
     float hover, focus;
     char *undo[CUI__UNDO_MAX];
     int undo_cursor[CUI__UNDO_MAX];
+    bool undo_line_end[CUI__UNDO_MAX];
     int undo_count, undo_pos;
     double last_edit;
     int last_kind;

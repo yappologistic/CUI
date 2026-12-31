@@ -36,6 +36,9 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- Text area, macOS: Command+Left and Command+Right go to the start and the end of the line, like Home and End. They went to those of the whole text ([#377](https://github.com/yappologistic/CUI/issues/377)).
+- Text area, macOS: Command+Backspace deletes back to the start of the line, and at the start of one the character before it. It deleted all the text before the caret ([#379](https://github.com/yappologistic/CUI/issues/379)).
+- Text area: End goes to the end of a wrapped line, after its last character. It stopped before the space that a line wraps at, and went to the start of the next line where a long word breaks ([#378](https://github.com/yappologistic/CUI/pull/378)).
 - Text area: Enter at the end of the text moves the caret down one line. It went down two, and back up one with the next letter. The chat composer grew by two lines in the same way ([#365](https://github.com/yappologistic/CUI/pull/365)).
 - Tooltip: a button shows none while the menu or popover that it opened is open ([#366](https://github.com/yappologistic/CUI/pull/366)).
 - Spotlight card: the light under the pointer stays inside the rounded corners, and the lit edge fades out smoothly instead of in steps ([#363](https://github.com/yappologistic/CUI/pull/363)).
