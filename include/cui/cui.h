@@ -974,7 +974,7 @@ CUI_API int cui_tour_ex(cui_ctx *ui, const char *id, const cui_tour_step *steps,
 /* Open, close, toggle or read a popover by the id it began with, from its id scope. Close,
  * toggle and read also work from inside its block and from the popovers in it; open there
  * opens a popover of that id declared in the block. Once that one exists, all four use it,
- * also while it is closed. */
+ * also while it is closed. A popover that a whole frame leaves out closes. */
 CUI_API void cui_popover_open(cui_ctx *ui, const char *id);
 CUI_API void cui_popover_close(cui_ctx *ui, const char *id);
 CUI_API void cui_popover_toggle(cui_ctx *ui, const char *id);

@@ -4992,6 +4992,82 @@ static void test_palette_over_menu(void) {
     }
 }
 
+typedef struct { int kind; bool gone, shown, dialog; } removed_popup_case;
+
+/** One widget with a popup of its own, which the app can leave out, and a dialog. */
+static void build_removed_popup(cui_ctx *ui, void *user) {
+    removed_popup_case *c = user;
+    c->shown = false;
+    if (!c->gone) {
+        if (c->kind == 0) {
+            cui_menu(ui, "Widget") { c->shown = true; cui_menu_item(ui, "One"); }
+        } else if (c->kind == 1) {
+            if (cui_button(ui, "Widget")) cui_popover_open(ui, "popover");
+            cui_popover(ui, "popover") { c->shown = true; cui_text(ui, "Text"); }
+        } else {
+            cui_button(ui, "Widget");
+            cui_context_menu(ui, "menu") { c->shown = true; cui_menu_item(ui, "One"); }
+        }
+    }
+    cui_dialog(ui, "Dialog", &c->dialog) cui_text(ui, "Text");
+}
+
+/** An open popup closes when its widget goes away, and leaves the keys to what is on screen. */
+static void test_popup_of_removed_widget(void) {
+    printf("popups: one whose widget went away closes\n");
+    for (int kind = 0; kind < 3; kind++) {
+        cui_ctx *ui = new_ctx();
+        removed_popup_case c = { .kind = kind };
+        run(ui, build_removed_popup, &c, 2);
+        cui_mouse_button button = kind == 2 ? CUI_MOUSE_RIGHT : CUI_MOUSE_LEFT;
+        cui_input_mouse_move(ui, 20, 14);
+        run(ui, build_removed_popup, &c, 1);
+        cui_input_mouse_button(ui, button, true);
+        run(ui, build_removed_popup, &c, 1);
+        cui_input_mouse_button(ui, button, false);
+        run(ui, build_removed_popup, &c, 3);
+        CHECK(c.shown);
+        c.gone = c.dialog = true;
+        run(ui, build_removed_popup, &c, 3);
+        key(ui, build_removed_popup, &c, CUI_KEY_ESCAPE, 0);
+        CHECK(!c.dialog);
+        c.gone = false;
+        run(ui, build_removed_popup, &c, 1);
+        CHECK(!c.shown);
+        cui_destroy(ui);
+    }
+}
+
+typedef struct { bool open, shown; } late_popover_case;
+
+static void build_late_popover(cui_ctx *ui, void *user) {
+    late_popover_case *c = user;
+    c->shown = false;
+    cui_button(ui, "Widget");
+    cui_popover(ui, "popover") { c->shown = true; cui_text(ui, "Text"); }
+    if (c->open) cui_popover_open(ui, "popover");
+    c->open = false;
+}
+
+/** A popover that opens after its place in the frame is there in the next one, and stays. */
+static void test_popover_opened_late(void) {
+    printf("popover: opened after its place in the frame\n");
+    cui_ctx *ui = new_ctx();
+    late_popover_case c = { 0 };
+    run(ui, build_late_popover, &c, 2);
+    for (int k = 0; k < 2; k++) {
+        c.open = true;
+        run(ui, build_late_popover, &c, 1);
+        CHECK(!c.shown);
+        run(ui, build_late_popover, &c, k ? 30 : 1);
+        CHECK(c.shown);
+        key(ui, build_late_popover, &c, CUI_KEY_ESCAPE, 0);
+        run(ui, build_late_popover, &c, 1);
+        CHECK(!c.shown);
+    }
+    cui_destroy(ui);
+}
+
 typedef struct { bool open; int selected; char query[1100]; char after[1100]; char trace[1100 + 5]; } palette_query_case;   /* trace: "Open " and the query */
 
 /** Read the query first, then offer a command built from it, as an app adding "Open <query>" does. */
@@ -21856,6 +21932,8 @@ int main(void) {
     test_expandable_focus();
     test_palette_close();
     test_palette_over_menu();
+    test_popup_of_removed_widget();
+    test_popover_opened_late();
     test_palette_query();
     test_confirm_popover_keyboard();
     test_checklist();

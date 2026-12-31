@@ -1529,6 +1529,18 @@ static void cui__title_bar_settle(cui_ctx *ui) {
         if (fabsf(cui__title_bar_room(cui__prev_rect(ui, now->bars[k]), now->system_buttons) - now->room[k]) > 0.01f) cui_request_redraw(ui);
 }
 
+/* A popup that this frame left out went away with its widget. Nothing else would close it, and
+ * open it would keep the keys, and Esc from a dialog. One opened after its place in this frame
+ * is built in the next. */
+static void cui__close_missing_popups(cui_ctx *ui) {
+    for (int i = 0; i < ui->popup_count; i++) {
+        cui_popup *p = &ui->popups[i];
+        if (!p->open || p->last_frame == ui->frame || p->opened_frame == ui->frame) continue;
+        p->open = false;
+        p->s = (cui_spring){ 0, 0 };   /* gone from the screen already, so no exit when the widget returns */
+    }
+}
+
 void cui_end_frame(cui_ctx *ui) {
     if (!ui->in_frame) return;
     cui__widgets_end_frame(ui);
@@ -1540,6 +1552,7 @@ void cui_end_frame(cui_ctx *ui) {
     ui->mods = ui->mods_next;
     ui->mods_held = false;
     cui__paint(ui);
+    cui__close_missing_popups(ui);
 
     ui->edit_prev = ui->edit != NULL;
     /* Deferred component focus (a request made during the frame) is applied HERE, before
