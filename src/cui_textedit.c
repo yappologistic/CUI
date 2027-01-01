@@ -1355,6 +1355,19 @@ void cui__edit_attach(cui_ctx *ui, cui_id id, cui_edit_state *e) {
     e->preferred_x = -1;
     cui__state_set_dtor(ui, id, cui__edit_dtor);
 }
+
+/* Selection/caret of the focused text field, in byte offsets into its buffer.
+ * Returns FALSE when no element has focus. A focused element without a stored
+ * edit state reads as caret 0/0 (no selection). Lets apps build edit menus
+ * (cut / copy selection / paste at caret) around cui_input / cui_textarea. */
+CUI_API bool cui_input_sel_bytes(cui_ctx *ui, int *anchor, int *cursor) {
+    if (!ui->focus) return false;
+    cui_edit_state *e = cui_state(ui, ui->focus, sizeof(cui_edit_state));
+    if (!e) return false;
+    if (anchor) *anchor = e->anchor;
+    if (cursor) *cursor = e->cursor;
+    return true;
+}
 void cui__edit_undo_push(cui_ctx *ui, cui_edit_state *e, const char *buf, int kind) { cui__undo_push_kind(ui, e, buf, kind); }
 int cui__edit_insert(char *buf, int *len, size_t cap, int pos, const char *s, int n) { return cui__insert(buf, len, cap, pos, s, n, true); }
 void cui__edit_delete(char *buf, int *len, int a, int b) { cui__delete_range(buf, len, a, b); }

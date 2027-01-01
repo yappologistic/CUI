@@ -268,7 +268,16 @@ void cui_menu_end(cui_ctx *ui) { cui__popup_end(ui); }
 bool cui_context_menu_begin(cui_ctx *ui, const char *id) {
     cui_id pid = cui_make_id(ui, id) ^ 0xC7Cu;
     cui_id anchor = ui->last_id;
-    if (anchor && ui->hot == anchor && ui->mpressed[CUI_MOUSE_RIGHT]) {
+    bool hit = anchor && ui->hot == anchor;
+    if (!hit && anchor) {
+        /* composite widgets register interaction on an inner node, so hot is
+         * never the anchor itself (e.g. the code editor's hit node is its text
+         * body, not the bordered container last_id points at). fall back to
+         * "the mouse is inside the anchor's rect". */
+        cui_rect r = cui__prev_rect(ui, anchor);
+        hit = ui->mx >= r.x && ui->mx < r.x + r.w && ui->my >= r.y && ui->my < r.y + r.h;
+    }
+    if (hit && ui->mpressed[CUI_MOUSE_RIGHT]) {
         cui__close_all_popups(ui);
         cui__popup_set(ui, pid, true);
         cui_popup *p = cui__popup_get(ui, pid, false);

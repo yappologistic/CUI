@@ -343,6 +343,10 @@ CUI_API void cui_input_focus(cui_ctx *ui, bool window_focused);
  * code point range with text (both latches, one of each per frame). Nothing happens while
  * no text field is focused; the pending state is dropped then. */
 CUI_API void cui_input_selection(cui_ctx *ui, int start_cp, int end_cp);
+/* Selection/caret of the focused text field, in byte offsets into its buffer.
+ * FALSE when nothing is focused. Lets apps build cut / copy-selection /
+ * paste-at-caret menu items around cui_input and cui_textarea. */
+CUI_API bool cui_input_sel_bytes(cui_ctx *ui, int *anchor, int *cursor);
 CUI_API void cui_input_replace(cui_ctx *ui, int start_cp, int del_cp, const char *utf8);
 /* Same replace, with the resulting caret (base/extent in code points, -1: caret after the
  * insert) applied in the same frame: one atomic IME delta, no separate selection report. */
