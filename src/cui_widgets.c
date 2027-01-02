@@ -1395,6 +1395,13 @@ void cui__scroll_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id) {
     if (roundf(ss->ty * s) != roundf(target * s)) cui_request_redraw(ui);   /* a deferred reveal applies next frame */
 }
 
+void cui__scroll_to_row(cui_ctx *ui, cui_id scroll_id, cui_id row_id, float above) {
+    if (!cui__has_prev_rect(ui, row_id) || !cui__has_prev_rect(ui, scroll_id)) return;
+    cui_scroll_state *ss = cui_state(ui, scroll_id, sizeof *ss);
+    ss->ty = CUI_MAX(0.0f, cui__prev_rect(ui, row_id).y - cui__prev_rect(ui, scroll_id).y + ss->laid_y - above);
+    cui_request_redraw(ui);
+}
+
 void cui_scroll_reveal(cui_ctx *ui, const char *scroll_id, cui_id row) {
     cui__scroll_reveal(ui, cui_make_id(ui, scroll_id), row);
 }

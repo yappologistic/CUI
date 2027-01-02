@@ -168,4 +168,9 @@ static const struct { const char *name, *icon; } icon_list[] = {
     { "repeat", CUI_ICON_REPEAT },
     { "radio", CUI_ICON_RADIO },
     { "audio-lines", CUI_ICON_AUDIO_LINES },
+    { "lightbulb", CUI_ICON_LIGHTBULB },
+    { "text-quote", CUI_ICON_TEXT_QUOTE },
+    { "list-ordered", CUI_ICON_LIST_ORDERED },
+    { "list-todo", CUI_ICON_LIST_TODO },
+    { "strikethrough", CUI_ICON_STRIKETHROUGH },
 };

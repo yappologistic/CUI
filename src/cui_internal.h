@@ -970,6 +970,10 @@ void cui__focus_ring(cui_ctx *ui, int node, float alpha);   /* keyboard focus ri
 void cui__icon_swap(cui_ctx *ui, cui_id state_id, const char *icon, float size, cui_color c);
 cui_id cui__position_id(cui_ctx *ui, uint32_t salt);       /* stable id from the parent and child index */
 void cui__chevron_node(cui_ctx *ui, float angle, float size, cui_color color);   /* 0 points down */
+/* The body below a row that opens it, with a height spring (the reasoning block, tool calls and the details of a markdown view). */
+typedef struct { cui_spring t; float hover; bool init; } cui__fold_state;
+bool cui__fold_body_begin(cui_ctx *ui, cui_id id, cui__fold_state *st, bool open, float indent);   /* false: closed, nothing to build or end */
+void cui__fold_body_end(cui_ctx *ui, bool open);
 int cui__initials(const char *name, char *out);   /* up to two initials of a name, for avatars; out holds 16 bytes */
 /* Room for a custom item of width w in the toolbar being built (cui_chrome.c); false when it does not
  * fit and the caller should leave it out. Without a toolbar there is always room. */
@@ -1023,6 +1027,8 @@ void cui__scroll_end_ex(cui_ctx *ui);
 /* moves scroll area scroll_id the least that shows row_id, both from last frame's layout;
  * cui_scroll_reveal by id (cui_widgets.c) */
 void cui__scroll_reveal(cui_ctx *ui, cui_id scroll_id, cui_id row_id);
+/* moves it so that row_id is at the top of the view, with this much above it, as far as there is content below */
+void cui__scroll_to_row(cui_ctx *ui, cui_id scroll_id, cui_id row_id, float above);
 /* a click on sortable header `column` of a table or data grid (cui_data.c): the same column
  * reverses, another starts high to low when it is `descending_first`, else low to high */
 void cui__sort_header_click(cui_table_sort *sort, int column, bool descending_first);
@@ -1088,6 +1094,75 @@ void cui__edit_delete(char *buf, int *len, int a, int b);
 bool cui__edit_is_word(unsigned char c);
 int cui__edit_word_left(const char *s, int pos);
 int cui__edit_word_right(const char *s, int len, int pos);
+/* A scrollbar's thumb in a code or markdown editor: where it starts and how long it is. */
+void cui__ed_thumb(float track, double view, double max, double pos, float *at, float *len);
+
+/* ---- markdown source (cui_markdown.c): the markdown view's rules, for the editor that styles the source in place ---- */
+enum { CUI__MD_STRONG = 1, CUI__MD_EM = 2, CUI__MD_STRIKE = 4, CUI__MD_CODE = 8, CUI__MD_LINK = 16, CUI__MD_MARK = 32 };
+/* One style per byte of the paragraph s[0..n). CUI__MD_MARK is syntax that the view leaves out: **, `, ](url). */
+void cui__md_inline_styles(cui_ctx *ui, const char *s, int n, uint8_t *out);
+#define CUI__MD_PREFIX 64            /* beside these: the > marks in front of a paragraph's further lines */
+#define CUI__MD_IN_TAG 128           /* for a token kind: in a tag, but of no token, such as the space between two attributes */
+#define CUI__MD_IN_HTML 64           /* instead of one: text between a tag and the one that closes it, or in a block of HTML */
+/* The token kind of each byte of the HTML in the styled text [from, to), which is a block of HTML from `block` on (to: it
+ * has none); others stay as they are. */
+void cui__md_html(const char *s, const uint8_t *style, int from, int to, int block, uint8_t *out);
+/* Whether a line of n bytes begins a block of HTML, which keeps its lines; para: it goes on with a paragraph. */
+bool cui__md_html_begins(const char *s, int n, bool para);
+/* The same for one line [a, b) that is HTML; state is the lexer's, 1 in a comment. */
+void cui__md_html_line(const char *s, int a, int b, int *state, uint8_t *out);
+/* Where the link or image around byte `at` of a paragraph goes, in frame memory; the inner one of an image in a link. NULL: none. */
+const char *cui__md_link_at(cui_ctx *ui, const char *s, int n, int at);
+/* A [link](address) or <address> as it stands in a paragraph: all of it, and [a, b) its text, or its address when it has none. */
+typedef struct { int from, to, a, b; bool image; } cui__md_link_source;
+/* The link that the selection [a, b), or the caret when a == b, is in. A bare address is none, and neither is
+ * an image; image: it is in one, and from and to are those of the image when there is no link. */
+bool cui__md_link_parts(cui_ctx *ui, const char *s, int n, int a, int b, cui__md_link_source *out);
+/* Whether a link or an address, other than an image, has a part in [a, b). */
+bool cui__md_links_in(cui_ctx *ui, const char *s, int n, int a, int b);
+typedef struct { const char *s; int n; } cui__md_title;   /* the text of a heading */
+/* The heading that a link like #some-title goes to, by the names that GitHub gives them: its index, n for the start of the
+ * text (# and #top), -1 when there is none. */
+int cui__md_anchor(cui_ctx *ui, const char *link, const cui__md_title *titles, int n);
+typedef enum { CUI__MDL_TEXT, CUI__MDL_BLANK, CUI__MDL_HEADING, CUI__MDL_UNDERLINE, CUI__MDL_RULE, CUI__MDL_FENCE, CUI__MDL_CODE, CUI__MDL_ALERT, CUI__MDL_COMMENT } cui__md_line_kind;
+/* What one line is. The offsets are bytes from its start, and the columns count after its quote marks. */
+typedef struct {
+    uint8_t kind, level, quote;      /* cui__md_line_kind; of a heading or its underline; depth of > marks */
+    uint8_t alert;                   /* in a quote that is an alert: 1 [!NOTE], tip, important, warning, 5 caution */
+    bool starts;                     /* a text line that begins its paragraph, or the first of a comment */
+    bool list, ordered, task, checked;
+    bool indented;                   /* code by its indentation, not in a fence */
+    bool closes;                     /* a fence that ends its code */
+    char ch;                         /* list marker: - * + or . ) after a number */
+    int num;
+    int quote_end, marker, marker_end, box, content;   /* after the > marks; the list marker; its [ ]; after all of them */
+    int text, text_end;              /* a heading without its # marks; otherwise content to the end */
+    int indent, content_col;         /* columns in front of the line's text or list marker, and of an item's text */
+    int lang, lang_len;              /* language of an opening fence */
+} cui__md_source_line;
+typedef struct {
+    int quote, fence_len, fence_col; /* fence_col: the column of the text of the item that the fence, or the comment, is in */
+    int items[2], cols[2][16];       /* the list items that the text is in, from the outermost, and the columns of their text: outside of quotes, and in one */
+    char fence;
+    uint8_t alert;
+    bool para, comment, unclosed;    /* in a paragraph, in a comment, and no comment ends any more */
+    const char *end;                 /* of the text */
+} cui__md_scan;                      /* zero at the start of the text, but for the end */
+void cui__md_scan_line(cui__md_scan *st, const char *s, int n, cui__md_source_line *out);
+/* Columns of the table that two lines begin, its header and the row of dashes, and their alignment (cui_text_align); 0: none. */
+#define CUI__MD_MAX_COLS 32
+int cui__md_table_cols(const char *head, int nh, const char *delim, int nd, uint8_t *align);
+/* The cells of a table's row, as offsets in it. Returns how many; 0: more than the view has columns. */
+typedef struct {
+    int n, npipes, pipes[CUI__MD_MAX_COLS + 1];
+    struct { int from, to, a, b; } cells[CUI__MD_MAX_COLS + 2];   /* from pipe to pipe, and the text in it: when it is empty, a place for it behind a space */
+    bool lead, trail;                /* a | in front of the first, and after the last */
+} cui__md_row;
+int cui__md_row_cells(const char *s, int n, cui__md_row *row);
+/* Where the front matter ends, the YAML between two --- at the top of the text; 0 when there is none. */
+int cui__md_front_end(const char *s, int n);
+/* The color of an alert, by the number that cui__md_source_line.alert has. */
+cui_color cui__md_alert_color(cui_ctx *ui, int alert);
 
 /* ---- syntax highlighting (cui_code.c): the code block, the code editor and the diff viewer ---- */
 typedef struct {
@@ -1095,9 +1170,11 @@ typedef struct {
     bool block_comments, hash_preproc, backtick, no_caps_types, plain;
     bool fold_case;                    /* keywords, types and constants match in any case (SQL) */
     bool markup;                       /* HTML / XML tags, attributes and comments */
+    bool yaml;                         /* keys, and values without quotes */
     const char *const *consts;         /* more words colored as constants, or NULL */
 } cui__lang;
 typedef struct { int start, len; uint8_t kind; } cui__tok;
+#define CUI__TK_COMMENT 5  /* TK_COMMENT of cui_code.c */
 #define CUI__TK_COUNT 10   /* token kinds; colors from cui__syntax_colors */
 cui__lang cui__lang_for(const char *lang);
 /* Whether s[i] begins a markup tag (<name, </name, <!name, <![, <?name) rather than a plain '<'. */

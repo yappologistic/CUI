@@ -55,6 +55,7 @@ set(CUI_CORE_SOURCES
     src/cui_markdown.c
     src/cui_richtext.c
     src/cui_editor.c
+    src/cui_mdedit.c
     src/cui_diff.c
     src/cui_tools.c
     src/cui_hex.c

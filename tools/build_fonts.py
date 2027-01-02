@@ -41,7 +41,8 @@ trending-up trending-down dollar-sign shopping-cart wallet briefcase building-2 
 award thumbs-up thumbs-down smile at-sign hash percent paperclip printer scissors clipboard
 file-text notebook-pen square-pen badge-check circle-user user-plus key-round fingerprint
 bug rocket target compass history archive circle square-check square
-skip-back skip-forward shuffle repeat radio audio-lines
+skip-back skip-forward shuffle repeat radio audio-lines lightbulb text-quote
+list-ordered list-todo strikethrough
 """.split()
 
 

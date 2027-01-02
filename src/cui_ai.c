@@ -8,11 +8,7 @@ static cui_color cui__ai_accent(cui_ctx *ui) {
     return cui__emphasis(ui);
 }
 
-/* A row that opens a body below it with a height spring (shared by the
- * reasoning block and tool calls). */
-typedef struct { cui_spring t; float hover; bool init; } cui__fold_state;
-
-static bool cui__fold_body_begin(cui_ctx *ui, cui_id id, cui__fold_state *st, bool open, float indent) {
+bool cui__fold_body_begin(cui_ctx *ui, cui_id id, cui__fold_state *st, bool open, float indent) {
     float t = cui__clampf(st->t.x, 0, 1);
     if (t <= 0.001f && !open) return false;
     cui_id cid = id ^ 0xF01Du;
@@ -33,7 +29,7 @@ static bool cui__fold_body_begin(cui_ctx *ui, cui_id id, cui__fold_state *st, bo
     return true;
 }
 
-static void cui__fold_body_end(cui_ctx *ui, bool open) {
+void cui__fold_body_end(cui_ctx *ui, bool open) {
     if (!open) cui_pop_disabled(ui);
     cui__close(ui);
     cui__close(ui);

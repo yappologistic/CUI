@@ -1,6 +1,6 @@
 # Icons
 
-CUI embeds 168 icons from [Lucide](https://lucide.dev) (ISC license). Each icon is a UTF-8 string, so it works on its own or inside any label:
+CUI embeds 173 icons from [Lucide](https://lucide.dev) (ISC license). Each icon is a UTF-8 string, so it works on its own or inside any label:
 
 ```c
 cui_icon(ui, CUI_ICON_ZAP, 16, CUI_COLOR_ACCENT);
@@ -56,6 +56,8 @@ cui_text(ui, CUI_ICON_CHECK " Saved");          /* inline, centered on the text 
 | `CUI_ICON_COMPASS` | `CUI_ICON_HISTORY` | `CUI_ICON_ARCHIVE` | `CUI_ICON_CIRCLE` |
 | `CUI_ICON_SQUARE_CHECK` | `CUI_ICON_SQUARE` | `CUI_ICON_SKIP_BACK` | `CUI_ICON_SKIP_FORWARD` |
 | `CUI_ICON_SHUFFLE` | `CUI_ICON_REPEAT` | `CUI_ICON_RADIO` | `CUI_ICON_AUDIO_LINES` |
+| `CUI_ICON_LIGHTBULB` | `CUI_ICON_TEXT_QUOTE` | `CUI_ICON_LIST_ORDERED` | `CUI_ICON_LIST_TODO` |
+| `CUI_ICON_STRIKETHROUGH` |  |  |  |
 
 ## Using any Lucide icon
 

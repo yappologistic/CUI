@@ -54,6 +54,7 @@ static const char *const ty_sql[] = { "integer", "int", "smallint", "bigint", "t
                                       "time", "timestamp", "timestamptz", "interval", "uuid", "json", "jsonb", "blob", "bytea",
                                       "serial", "bigserial", "money", "xml", "array", "map", "struct", NULL };
 static const char *const const_sql[] = { "null", "true", "false", NULL };
+static const char *const const_yaml[] = { "true", "false", "null", "~", NULL };
 static const char *const none[] = { NULL };
 
 cui__lang cui__lang_for(const char *lang) {
@@ -78,6 +79,8 @@ cui__lang cui__lang_for(const char *lang) {
         l.no_caps_types = true; l.fold_case = true;
     } else if (!strcmp(lang, "html") || !strcmp(lang, "xml")) {
         l.markup = true;
+    } else if (!strcmp(lang, "yaml") || !strcmp(lang, "yml")) {
+        l.yaml = true; l.line_comment = "#"; l.consts = const_yaml; l.fold_case = true;
     } else if (!strcmp(lang, "text") || !strcmp(lang, "plain")) {
         l.plain = true;
     }
@@ -102,9 +105,59 @@ static bool cui__in_list(const char *const *list, const char *s, int n, bool fol
 static bool cui__ident_start(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '_' || (unsigned char)c >= 0x80; }
 static bool cui__ident_char(char c) { return cui__ident_start(c) || (c >= '0' && c <= '9'); }
 
+/* Where a plain value or key of YAML ends: at ": ", at a comment, or at a bracket or comma inside of brackets. */
+static int cui__yaml_plain(const char *s, int n, int i, bool flow) {
+    int st = i;
+    for (; i < n; i++) {
+        bool last = i + 1 == n || s[i + 1] == ' ' || s[i + 1] == '\t';
+        if ((s[i] == ':' && last) || (s[i] == '#' && i > st && (s[i - 1] == ' ' || s[i - 1] == '\t')) || (flow && strchr("[]{},", s[i]))) break;
+    }
+    while (i > st && (s[i - 1] == ' ' || s[i - 1] == '\t')) i--;
+    return i;
+}
+
+/* YAML, one line: keys as in JSON, and values that are text without quotes. */
+static int cui__tokenize_yaml(const cui__lang *L, const char *s, int n, cui__tok *out, int cap) {
+    int count = 0, depth = 0;
+    bool key = true;   /* one may begin here */
+    for (int i = 0; i < n;) {
+        int st = i, kind = TK_PUNCT;
+        char c = s[i++];
+        bool last = i == n || s[i] == ' ' || s[i] == '\t';
+        if (c == ' ' || c == '\t') {
+            while (i < n && (s[i] == ' ' || s[i] == '\t')) i++;
+            kind = TK_TEXT;
+        } else if (c == '#' && (st == 0 || s[st - 1] == ' ' || s[st - 1] == '\t')) {
+            i = n; kind = TK_COMMENT;
+        } else if (c == '[' || c == '{') { depth++; key = true; }
+        else if (c == ']' || c == '}') { depth = CUI_MAX(depth - 1, 0); key = false; }
+        else if (c == ',' && depth) key = true;
+        else if (c == ':' && last) key = false;
+        else if (!(c == '-' && key && last)) {   /* a dash begins an item, which may begin with a key */
+            if (c == '"' || c == '\'') {
+                while (i < n && s[i] != c) i += s[i] == '\\' && c == '"' && i + 1 < n ? 2 : 1;
+                if (i < n) i++;
+                kind = TK_STRING;
+            } else {
+                i = CUI_MAX(cui__yaml_plain(s, n, st, depth > 0), st + 1);
+                int d = st + (c == '-' || c == '+' ? 1 : 0), e = d;
+                while (e < i && ((s[e] >= '0' && s[e] <= '9') || (e > d && strchr(".-+:_eETZx", s[e])))) e++;
+                kind = e == i && e > d ? TK_NUMBER : cui__in_list(L->consts, s + st, i - st, L->fold_case) ? TK_CONST : TK_TEXT;
+            }
+            int k = i;
+            while (k < n && (s[k] == ' ' || s[k] == '\t')) k++;
+            if (key && k < n && s[k] == ':' && (k + 1 == n || s[k + 1] == ' ' || s[k + 1] == '\t')) kind = TK_FUNC;
+            key = false;
+        }
+        if (count < cap) out[count++] = (cui__tok){ st, i - st, (uint8_t)kind };
+    }
+    return count;
+}
+
 /* Tokenize one line. *state carries multi-line lexical state between lines:
  * 0 normal, 1 block/markup comment, 2 inside markup tag, 3/4 inside "/' attr, 5 CDATA. */
 int cui__tokenize_ex(const cui__lang *L, bool json, const char *s, int n, int *state, cui__tok *out, int cap) {
+    if (L->yaml) return cui__tokenize_yaml(L, s, n, out, cap);
     int count = 0, i = 0;
 #define EMIT(st, ln, k) do { if (count < cap) { out[count].start = (st); out[count].len = (ln); out[count].kind = (uint8_t)(k); count++; } } while (0)
     if (L->plain) { if (n > 0) EMIT(0, n, TK_TEXT); return count; }

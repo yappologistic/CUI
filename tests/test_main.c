@@ -15768,6 +15768,97 @@ static bool md_find_link(cui_ctx *ui, md_test *m, float y, cui_vec2 *at) {
 static unsigned md_rng = 0x2545F491u;
 static unsigned md_rand(void) { md_rng ^= md_rng << 13; md_rng ^= md_rng >> 17; md_rng ^= md_rng << 5; return md_rng; }
 
+static bool has_color(cui_ctx *ui, cui_color want);
+static float md_height(cui_ctx *ui, md_test *m, const char *text) {
+    snprintf(m->text, sizeof m->text, "%s", text);
+    md_frames(ui, m, 3);
+    return md_rect(ui).h;
+}
+static void test_markdown_alerts(void) {
+    printf("markdown: alerts, front matter\n");
+    cui_ctx *ui = new_ctx();
+    static md_test m;
+    memset(&m, 0, sizeof m);
+    /* an alert has its name above the text, and the color of its tone */
+    const cui_theme *t = cui_theme_get(ui);
+    const struct { const char *name; cui_color tone; } kinds[] = {
+        { "NOTE", t->tone_sky }, { "tip", t->colors[CUI_TOKEN_SUCCESS] }, { "Important", t->tone_violet },
+        { "WARNING", t->colors[CUI_TOKEN_WARNING] }, { "CAUTION", t->colors[CUI_TOKEN_DANGER] },
+    };
+    float line = md_height(ui, &m, "> text");
+    for (int k = 0; k < 5; k++) {
+        char text[64];
+        cui_color tone = kinds[k].tone;
+        snprintf(text, sizeof text, "> [!%s]", kinds[k].name);
+        CHECK_NEAR(md_height(ui, &m, text), line, 0.5f);
+        CHECK(has_color(ui, tone));
+        snprintf(text, sizeof text, "> [!%s]  \r\n>\r\n> text", kinds[k].name);
+        float h = md_height(ui, &m, text);
+        CHECK(h > line * 2 && h < line * 2.5f);
+        CHECK(has_color(ui, tone));
+    }
+    /* none of these is one: the mark is only part of the line, not in the first line, or in a list or another quote */
+    static const char *const plain[] = { "> [!NOTE] text", "> [!NOTES]", "> [NOTE]", "> text\n> [!NOTE]", ">\n> [!NOTE]", "- > [!NOTE]\n  > text", "> > [!NOTE]\n> > text", "[!NOTE]", ">     [!NOTE]" };
+    for (int k = 0; k < (int)(sizeof plain / sizeof plain[0]); k++) {
+        CHECK(md_height(ui, &m, plain[k]) > 0);
+        CHECK(!has_color(ui, kinds[0].tone));
+    }
+    /* its text is markdown, and a line without > is not part of the name */
+    md_height(ui, &m, "> [!NOTE]\n> see [this](https://e.org)");
+    cui_rect r = md_rect(ui);
+    cui_vec2 at;
+    CHECK(md_find_link(ui, &m, r.y + r.h - line / 2, &at));
+    CHECK_NEAR(md_height(ui, &m, "> [!NOTE]\ntext"), md_height(ui, &m, "> [!NOTE]\n\ntext"), 0.5f);
+
+    /* comments are not shown */
+    static const char *const comments[][2] = {
+        { "a\n\n<!-- b -->\n\nc", "a\n\nc" }, { "a\n<!-- b -->\nc", "a\n\nc" }, { "<!-- # b\n\n- c\n\n```\nd\n``` -->\na", "a" },
+        { "<!-- b\n--> a", "a" }, { "- a\n  <!-- b\n  c -->\n- d", "- a\n- d" }, { "> a\n> <!-- b -->", "> a" },
+        { "a\n\n<!-- b", "a\n\n\\<!-- b" },   /* not closed: text */
+    };
+    for (int k = 0; k < (int)(sizeof comments / sizeof comments[0]); k++)
+        CHECK_NEAR(md_height(ui, &m, comments[k][0]), md_height(ui, &m, comments[k][1]), 0.5f);
+    md_height(ui, &m, "a <!-- b --> c");
+    int shown = text_in_color(ui, cui_color_of(ui, CUI_COLOR_FOREGROUND));
+    md_height(ui, &m, "a c");
+    CHECK(shown == text_in_color(ui, cui_color_of(ui, CUI_COLOR_FOREGROUND)) && shown > 0);
+
+    /* front matter is a block of YAML: as tall as one in a fence */
+    float code = md_height(ui, &m, "```yaml\na: 1\nb: 2\n```\n\ntext");
+    CHECK_NEAR(md_height(ui, &m, "---\na: 1\nb: 2\n---\n\ntext"), code, 0.5f);
+    CHECK_NEAR(md_height(ui, &m, "--- \r\na: 1\r\nb: 2\r\n...\r\ntext"), code, 0.5f);
+    CHECK_NEAR(md_height(ui, &m, "---\n# a\n\n---"), md_height(ui, &m, "```yaml\n# a\n\n```"), 0.5f);
+    /* a rule, and text or a heading */
+    CHECK_NEAR(md_height(ui, &m, "---\n\na: 1\n\n---"), md_height(ui, &m, "***\n\na: 1\n\n***"), 0.5f);
+    CHECK_NEAR(md_height(ui, &m, "---\na: 1"), md_height(ui, &m, "***\na: 1"), 0.5f);
+    CHECK_NEAR(md_height(ui, &m, "---\n---\na"), md_height(ui, &m, "***\n***\na"), 0.5f);
+    CHECK_NEAR(md_height(ui, &m, "\n---\na: 1\n---"), md_height(ui, &m, "***\n# a: 1") , line * 2);
+    /* tasks below it keep their offsets */
+    snprintf(m.text, sizeof m.text, "---\na: 1\n---\n- [ ] task");
+    md_frames(ui, &m, 3);
+    r = md_rect(ui);
+    m.toggles = 0;
+    click_at(ui, build_md, &m, r.x + 9, r.y + r.h - line / 2);
+    CHECK(m.toggles == 1 && m.res.task_line == 4 && cui_markdown_apply_task(m.text, &m.res));
+    CHECK(!strcmp(m.text, "---\na: 1\n---\n- [x] task"));
+
+    /* text that arrives: neither shows as something else first, so the view only grows */
+    static const char *const replies[] = { "> [!IMPORTANT]\n> Save first.\n", "---\ntitle: Notes\ntags: [a, b]\n---\n\nDone.", "---\n\nA rule." };
+    m.streaming = true;
+    for (int k = 0; k < 3; k++) {
+        int n = (int)strlen(replies[k]);
+        float prev = 0;
+        snprintf(m.text, sizeof m.text, "%s", replies[k]);
+        for (m.length = 1; m.length <= n; m.length++) {
+            if (k > 0 && m.length < 3) continue;   /* the dashes, one after the other */
+            md_frames(ui, &m, 2);
+            float h = md_rect(ui).h;
+            CHECK(h > prev - line * (k == 1 ? 1.1f : 0.05f));   /* the closing --- was a line of the YAML while it arrived */
+            prev = h;
+        }
+    }
+    cui_destroy(ui);
+}
 static void test_markdown(void) {
     printf("markdown: edge cases, links, tasks, keys, streaming, fuzz\n");
     cui_ctx *ui = new_ctx();
@@ -15929,7 +16020,7 @@ static void test_markdown(void) {
     /* random markdown-ish input at random widths */
     {
         static const char *const bits[] = { "*", "**", "_", "~~", "`", "```", "[", "](", ")", "<", ">", "#", "- ", "1. ", "|", "\n", "\n\n",
-                                            "  ", "\t", "\\", "&amp;", "[ ]", "[x]", "https://", "www.", "word ", "\xc3\xa9", "\xff", "---", "\r\n", "!" };
+                                            "  ", "\t", "\\", "&amp;", "[ ]", "[x]", "https://", "www.", "word ", "> [!NOTE]\n", "---\na: ", "\xc3\xa9", "\xff", "---", "\r\n", "!" };
         for (int iter = 0; iter < 400; iter++) {
             int o = 0, parts = (int)(md_rand() % 120);
             for (int k = 0; k < parts; k++) {
@@ -16861,6 +16952,1690 @@ static void test_code_editor(void) {
     cui_destroy(ui);
 }
 
+/* ---- markdown editor ---- */
+
+typedef struct {
+    char buf[4096];
+    char *big;
+    size_t cap;
+    bool ro, bar;
+    float width;
+    char other[32];
+    cui_markdown_editor_result r;
+    bool any_changed, any_refused;
+} mde_ctx;
+static void build_mde(cui_ctx *ui, void *u) {
+    mde_ctx *c = u;
+    cui_column(ui, .pad = 20, .gap = 12) {
+        c->r = cui_markdown_editor(ui, "md", c->big ? c->big : c->buf, c->cap ? c->cap : sizeof c->buf, .read_only = c->ro, .height = 300,
+                                   .width = CUI_PX(c->width > 0 ? c->width : 600), .toolbar = c->bar);
+        c->any_changed |= c->r.changed;
+        c->any_refused |= c->r.refused;
+        cui_input(ui, "after", c->other, sizeof c->other, .width = CUI_PX(200));
+    }
+}
+/* The text with the selection in it: { and } around it, or | for the caret alone. ^ is a | of the text. */
+static void mde_set(cui_ctx *ui, mde_ctx *c, const char *s) {
+    int n = 0, a = -1, b = -1;
+    for (; *s; s++) {
+        if (*s == '|') a = b = n;
+        else if (*s == '{') a = n;
+        else if (*s == '}') b = n;
+        else c->buf[n++] = *s == '^' ? '|' : *s;
+    }
+    c->buf[n] = 0;
+    cui_focus_id(ui, cui_make_id(ui, "md"));
+    run(ui, build_mde, c, 1);
+    key(ui, build_mde, c, CUI_KEY_HOME, CUI_MOD_CTRL);
+    for (int i = 0; i < a;) { i++; if (c->r.cursor < a && ((unsigned char)c->buf[i] & 0xC0) != 0x80 && !(c->buf[i] == '\n' && c->buf[i - 1] == '\r')) key(ui, build_mde, c, CUI_KEY_RIGHT, 0); }
+    for (int i = a; i < b;) { i++; if (c->r.cursor < b && ((unsigned char)c->buf[i] & 0xC0) != 0x80 && !(c->buf[i] == '\n' && c->buf[i - 1] == '\r')) key(ui, build_mde, c, CUI_KEY_RIGHT, CUI_MOD_SHIFT); }
+    CHECK(c->r.anchor == a && c->r.cursor == b);
+}
+static bool mde_is(const mde_ctx *c, const char *want) {
+    char got[4200];
+    int n = 0, a = c->r.cursor < c->r.anchor ? c->r.cursor : c->r.anchor, b = c->r.cursor + c->r.anchor - a;
+    for (int i = 0; i <= (int)strlen(c->buf); i++) {
+        if (i == a) got[n++] = a == b ? '|' : '{';
+        if (i == b && a != b) got[n++] = '}';
+        if (c->buf[i]) got[n++] = c->buf[i] == '|' ? '^' : c->buf[i];
+    }
+    got[n] = 0;
+    if (!strcmp(got, want)) return true;
+    printf("    want: %s\n    got:  %s\n", want, got);
+    return false;
+}
+typedef struct { const char *before; cui_key key; int mods; const char *after; } mde_case;
+static void mde_cases(cui_ctx *ui, mde_ctx *c, const mde_case *t, int n) {
+    for (int i = 0; i < n; i++) {
+        mde_set(ui, c, t[i].before);
+        char was[4096];
+        snprintf(was, sizeof was, "%s", c->buf);
+        key(ui, build_mde, c, t[i].key, t[i].mods);
+        CHECK(mde_is(c, t[i].after));
+        if (!strcmp(was, c->buf)) continue;
+        key(ui, build_mde, c, CUI_KEY_Z, CUI_MOD_PRIMARY);   /* each is one step to undo */
+        CHECK(strcmp(c->buf, was) == 0);
+        key(ui, build_mde, c, CUI_KEY_Z, CUI_MOD_PRIMARY | CUI_MOD_SHIFT);
+    }
+}
+
+static void test_markdown_editor_keys(void) {
+    printf("markdown editor: bold, italic, code, links, lists\n");
+    cui_ctx *ui = new_ctx();
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+    const int P = CUI_MOD_PRIMARY, S = CUI_MOD_SHIFT;
+    const mde_case marks[] = {
+        { "one {two} three", CUI_KEY_B, P, "one **{two}** three" },
+        { "one **{two}** three", CUI_KEY_B, P, "one {two} three" },
+        { "one {**two**} three", CUI_KEY_B, P, "one {two} three" },
+        { "one tw|o three", CUI_KEY_B, P, "one **tw|o** three" },
+        { "one **tw|o four** three", CUI_KEY_B, P, "one tw|o four three" },
+        { "one { two } three", CUI_KEY_B, P, "one { **two** } three" },
+        { "{one **two** three}", CUI_KEY_B, P, "**{one two three}**" },
+        { "**one {two** three}", CUI_KEY_B, P, "**one {two three}**" },
+        { "*{one}*", CUI_KEY_B, P, "***{one}***" },
+        { "***{one}***", CUI_KEY_B, P, "*{one}*" },
+        { "***{one}***", CUI_KEY_I, P, "**{one}**" },
+        { "**_{one}_**", CUI_KEY_I, P, "**{one}**" },
+        { "**_{one}_**", CUI_KEY_B, P, "_{one}_" },
+        { "**a *{b}* c**", CUI_KEY_B, P, "a *{b}* c" },
+        { "**a *{b}* c**", CUI_KEY_I, P, "**a {b} c**" },
+        { "__{one}__", CUI_KEY_B, P, "{one}" },
+        { "a {b} c", CUI_KEY_I, P, "a *{b}* c" },
+        { "a {b} c", CUI_KEY_E, P, "a `{b}` c" },
+        { "a `{b}` c", CUI_KEY_E, P, "a {b} c" },
+        { "a {b`c} d", CUI_KEY_E, P, "a `` {b`c} `` d" },
+        { "{one\n\n- two\n# three}", CUI_KEY_B, P, "**{one**\n\n- **two**\n# **three}**" },
+        { "a | b", CUI_KEY_B, P, "a **|** b" },
+        { "a **|** b", CUI_KEY_B, P, "a | b" },
+        { "a **|** b", CUI_KEY_I, P, "a ***|*** b" },
+        { "a ***|*** b", CUI_KEY_I, P, "a **|** b" },
+        { "a ***|*** b", CUI_KEY_B, P, "a *|* b" },
+        { "```\n{a}\n```", CUI_KEY_B, P, "```\n{a}\n```" },
+        { "{one\ntwo}", CUI_KEY_B, P, "**{one\ntwo}**" },   /* lines of one paragraph */
+        { "**one\n{two}** x", CUI_KEY_B, P, "one\n{two} x" },
+        { "**o{n}e\ntwo** x", CUI_KEY_B, P, "o{n}e\ntwo x" },
+        { "`one\n{two}` x", CUI_KEY_E, P, "one\n{two} x" },
+        { "> {one\n> two}", CUI_KEY_B, P, "> **{one\n> two}**" },
+        { "> **one\n> {two}** x", CUI_KEY_B, P, "> one\n> {two} x" },
+        { "> **{one}\n> two** x", CUI_KEY_I, P, "> ***{one}*\n> two** x" },
+        { "a `b {c} d` e", CUI_KEY_B, P, "a **`b {c} d`** e" },   /* marks in code would be text */
+        { "a {b `c} d` e", CUI_KEY_B, P, "a **{b `c} d`** e" },
+        { "*a {b* c} d", CUI_KEY_B, P, "***a {b* c}** d" },   /* spans nest and do not cross */
+        { "{a [b} c](u) d", CUI_KEY_B, P, "**{a [b} c](u)** d" },
+        { "a [b {c](u) d} e", CUI_KEY_I, P, "a *[b {c](u) d}* e" },
+        { "a [b {c} d](u) e", CUI_KEY_B, P, "a [b **{c}** d](u) e" },
+        { "a [b](u{) c} d", CUI_KEY_B, P, "a [b](u{) **c}** d" },   /* an end in a mark goes on to the text */
+        { "**a*{* **b} c** d", CUI_KEY_B, P, "**a*{* b} c d" },
+        { "**ab**{cd}", CUI_KEY_B, P, "**ab{cd}**" },
+        { "a {*b* c} d", CUI_KEY_E, P, "a `{*b* c}` d" },
+        { "a \\{* b}", CUI_KEY_B, P, "a **\\{* b}**" },
+        { "a {b} c", CUI_KEY_X, P | S, "a ~~{b}~~ c" },
+        { "a ~~b {c}~~ d", CUI_KEY_X, P | S, "a b {c} d" },
+        { "a **~~{b}~~** c", CUI_KEY_X, P | S, "a **{b}** c" },
+        { "a | b", CUI_KEY_X, P | S, "a ~~|~~ b" },
+        { "```\na\n```\n|b", CUI_KEY_B, P, "```\na\n```\n**|b**" },
+        { "{```\na\n```\nb}", CUI_KEY_B, P, "{```\na\n```\n**b}**" },   /* code in the selection stays */
+        /* front matter is YAML: no styles, no lists, no heading from the --- under it */
+        { "---\na: {b}\n---\nc", CUI_KEY_B, P, "---\na: {b}\n---\nc" },
+        { "---\n- a|\n---\nc", CUI_KEY_ENTER, 0, "---\n- a\n|\n---\nc" },
+        { "---\na:\n  - b|\n...\nc", CUI_KEY_ENTER, 0, "---\na:\n  - b\n  |\n...\nc" },
+        { "---\n- a|\nc", CUI_KEY_ENTER, 0, "---\n- a\n- |\nc" },   /* not closed */
+        { "---\n\n- a|\n\n---", CUI_KEY_ENTER, 0, "---\n\n- a\n- |\n\n---" },   /* two rules */
+        { "a {b```c} d", CUI_KEY_E, P, "a ```` {b```c} ```` d" },
+        { "\xc3\xa9t{\xc3\xa9} z", CUI_KEY_B, P, "\xc3\xa9t**{\xc3\xa9}** z" },
+        { "see {here} now", CUI_KEY_K, P, "see [here](|) now" },
+        { "see he|re now", CUI_KEY_K, P, "see [here](|) now" },
+        { "see | now", CUI_KEY_K, P, "see [](|) now" },
+        { "see {https://a.b/c} now", CUI_KEY_K, P, "see [|](https://a.b/c) now" },
+        { "a `{xxx}` b", CUI_KEY_K, P, "a [`xxx`](|) b" },   /* around the marks of what it links */
+        { "a `xx|x` b", CUI_KEY_K, P, "a [`xxx`](|) b" },
+        { "a `x {y} z` b", CUI_KEY_K, P, "a [`x y z`](|) b" },
+        { "a {`xxx`} b", CUI_KEY_K, P, "a [`xxx`](|) b" },
+        { "a `{https://a.b/c}` b", CUI_KEY_K, P, "a [`https://a.b/c`](|) b" },
+        { "a **{xxx}** b", CUI_KEY_K, P, "a [**xxx**](|) b" },
+        { "a *xx|x* b", CUI_KEY_K, P, "a [*xxx*](|) b" },
+        { "a ~~{xxx}~~ b", CUI_KEY_K, P, "a [~~xxx~~](|) b" },
+        { "a ***{xxx}*** b", CUI_KEY_K, P, "a [***xxx***](|) b" },
+        { "a **`{xxx}`** b", CUI_KEY_K, P, "a [**`xxx`**](|) b" },
+        { "a **x {y} z** b", CUI_KEY_K, P, "a **x [y](|) z** b" },   /* a part of it stays inside */
+        { "a **x {y** z} b", CUI_KEY_K, P, "a [**x y** z](|) b" },
+        { "a {b [c](u)} d", CUI_KEY_K, P, "a {b [c](u)} d" },
+        { "**[c](u) {b** d}", CUI_KEY_K, P, "**[c](u) {b** d}" },
+        { "{one\ntwo}", CUI_KEY_K, P, "[one\ntwo](|)" },
+        { "{one\n\ntwo}", CUI_KEY_K, P, "{one\n\ntwo}" },
+        { "a **x *{y}*** b", CUI_KEY_K, P, "a **x [*y*](|)** b" },
+        { "a ~~***{x}***~~ b", CUI_KEY_K, P, "a [~~***x***~~](|) b" },
+        { "a *~~{x}~~ y* b", CUI_KEY_K, P, "a *[~~x~~](|) y* b" },
+        { "see [he|re](u) now", CUI_KEY_K, P, "see he|re now" },   /* in a link: its text stays */
+        { "see [here](u|) now", CUI_KEY_K, P, "see here| now" },
+        { "see [here](|) now", CUI_KEY_K, P, "see here| now" },
+        { "see [a {b} c](u \"t\") now", CUI_KEY_K, P, "see a {b} c now" },
+        { "see [a](http://{b.c}) now", CUI_KEY_K, P, "see a| now" },
+        { "see {[here](u)} now", CUI_KEY_K, P, "see {here} now" },
+        { "{- [here](u)}", CUI_KEY_K, P, "{- here}" },
+        { "a **[{b}](u)** c", CUI_KEY_K, P, "a **{b}** c" },
+        { "a [**`{b}`**](u) c", CUI_KEY_K, P, "a **`{b}`** c" },
+        { "> [a\n> b|](u) c", CUI_KEY_K, P, "> a\n> b| c" },
+        { "[a\r\nb|](u) c", CUI_KEY_K, P, "a\r\nb| c" },   /* \r\n stays, and so does the caret */
+        { "{a\r\nb}\r\nc", CUI_KEY_K, P, "[a\r\nb](|)\r\nc" },
+        { "{a\r\nb} c", CUI_KEY_B, P, "**{a\r\nb}** c" },
+        { "{one\r\n\r\n```\r\nx\r\n```\r\n\r\ntwo}", CUI_KEY_B, P, "**{one**\r\n\r\n```\r\nx\r\n```\r\n\r\n**two}**" },
+        { "1. a\r\n{2. b\r\n3. c}\r\n4. d", CUI_KEY_TAB, 0, "1. a\r\n{   1. b\r\n   2. c}\r\n2. d" },
+        { "[{1. a}](u)", CUI_KEY_K, P, "{1\\. a}" },   /* and stays text at the start of a line */
+        { "[# a|](u) b", CUI_KEY_K, P, "\\# a| b" },
+        { "- [- a|](u)", CUI_KEY_K, P, "- \\- a|" },
+        { "a\n[---|](u)", CUI_KEY_K, P, "a\n\\---|" },
+        { "[> a|](u)", CUI_KEY_K, P, "\\> a|" },
+        { "## [# a|](u)", CUI_KEY_K, P, "## # a|" },
+        { "see [|](https://a.b/c) now", CUI_KEY_K, P, "see |https://a.b/c now" },   /* no text: the address */
+        { "see [](|) now", CUI_KEY_K, P, "see | now" },
+        { "see <https://a|.b/c> now", CUI_KEY_K, P, "see https://a|.b/c now" },
+        { "see ![he|re](u)", CUI_KEY_K, P, "see ![he|re](u)" },   /* an image is no link */
+        { "{![a](u)}", CUI_KEY_K, P, "[![a](u)](|)" },   /* unless all of it is meant */
+        { "a {![x](u) ![y](v)} c", CUI_KEY_K, P, "a [![x](u) ![y](v)](|) c" },
+        { "a {![x](u) b} c", CUI_KEY_K, P, "a [![x](u) b](|) c" },
+        { "a **{![b](u)}** c", CUI_KEY_K, P, "a [**![b](u)**](|) c" },
+        { "{![a](u) [b](v)}", CUI_KEY_K, P, "{![a](u) [b](v)}" },
+        { "{see https://a.b}", CUI_KEY_K, P, "{see https://a.b}" },
+        { "a {&amp;x} b", CUI_KEY_K, P, "a [&amp;x](|) b" },   /* an entity is text */
+        { "a {&amp;} b", CUI_KEY_B, P, "a **{&amp;}** b" },
+        { "**{x&lt;}** b", CUI_KEY_B, P, "{x&lt;} b" },
+        { "[![he|re](u)](v)", CUI_KEY_K, P, "![he|re](u)" },
+        { "`[he|re](u) b`", CUI_KEY_K, P, "[`[here](u) b`](|)" },
+        { "![a](u|)", CUI_KEY_K, P, "![a](u|)" },
+        { "![a]({https://a.b/c})", CUI_KEY_K, P, "![a]({https://a.b/c})" },
+        { "![a](|)", CUI_KEY_K, P, "![a](|)" },
+        { "![|](u)", CUI_KEY_K, P, "![|](u)" },
+        { "wow!{x} a", CUI_KEY_K, P, "wow\\![x](|) a" },   /* nor becomes one */
+        { "wow!|", CUI_KEY_K, P, "wow\\![](|)" },
+        { "wow\\!{x} a", CUI_KEY_K, P, "wow\\![x](|) a" },
+        { "`a!`{x} a", CUI_KEY_K, P, "`a!`[x](|) a" },
+        { "!{https://a.b/c} a", CUI_KEY_K, P, "\\![|](https://a.b/c) a" },
+        { "a {x[0]} b", CUI_KEY_K, P, "a [x[0]](|) b" },   /* brackets in pairs are fine, others need a \\ */
+        { "a {x]y[z} b", CUI_KEY_K, P, "a [x\\]y\\[z](|) b" },
+        { "a {[x[y]} b", CUI_KEY_K, P, "a [\\[x[y]](|) b" },
+        { "a {x\\]y} b", CUI_KEY_K, P, "a [x\\]y](|) b" },
+        { "a {`x]y`} b", CUI_KEY_K, P, "a [`x]y`](|) b" },
+        { "a {x\\} b", CUI_KEY_K, P, "a [x\\\\](|) b" },
+        { "{https://a.b/c)} d", CUI_KEY_K, P, "[|](<https://a.b/c)>) d" },
+        { "{https://a.b/c_(d)} d", CUI_KEY_K, P, "[|](https://a.b/c_(d)) d" },
+        { "a **{\\*x}** b", CUI_KEY_K, P, "a [**\\*x**](|) b" },   /* an escape at an end of a span */
+        { "v\\{x} b", CUI_KEY_K, P, "v\\\\[x](|) b" },   /* a \\ that is text would escape the mark */
+        { "v\\{x} b", CUI_KEY_B, P, "v\\\\**{x}** b" },
+        { "v\\{x} b", CUI_KEY_E, P, "v\\\\`{x}` b" },
+        { "{x\\} b", CUI_KEY_B, P, "**{x\\\\}** b" },
+        { "{x\\} b", CUI_KEY_E, P, "`{x\\}` b" },
+        { "v\\|", CUI_KEY_B, P, "v\\\\**|**" },
+        { "**{\\*x}** b", CUI_KEY_B, P, "{\\*x} b" },
+        { "**{\\*x}** b", CUI_KEY_I, P, "***{\\*x}*** b" },
+        { "**{\\*x** b}", CUI_KEY_I, P, "***{\\*x** b}*" },
+        { "`**|**`", CUI_KEY_B, P, "`**|**`" },                         /* in code they are no marks */
+        { "a \\*|* b", CUI_KEY_I, P, "a \\**|** b" },                     /* nor is an escaped one */
+        { "> **on|e\ntwo**", CUI_KEY_B, P, "> on|e\ntwo" },             /* a quote goes on without its mark */
+        { "-     **on|e**", CUI_KEY_B, P, "-     **on|e**" },           /* code in an item */
+        { "10. a\n    > ```\n    > # co|de", CUI_KEY_B, P, "10. a\n    > ```\n    > # co|de" },   /* a fence in a quote in an item */
+        { "- ```\n  x\n# on|e", CUI_KEY_B, P, "- ```\n  x\n# **on|e**" },       /* a fence ends with its item, */
+        { "   ```\nx\n    ```\nco|de", CUI_KEY_B, P, "   ```\nx\n    ```\nco|de" },   /* and not with a mark that far in */
+        { "- a\n# b\n    co|de", CUI_KEY_B, P, "- a\n# b\n    co|de" },         /* no list after the heading */
+    };
+    mde_cases(ui, &c, marks, (int)(sizeof marks / sizeof marks[0]));
+    const mde_case lists[] = {
+        { "- one|", CUI_KEY_ENTER, 0, "- one\n- |" },
+        { "- one\n- |", CUI_KEY_ENTER, 0, "- one\n|" },
+        { "  * on|e", CUI_KEY_ENTER, 0, "  * on\n  * |e" },
+        { "9. one|", CUI_KEY_ENTER, 0, "9. one\n10. |" },
+        { "3)  one|", CUI_KEY_ENTER, 0, "3)  one\n4)  |" },
+        { "- [x] one|", CUI_KEY_ENTER, 0, "- [x] one\n- [ ] |" },
+        { "- [ ] |", CUI_KEY_ENTER, 0, "|" },
+        { "> one|", CUI_KEY_ENTER, 0, "> one\n> |" },
+        { "> one\n> |", CUI_KEY_ENTER, 0, "> one\n|" },
+        { "> - one|", CUI_KEY_ENTER, 0, "> - one\n> - |" },
+        { "> - |", CUI_KEY_ENTER, 0, "> |" },
+        { "|- one", CUI_KEY_ENTER, 0, "\n|- one" },
+        { "- one|", CUI_KEY_ENTER, S, "- one\n|" },
+        { "# one|", CUI_KEY_ENTER, 0, "# one\n|" },
+        { "one|", CUI_KEY_ENTER, 0, "one\n|" },
+        { "```c\n  a;|\n```", CUI_KEY_ENTER, 0, "```c\n  a;\n  |\n```" },
+        { "---|", CUI_KEY_ENTER, 0, "---\n|" },
+        { "- a\n- b|", CUI_KEY_TAB, 0, "- a\n  - b|" },
+        { "- a\n  - b|", CUI_KEY_TAB, S, "- a\n- b|" },
+        { "1. a\n2. b\n3. c|", CUI_KEY_TAB, 0, "1. a\n2. b\n   1. c|" },
+        { "1. a\n2. b|\n3. c\n4. d", CUI_KEY_TAB, 0, "1. a\n   1. b|\n2. c\n3. d" },
+        { "1. a\n2. b|\n3. c\n\n1. d\n2. e", CUI_KEY_TAB, 0, "1. a\n   1. b|\n2. c\n\n1. d\n2. e" },   /* two lists */
+        { "1. a\n   1. b|\n2. c", CUI_KEY_TAB, S, "1. a\n2. b|\n3. c" },
+        { "1. a\n   1. b|\n   2. c\n2. d", CUI_KEY_TAB, S, "1. a\n2. b|\n   1. c\n3. d" },
+        { "1. a\n2. b|\n   1. c\n3. d", CUI_KEY_TAB, 0, "1. a\n   1. b|\n      1. c\n2. d" },
+        { "1. a\n{2. b\n3. c}\n4. d", CUI_KEY_TAB, 0, "1. a\n{   1. b\n   2. c}\n2. d" },
+        { "1. a\n   1. b\n2. c|", CUI_KEY_TAB, 0, "1. a\n   1. b\n   2. c|" },
+        { "5. a|\n6. b\n\n7. c\n\nd\n\n9. e", CUI_KEY_ENTER, 0, "5. a\n6. |\n7. b\n\n8. c\n\nd\n\n9. e" },
+        { "1. a|\n1. b\n1. c", CUI_KEY_ENTER, 0, "1. a\n1. |\n1. b\n1. c" },
+        { "8. a|\n9. b", CUI_KEY_ENTER, 0, "8. a\n9. |\n10. b" },
+        { "> [!NOTE]|", CUI_KEY_ENTER, 0, "> [!NOTE]\n> |" },
+        { "> [!{NOTE}]", CUI_KEY_B, P, "> [!{NOTE}]" },
+        { "- ```c|", CUI_KEY_ENTER, 0, "- ```c\n  |" },   /* code in the item, not another one */
+        { "2. ```c|\n   x\n   ```", CUI_KEY_ENTER, 0, "2. ```c\n   |\n   x\n   ```" },
+        { "1. a\n2. b|\n3. c\n   5. x", CUI_KEY_TAB, 0, "1. a\n   1. b|\n2. c\n   5. x" },   /* a list apart keeps its start */
+        { "1. a|\n   > q\n2. b", CUI_KEY_ENTER, 0, "1. a\n2. |\n   > q\n3. b" },   /* a quote in an item */
+        { "- a\n\n  > q\n- b|", CUI_KEY_TAB, 0, "- a\n\n  > q\n  - b|" },
+        { "- a\n- b|\n  > - q\n- c", CUI_KEY_TAB, 0, "- a\n  - b|\n    > - q\n- c" },
+        { "9. a|\n   > - q\n   >   r", CUI_KEY_ENTER, 0, "9. a\n10. |\n    > - q\n    >   r" },
+        { "- a\n\ntext\n\n- b|", CUI_KEY_TAB, 0, "- a\n\ntext\n\n- b|" },   /* the first of its own list */
+        { "- a\n- b|\n\n  more\n\n  ```\n  x\n  ```\n- c", CUI_KEY_TAB, 0, "- a\n  - b|\n\n    more\n\n    ```\n    x\n    ```\n- c" },
+        { "- a\n  - b|\n\n    more\n\ntext", CUI_KEY_TAB, S, "- a\n- b|\n\n  more\n\ntext" },
+        /* a number with another digit moves what is in its item */
+        { "8. a|\n9. b\n   - c\n\n   text\n10. d\n    - e", CUI_KEY_ENTER, 0, "8. a\n9. |\n10. b\n    - c\n\n    text\n11. d\n    - e" },
+        { "9. a|\n   - c", CUI_KEY_ENTER, 0, "9. a\n10. |\n    - c" },
+        { "9. a\n10. b|\n    - c", CUI_KEY_TAB, 0, "9. a\n   1. b|\n      - c" },
+        { "1. a|\n2. b\n   1. c\n   1. d", CUI_KEY_ENTER, 0, "1. a\n2. |\n3. b\n   1. c\n   1. d" },
+        { "1. a|\n   text\n1. b", CUI_KEY_ENTER, 0, "1. a\n1. |\n   text\n1. b" },
+        { "a\r\n|b", CUI_KEY_BACKSPACE, 0, "a|b" },
+        { "a|\r\nb", CUI_KEY_DELETE, 0, "a|b" },
+        { "a|\r\nb", CUI_KEY_RIGHT, 0, "a\r\n|b" },
+        { "a\r\n|b", CUI_KEY_LEFT, 0, "a|\r\nb" },
+        { "- a\n  - b|", CUI_KEY_TAB, 0, "- a\n  - b|" },   /* already as deep as it can be */
+        { "- a|", CUI_KEY_TAB, 0, "- a|" },
+        { "10. a\n- b|", CUI_KEY_TAB, 0, "10. a\n    - b|" },
+        { "- a\n{- b\n- c}", CUI_KEY_TAB, 0, "- a\n{  - b\n  - c}" },
+        { "- a\n{  - b\n  - c}", CUI_KEY_TAB, S, "- a\n{- b\n- c}" },
+        { "> - a\n> - b|", CUI_KEY_TAB, 0, "> - a\n>   - b|" },
+        { "```\na|\n```", CUI_KEY_TAB, 0, "```\na    |\n```" },
+        { "```\n    a|\n```", CUI_KEY_TAB, S, "```\na|\n```" },
+    };
+    mde_cases(ui, &c, lists, (int)(sizeof lists / sizeof lists[0]));
+
+    /* Tab moves the focus in plain text, and in a list after Escape */
+    mde_set(ui, &c, "plain|");
+    run(ui, build_mde, &c, 1);
+    key(ui, build_mde, &c, CUI_KEY_TAB, 0);
+    run(ui, build_mde, &c, 1);
+    CHECK(!c.r.focused && strcmp(c.buf, "plain") == 0);
+    mde_set(ui, &c, "- a\n- b|");
+    key(ui, build_mde, &c, CUI_KEY_ESCAPE, 0);
+    key(ui, build_mde, &c, CUI_KEY_TAB, 0);
+    run(ui, build_mde, &c, 1);
+    CHECK(!c.r.focused && strcmp(c.buf, "- a\n- b") == 0);
+
+    /* read only: selection and copy, no edit */
+    mde_set(ui, &c, "- {a b}");
+    c.ro = true;
+    c.any_changed = false;
+    static const cui_key keys[] = { CUI_KEY_B, CUI_KEY_I, CUI_KEY_E, CUI_KEY_K, CUI_KEY_X, CUI_KEY_V, CUI_KEY_Z };
+    for (int i = 0; i < (int)(sizeof keys / sizeof keys[0]); i++) key(ui, build_mde, &c, keys[i], P);
+    key(ui, build_mde, &c, CUI_KEY_ENTER, 0);
+    key(ui, build_mde, &c, CUI_KEY_BACKSPACE, 0);
+    type(ui, build_mde, &c, "z");
+    CHECK(!c.any_changed && strcmp(c.buf, "- a b") == 0);
+    CHECK(strcmp(g_clip, "a b") == 0);
+    c.ro = false;
+
+    /* what does not fit is refused whole */
+    mde_set(ui, &c, "ab{cd}ef");
+    c.cap = 9;
+    c.any_refused = c.any_changed = false;
+    key(ui, build_mde, &c, CUI_KEY_B, P);
+    CHECK(c.any_refused && !c.any_changed && mde_is(&c, "ab{cd}ef"));
+    /* also when only the counting after it does not fit, and then there is nothing to undo or redo */
+    for (int room = 5; room >= 4; room--) {
+        const char *was = "8. a\n9. b";
+        c.cap = sizeof c.buf;
+        mde_set(ui, &c, "8. a|\n9. b");
+        c.cap = strlen(was) + 1 + (size_t)room;
+        c.any_refused = c.any_changed = false;
+        key(ui, build_mde, &c, CUI_KEY_ENTER, 0);
+        if (room == 5) { CHECK(!c.any_refused && mde_is(&c, "8. a\n9. |\n10. b")); continue; }
+        CHECK(c.any_refused && !c.any_changed && mde_is(&c, "8. a|\n9. b"));
+        key(ui, build_mde, &c, CUI_KEY_Z, P | S);
+        CHECK(strcmp(c.buf, was) == 0);
+        /* two in one frame are refused both, and what can be redone stays */
+        type(ui, build_mde, &c, "!");
+        CHECK(mde_is(&c, "8. a!|\n9. b"));
+        key(ui, build_mde, &c, CUI_KEY_Z, P);
+        c.any_refused = c.any_changed = false;
+        for (int i = 0; i < 2; i++) { cui_input_key(ui, CUI_KEY_ENTER, true, 0); cui_input_key(ui, CUI_KEY_ENTER, false, 0); }
+        run(ui, build_mde, &c, 1);
+        CHECK(c.any_refused && !c.any_changed && mde_is(&c, "8. a|\n9. b"));
+        key(ui, build_mde, &c, CUI_KEY_Z, P | S);
+        CHECK(mde_is(&c, "8. a!|\n9. b"));
+    }
+    cui_destroy(ui);
+}
+
+/* Height of the caret's row, from the place the input method is told. */
+static cui_rect g_mde_caret;
+static void mde_caret(void *u, cui_rect r) { (void)u; g_mde_caret = r; }
+static cui_rect mde_caret_at(cui_ctx *ui, mde_ctx *c, const char *text) { mde_set(ui, c, text); run(ui, build_mde, c, 1); return g_mde_caret; }
+
+static void test_markdown_editor_layout(void) {
+    printf("markdown editor: styles, wrapping, pointer, scrolling\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = mde_caret });
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+    cui_rect er = rect_of(ui, cui_make_id(ui, "md"));
+    CHECK_NEAR(er.w, 600, 0.5f);
+
+    /* headings are taller, bold and code text is wider or narrower than plain */
+    cui_rect plain = mde_caret_at(ui, &c, "word|");
+    CHECK(mde_caret_at(ui, &c, "# word|").h > plain.h * 1.3f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "#word|").h, plain.h, 0.01f);
+    CHECK(mde_caret_at(ui, &c, "word|\n====").h > plain.h * 1.3f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "word|\n-").h, plain.h, 0.01f);   /* may still become a list */
+    /* the first line of a quote may make an alert of it: its name is bold */
+    static const char *const alerts[] = { "NOTE", "TIP", "IMPORTANT", "WARNING", "CAUTION", "note" };
+    for (int i = 0; i < (int)(sizeof alerts / sizeof alerts[0]); i++) {
+        char yes[64], no[64];
+        snprintf(yes, sizeof yes, "> [!%s]|\n> text", alerts[i]);
+        snprintf(no, sizeof no, "> [!%s]| x\n> text", alerts[i]);
+        float bold = mde_caret_at(ui, &c, yes).x;
+        CHECK(bold > mde_caret_at(ui, &c, no).x);
+        snprintf(no, sizeof no, "> text\n> [!%s]|", alerts[i]);
+        CHECK(bold > mde_caret_at(ui, &c, no).x);
+        snprintf(no, sizeof no, "[!%s]|", alerts[i]);
+        CHECK(bold - mde_caret_at(ui, &c, "> |[!").x > mde_caret_at(ui, &c, no).x - mde_caret_at(ui, &c, "|[!").x);
+    }
+    /* the dashes of a rule stand in the middle, and a click finds them there */
+    float mid = er.x + er.w * 0.5f;
+    CHECK_NEAR(mde_caret_at(ui, &c, "|---").x + mde_caret_at(ui, &c, "---|").x, 2 * mid, 1.5f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "--|").x, mde_caret_at(ui, &c, "--|a").x, 0.01f);
+    CHECK(mde_caret_at(ui, &c, "> ---|").x < er.x + 80);   /* beside the mark of its quote */
+    float rule_y = mde_caret_at(ui, &c, "a\n\n***|").y + 5;
+    cui_rect second = mde_caret_at(ui, &c, "a\n\n**|*");
+    click_at(ui, build_mde, &c, second.x, rule_y);
+    CHECK(c.r.cursor == 5);
+    click_at(ui, build_mde, &c, er.x + 20, rule_y);
+    CHECK(c.r.cursor == 3);
+    CHECK(mde_caret_at(ui, &c, "```\niiii|\n```").x > mde_caret_at(ui, &c, "iiii|").x + 5);
+    CHECK_NEAR(mde_caret_at(ui, &c, "a\n```\n# x|").h, mde_caret_at(ui, &c, "a\n```\nx|").h, 0.01f);   /* no heading in code */
+
+    /* a line that becomes a paragraph of its own does not keep the styles it had in the one before */
+    float end = mde_caret_at(ui, &c, "b** c|").x;
+    mde_set(ui, &c, "x **a|\nb** c");
+    key(ui, build_mde, &c, CUI_KEY_ENTER, 0);
+    key(ui, build_mde, &c, CUI_KEY_END, CUI_MOD_CTRL);
+    run(ui, build_mde, &c, 1);
+    CHECK_NEAR(g_mde_caret.x, end, 0.01f);
+    /* an edit far away leaves the layout as a new one would be */
+    static const char *doc = "# A\n\none **two\nthree** four\n\n- x\n  - y\n\n```c\nint a; /* b\nc */ int d;\n```\nEnd ===\n===\n";
+    cui_rect ends[2];
+    for (int pass = 0; pass < 2; pass++) {
+        snprintf(c.buf, sizeof c.buf, "%s", doc);
+        cui_focus_id(ui, cui_make_id(ui, "md"));
+        run(ui, build_mde, &c, 1);
+        key(ui, build_mde, &c, CUI_KEY_HOME, CUI_MOD_CTRL);
+        if (pass) {   /* open a fence above everything, which changes all of it, and take it away again */
+            type(ui, build_mde, &c, "```");
+            key(ui, build_mde, &c, CUI_KEY_ENTER, 0);
+            for (int i = 0; i < 4; i++) key(ui, build_mde, &c, CUI_KEY_BACKSPACE, 0);
+            CHECK(strcmp(c.buf, doc) == 0);
+        }
+        key(ui, build_mde, &c, CUI_KEY_END, CUI_MOD_CTRL);
+        key(ui, build_mde, &c, CUI_KEY_UP, 0);
+        key(ui, build_mde, &c, CUI_KEY_UP, 0);
+        key(ui, build_mde, &c, CUI_KEY_END, 0);
+        run(ui, build_mde, &c, 1);
+        ends[pass] = g_mde_caret;
+    }
+    CHECK_NEAR(ends[0].x, ends[1].x, 0.01f);
+    CHECK_NEAR(ends[0].y, ends[1].y, 0.01f);
+    CHECK_NEAR(ends[0].h, ends[1].h, 0.01f);
+
+    /* wrapped rows: under the text of the item, End and Home stay in the row */
+    c.width = 200;
+    mde_set(ui, &c, "- |one two three four five six seven eight nine ten eleven");
+    run(ui, build_mde, &c, 2);
+    cui_rect first = g_mde_caret;
+    key(ui, build_mde, &c, CUI_KEY_DOWN, 0);
+    run(ui, build_mde, &c, 1);
+    CHECK_NEAR(g_mde_caret.y, first.y + first.h, 0.5f);
+    CHECK_NEAR(g_mde_caret.x, first.x, 0.5f);
+    int start = c.r.cursor;
+    CHECK(start > 5 && c.buf[start - 1] == ' ');
+    key(ui, build_mde, &c, CUI_KEY_END, 0);
+    run(ui, build_mde, &c, 1);
+    CHECK(c.r.cursor > start);
+    CHECK_NEAR(g_mde_caret.y, first.y + first.h, 0.5f);   /* at the end of this row, not at the start of the next */
+    CHECK(g_mde_caret.x > first.x + 60);
+    key(ui, build_mde, &c, CUI_KEY_HOME, 0);
+    CHECK(c.r.cursor == start);
+    c.width = 0;
+    run(ui, build_mde, &c, 2);
+
+    /* clicks: a place, a word, a line */
+    mde_set(ui, &c, "|one two\nthree");
+    cui_rect at = mde_caret_at(ui, &c, "one t|wo\nthree");
+    mde_set(ui, &c, "|one two\nthree");
+    cui_input_mouse_move(ui, at.x + 1, at.y + 5);
+    run(ui, build_mde, &c, 1);
+    for (int n = 1; n <= 3; n++) {
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+        run(ui, build_mde, &c, 1);
+        CHECK(mde_is(&c, n == 1 ? "one t|wo\nthree" : n == 2 ? "one {two}\nthree" : "{one two\n}three"));
+        cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+        run(ui, build_mde, &c, 1);
+    }
+    /* a drag selects, and a click below the text goes to its end */
+    cui_rect from = mde_caret_at(ui, &c, "o|ne two\nthree"), to = mde_caret_at(ui, &c, "one two\nthr|ee");
+    cui_input_mouse_move(ui, from.x, from.y + 5);
+    run(ui, build_mde, &c, 40);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_mde, &c, 1);
+    cui_input_mouse_move(ui, to.x, to.y + 5);
+    run(ui, build_mde, &c, 1);
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_mde, &c, 1);
+    CHECK(mde_is(&c, "o{ne two\nthr}ee"));
+    click_at(ui, build_mde, &c, er.x + 30, er.y + 250);
+    CHECK(mde_is(&c, "one two\nthree|"));
+
+    /* typing within a second is one step to undo; a CRLF text keeps its line ends */
+    mde_set(ui, &c, "|");
+    type(ui, build_mde, &c, "a");
+    type(ui, build_mde, &c, "b");
+    key(ui, build_mde, &c, CUI_KEY_Z, CUI_MOD_PRIMARY);
+    CHECK(mde_is(&c, "|"));
+    snprintf(c.buf, sizeof c.buf, "# a\r\n\r\n- b\r\n");
+    run(ui, build_mde, &c, 2);
+    CHECK(strcmp(c.buf, "# a\r\n\r\n- b\r\n") == 0);
+
+    /* the semantics give the text */
+    cui_semantics_enable(ui, true);
+    snprintf(c.buf, sizeof c.buf, "# hello");
+    run(ui, build_mde, &c, 1);
+    bool said = false;
+    for (int i = 0; i < cui_semantics_count(ui); i++) {
+        const cui_semantics_node *node = cui_semantics_at(ui, i);
+        if (node->id != cui_make_id(ui, "md")) continue;
+        said = node->role == CUI_ROLE_TEXT_FIELD && (node->state & CUI_STATE_MULTILINE) && node->value && !strcmp(node->value, "# hello");
+    }
+    CHECK(said);
+    cui_destroy(ui);
+}
+
+/* Clicks the character after the | and returns the link it reported, "" for none. */
+static const char *mde_click(cui_ctx *ui, mde_ctx *c, const char *text, int mods) {
+    static char link[256];
+    cui_rect at = mde_caret_at(ui, c, text);
+    int cursor = c->r.cursor;
+    cui_input_mouse_move(ui, at.x + 2, at.y + at.h * 0.5f);
+    cui_input_key(ui, CUI_KEY_NONE, false, mods);
+    run(ui, build_mde, c, 40);   /* apart from the last click */
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, true);
+    run(ui, build_mde, c, 1);
+    snprintf(link, sizeof link, "%s", c->r.clicked_link ? c->r.clicked_link : "");
+    if (*link) CHECK(c->r.cursor == cursor && c->r.anchor == cursor);   /* the caret stays */
+    cui_input_mouse_button(ui, CUI_MOUSE_LEFT, false);
+    run(ui, build_mde, c, 1);
+    CHECK(c->r.clicked_link == NULL);
+    cui_input_key(ui, CUI_KEY_NONE, false, 0);
+    return link;
+}
+
+static void test_markdown_editor_links(void) {
+    printf("markdown editor: Ctrl+Click on links and images\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = mde_caret });
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+    static const char *const cases[][2] = {
+        { "see [the |site](https://a.b/c) now", "https://a.b/c" },
+        { "see [the site](https|://a.b/c) now", "https://a.b/c" },
+        { "see |[the site](https://a.b/c) now", "https://a.b/c" },
+        { "se|e [the site](https://a.b/c) now", "" },
+        { "see [the site](https://a.b/c)| now", "" },
+        { "![a |cat](pics/cat.png)", "pics/cat.png" },
+        { "![|](../cat.png \"Cat\")", "../cat.png" },
+        { "[![a c|at](cat.png)](https://a.b)", "cat.png" },
+        { "[![a cat](cat.png)](https:|//a.b)", "https://a.b" },
+        { "go to https://a|.b/c.", "https://a.b/c" },
+        { "<a href=\"https://a|.b/c\">x</a>", "https://a.b/c" },
+        { "<a href='https://a|.b/c'/>", "https://a.b/c" },
+        { "<div>\n  <img src=\"www.a|.b/c?d='e'&f\"/>\n</div>", "http://www.a.b/c?d='e'&f" },
+        { "go to www.a|.b", "http://www.a.b" },
+        { "<mailto|:a@b.c>", "mailto:a@b.c" },
+        { "# one [t|wo](u)", "u" },
+        { "one\ntwo [three\nfo|ur](u)", "u" },
+        { "> one [two\n> th|ree](u)", "u" },
+        { "- [ ] one **[t|wo](u)**", "u" },
+        { "one\n# [t|wo](u)", "u" },
+        { "`[o|ne](u)`", "" },
+        { "```\n[o|ne](u)\n```", "" },
+        { "[o|ne]()", "" },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        const char *got = mde_click(ui, &c, cases[i][0], CUI_MOD_PRIMARY);
+        CHECK(strcmp(got, cases[i][1]) == 0);
+        if (strcmp(got, cases[i][1])) printf("    %s: %s\n", cases[i][0], got);
+    }
+    CHECK(!*mde_click(ui, &c, "see [the |site](u)", 0));   /* a plain click places the caret */
+    cui_rect at = mde_caret_at(ui, &c, "see [site](u)|");
+    mde_set(ui, &c, "see [site](u|)");
+    cui_input_key(ui, CUI_KEY_NONE, false, CUI_MOD_PRIMARY);
+    cui_input_mouse_move(ui, at.x - 2, at.y + 5);
+    run(ui, build_mde, &c, 1);
+    CHECK(cui_get_cursor(ui) == CUI_CURSOR_HAND);
+    cui_input_mouse_move(ui, at.x + 20, at.y + 5);   /* right of the text */
+    run(ui, build_mde, &c, 1);
+    CHECK(cui_get_cursor(ui) == CUI_CURSOR_TEXT);
+    cui_input_key(ui, CUI_KEY_NONE, false, 0);
+    c.ro = true;
+    CHECK(strcmp(mde_click(ui, &c, "see [the |site](u)", 0), "u") == 0);
+    cui_destroy(ui);
+}
+
+/* Presses a button of the toolbar, found by its name. */
+static bool mde_press(cui_ctx *ui, mde_ctx *c, const char *name) {
+    run(ui, build_mde, c, 2);
+    for (int i = 0; i < cui_semantics_count(ui); i++) {
+        const cui_semantics_node *n = cui_semantics_at(ui, i);
+        if (!n->name || strcmp(n->name, name) != 0) continue;
+        cui_rect r = n->bounds;
+        bool off = (n->state & CUI_STATE_DISABLED) != 0;
+        click_at(ui, build_mde, c, r.x + r.w * 0.5f, r.y + r.h * 0.5f);
+        run(ui, build_mde, c, 3);
+        return !off;
+    }
+    printf("    no %s\n", name);
+    return false;
+}
+
+/* Opens a menu of the toolbar and takes an item, counted from 0, with the keyboard. */
+static bool mde_menu(cui_ctx *ui, mde_ctx *c, const char *name, int item) {
+    bool open = mde_press(ui, c, name);
+    for (int k = 0; k <= item; k++) key(ui, build_mde, c, CUI_KEY_DOWN, 0);
+    key(ui, build_mde, c, CUI_KEY_ENTER, 0);
+    run(ui, build_mde, c, 3);
+    return open;
+}
+
+static void test_markdown_editor_toolbar(void) {
+    printf("markdown editor: toolbar\n");
+    cui_ctx *ui = new_ctx();
+    cui_semantics_enable(ui, true);
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    c.bar = true;
+    run(ui, build_mde, &c, 3);
+    static const struct { const char *before, *button, *after; } t[] = {
+        { "a {b} c", "Bold", "a **{b}** c" }, { "a {b} c", "Italic", "a *{b}* c" }, { "a {b} c", "Strikethrough", "a ~~{b}~~ c" },
+        { "a {b} c", "Code", "a `{b}` c" }, { "a {b} c", "Link", "a [b](|) c" }, { "a [{b}](u) c", "Link", "a {b} c" },
+        { "a|", "Bulleted list", "- a|" }, { "- a|", "Bulleted list", "a|" }, { "|", "Bulleted list", "- |" }, { "|", "Numbered list", "1. |" },
+        { "{a\n\nb}", "Bulleted list", "{- a\n\n- b}" }, { "{a\nb}\n", "Numbered list", "{1. a\n2. b}\n" },
+        { "{1. a\n2. b}", "Task list", "{- [ ] a\n- [ ] b}" }, { "{- [x] a\n- [ ] b}", "Task list", "{a\nb}" }, { "- [x] a|", "Numbered list", "1. a|" },
+        { "- a|\n  - b\n\n  c", "Numbered list", "1. a|\n   - b\n\n   c" },   /* what is in the item moves */
+        { "{- a\n  more\n- b}", "Numbered list", "{1. a\n   more\n2. b}" },
+        { "{- a\n  - b\n  - c\n- d}", "Numbered list", "{1. a\n   1. b\n   2. c\n2. d}" },
+        { "1. a\n\nb|", "Numbered list", "1. a\n\n1. b|" }, { "1. a\n2. b|\n3. c", "Numbered list", "1. a\nb|\n2. c" },
+        { "> a|", "Bulleted list", "> - a|" }, { "- a\n  b|", "Bulleted list", "- a\n  - b|" },
+        { "a|", "Quote", "> a|" }, { "{a\n\nb}", "Quote", "{> a\n> \n> b}" }, { "{> a\n>\n> b}", "Quote", "{a\n\nb}" }, { "> > a|", "Quote", "> a|" },
+        { "- a\n\n  b|", "Quote", "- a\n\n  > b|" }, { "- a\n\n  > b|", "Quote", "- a\n\n  b|" },   /* what is in an item stays in it */
+        { "- a\n  - b|\n  - c", "Quote", "- a\n  > - b|\n  - c" }, { "- a\n\n\tb|", "Quote", "- a\n\n\t> b|" }, { "{- a\n  b}", "Quote", "{> - a\n>   b}" },
+        { "- a\n\n  {b\n\n  c}\n- d", "Quote", "- a\n\n  > {b\n  > \n  > c}\n- d" }, { "- a\n\n  > {b\n  > \n  > c}\n- d", "Quote", "- a\n\n  {b\n\n  c}\n- d" },
+        { "   1. a\n\n    - b|", "Quote", "   1. a\n\n>     - b|" },
+        { "{a\n```\nx}\ny\n```\nb", "Quote", "{> a\n> ```\n> x}\n> y\n> ```\nb" },   /* code as a whole */
+        { "```\n{x\ny}\n```", "Quote", "```\n{x\ny}\n```" }, { "```\nx\n{```\nb}", "Quote", "```\nx\n{```\nb}" },
+        { "a {![b](u)} c", "Link", "a [![b](u)](|) c" },
+        { "^ a| ^ b ^\n^ - ^ - ^", "Bulleted list", "^ a| ^ b ^\n^ - ^ - ^" },   /* nor is a row of a table */
+        { "---\na: b\n---\n{x\n---}", "Bulleted list", "---\na: b\n---\n{- x\n---}" },   /* an underline is no item */
+    };
+    for (int i = 0; i < (int)(sizeof t / sizeof t[0]); i++) {
+        mde_set(ui, &c, t[i].before);
+        char was[256];
+        snprintf(was, sizeof was, "%s", c.buf);
+        CHECK(mde_press(ui, &c, t[i].button));
+        CHECK(mde_is(&c, t[i].after));
+        CHECK(c.r.focused);
+        if (!strcmp(was, c.buf)) continue;
+        char now[256];
+        snprintf(now, sizeof now, "%s", c.buf);
+        CHECK(mde_press(ui, &c, "Undo") && strcmp(c.buf, was) == 0);   /* one step */
+        CHECK(mde_press(ui, &c, "Redo") && strcmp(c.buf, now) == 0);
+    }
+    static const struct { const char *before; int level; const char *after; } h[] = {
+        { "a|", 2, "## a|" }, { "# a|", 3, "### a|" }, { "## a| ##", 0, "a|" }, { "a|\n===\nb", 2, "## a|\nb" },
+        { "a\n==|=", 0, "a|" }, { "- a|", 1, "- # a|" }, { "{a\n\nb}", 1, "{# a\n\n# b}" }, { "|", 1, "# |" }, { "#### a|", 0, "a|" },
+    };
+    for (int i = 0; i < (int)(sizeof h / sizeof h[0]); i++) {
+        mde_set(ui, &c, h[i].before);
+        CHECK(mde_menu(ui, &c, "Text style", h[i].level));
+        CHECK(mde_is(&c, h[i].after));
+        CHECK(c.r.focused);
+    }
+
+    /* off in code, in front matter and when read only; a click beside the buttons leaves the caret */
+    mde_set(ui, &c, "```\na|\n```");
+    CHECK(!mde_press(ui, &c, "Bold") && strcmp(c.buf, "```\na\n```") == 0);
+    mde_set(ui, &c, "---\na: b|\n---\n");
+    CHECK(!mde_press(ui, &c, "Quote") && strcmp(c.buf, "---\na: b\n---\n") == 0);
+    mde_set(ui, &c, "a ![{b}](u) c");   /* an image is no link to take away */
+    CHECK(!mde_press(ui, &c, "Link") && strcmp(c.buf, "a ![b](u) c") == 0);
+    mde_set(ui, &c, "a {b} c");
+    c.ro = true;
+    CHECK(!mde_press(ui, &c, "Bold") && strcmp(c.buf, "a b c") == 0);
+    c.ro = false;
+    mde_set(ui, &c, "ab|cd");
+    cui_rect er = rect_of(ui, cui_make_id(ui, "md"));
+    click_at(ui, build_mde, &c, er.x + er.w - 10, er.y - 12);
+    CHECK(c.r.cursor == 2);
+
+    /* its menu has the keys while it is open, also when a button takes the press; and one that is open closes with the editing */
+    cui_set_click_on_press(ui, true);
+    mde_set(ui, &c, "a|b\nc");
+    CHECK(mde_menu(ui, &c, "Text style", 1));
+    CHECK(mde_is(&c, "# a|b\nc"));
+    cui_set_click_on_press(ui, false);
+    mde_set(ui, &c, "a|b");
+    CHECK(mde_press(ui, &c, "Text style"));
+    key(ui, build_mde, &c, CUI_KEY_DOWN, 0);
+    key(ui, build_mde, &c, CUI_KEY_DOWN, 0);
+    c.ro = true;
+    key(ui, build_mde, &c, CUI_KEY_ENTER, 0);
+    run(ui, build_mde, &c, 3);
+    c.ro = false;
+    CHECK(strcmp(c.buf, "ab") == 0);
+
+    /* too narrow for all: the others are in the menu */
+    c.width = 240;
+    mde_set(ui, &c, "a|");
+    run(ui, build_mde, &c, 3);
+    CHECK(mde_menu(ui, &c, "More tools", 3));   /* link, bullets, numbers, tasks */
+    CHECK(mde_is(&c, "- [ ] a|"));
+    cui_destroy(ui);
+}
+
+/* Tags and comments are in the colors of code, and nothing that only looks like one is. */
+typedef struct { const char *text; cui_markdown_result res; bool loose; char link[64]; } md_jump_test;
+static void build_md_jump(cui_ctx *ui, void *data) {
+    md_jump_test *t = data;
+    if (t->loose) { t->res = cui_markdown(ui, "md", t->text); }
+    else cui_scroll(ui, .id = "area", .width = CUI_PX(500), .height = CUI_PX(300)) t->res = cui_markdown(ui, "md", t->text);
+    if (t->res.link) snprintf(t->link, sizeof t->link, "%s", t->res.link);
+}
+
+static int glyphs(cui_ctx *ui) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    int n = 0;
+    for (int q = 0; q < dd->vertex_count; q++) n += dd->vertices[q].mode == CUI_SHADE_TEXT;
+    return n / 4;
+}
+typedef struct { const char *text; bool streaming; cui_markdown_result res; } md_details_test;
+static void build_md_details(cui_ctx *ui, void *data) {
+    md_details_test *t = data;
+    cui_column(ui, .pad = 20, .width = CUI_PX(600)) {
+        cui_markdown_result r = cui_markdown(ui, "md", t->text, .streaming = t->streaming);
+        if (r.link || r.task_offset >= 0) t->res = r;
+    }
+}
+/* <details> shows its summary, and the text below it once it is open. */
+static void test_markdown_details(void) {
+    printf("markdown: details\n");
+    static const struct { const char *text, *closed, *open; } cases[] = {   /* what shows before a click on the first line and after it */
+        { "<details>\n<summary>Sum</summary>\n\nbody\n</details>", "Sum", "Sumbody" },
+        { "<details><summary>Sum</summary>body</details>", "Sum", "Sumbody" },
+        { "<DETAILS class='open'>\n  <Summary id=\"a\">\n   Sum\n   *mary*\n  </SUMMARY>\n  body</details >", "Summary", "Summarybody" },
+        { "<details open>\n<summary>Sum</summary>\nbody\n</details>", "Sumbody", "Sum" },
+        { "<details a=\"open\" OPEN=''>\n<summary>Sum</summary>\nbody\n</details>", "Sumbody", "Sum" },
+        { "<details>\nbody\n</details>", "Details", "Detailsbody" },
+        { "<details><summary></summary>body</details>", "Details", "Detailsbody" },
+        { "<details>\n<summary>Sum\nbody", "Sum", "Sumbody" },                                  /* neither is closed */
+        { "<details><summary>Sum</summary>body</details> after", "Sumafter", "Sumbodyafter" },
+        { "<details>a</details><details>b</details>\nc", "DetailsDetailsc", "DetailsaDetailsc" },
+        { "<details>\n<summary>Sum</summary>\n<details open><summary>In</summary>x</details>\ny\n</details>\nz", "Sumz", "SumInxyz" },
+        { "<details>\n<summary>Sum</summary>\n`</details>` <!-- </details> -->\n<!--\n</details>\n--></details>z", "Sumz", "Sum</details>z" },
+        { "<details>\n<summary>Sum</summary>\n\n    </detailsx>\n\n</details>", "Sum", NULL },
+        { "<details>\n<summary>Sum</summary>\n\n```\n</details>\n```\n> ```\n> </details>\n> ```\n</details>z", "Sumz", NULL },
+        { "<details>\n---\na: b\n---\n</details>", "Details", "Detailsa:b" },                 /* no front matter in there */
+        { "<details>\n    <summary>Sum</summary>\n    *body*\n      x\n</details>", "Sum", "Sumbodyx" },   /* further in, but no code */
+        { "<details>\n\t*a*\n\n\t*b*\n</details>", "Details", NULL },
+        { "<details>\n<summary>Sum</summary>\n\na <!-- b\n</details>c", "Sumc", "Suma<!--bc" },   /* no comment */
+        { "<detailsx>", "<detailsx>", "<detailsx>" },
+        { "</details>", "</details>", "</details>" },
+        { "`<details>`", "<details>", "<details>" },
+        { "<details>\n> ```\n> x\n</details>\nafter", "Detailsafter", "DetailsPlain.xafter" },       /* code ends with the quote or the item it is in */
+        { "<details>\n\n- ```\n  x\n\n</details>\nafter", "Detailsafter", NULL },
+        { "<details>\na\n\n    ```\n</details>\nafter", "Detailsafter", "DetailsPlain.a```after" },   /* a fence this far in is code itself */
+        { "<details>\n    ```\n    </details>\n    ```\n</details>z", "Detailsz", "DetailsPlain.</details>z" },
+        { "<details>\n    > ```\n    > </details>\n    > ```\n</details>z", "Detailsz", NULL },   /* the indentation of the text goes before the marks */
+        { "<details>\n    - ```\n      </details>\n      ```\n    > a\n\n</details>z", "Detailsz", NULL },
+        { "<details>\n    <details>\n        a\n    </details>\n    ```\n    </details>\n    ```\n</details>z", "Detailsz", NULL },
+        { "<details>\n- > ```\n  > </details>\n  > ```\n</details>z", "Detailsz", NULL },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { cases[i].text };
+        run(ui, build_md_details, &t, 3);
+        int before = glyphs(ui), want = (int)strlen(cases[i].closed);
+        float h = cui_get_rect(ui, cui_make_id(ui, "md")).h;
+        CHECK(before == want);
+        if (before != want) printf("    case %d: %d, not %d\n", i, before, want);
+        cui_rect r = cui_get_rect(ui, cui_make_id(ui, "md"));
+        click_at(ui, build_md_details, &t, r.x + 60, r.y + 10);
+        run(ui, build_md_details, &t, 60);
+        int after = glyphs(ui);
+        if (cases[i].open) CHECK(after == (int)strlen(cases[i].open));
+        else CHECK(after > before);
+        if (cases[i].open && after != (int)strlen(cases[i].open)) printf("    case %d, clicked: %d, not %d\n", i, after, (int)strlen(cases[i].open));
+        click_at(ui, build_md_details, &t, r.x + 60, r.y + 10);
+        run(ui, build_md_details, &t, 60);
+        CHECK(glyphs(ui) == before);
+        CHECK_NEAR(cui_get_rect(ui, cui_make_id(ui, "md")).h, h, 0.6f);
+        cui_destroy(ui);
+    }
+    /* the keyboard opens it, its links and boxes work, and a change of the attribute is heeded */
+    cui_ctx *ui = new_ctx();
+    md_details_test t = { "<details>\n<summary>Sum [s](u)</summary>\n\n- [ ] [x](v)\n</details>\n\n[y](w)" };
+    run(ui, build_md_details, &t, 3);
+    key(ui, build_md_details, &t, CUI_KEY_TAB, 0);
+    key(ui, build_md_details, &t, CUI_KEY_ENTER, 0);
+    run(ui, build_md_details, &t, 60);
+    CHECK(glyphs(ui) == 6);
+    CHECK(!t.res.link);
+    static const char *const order[] = { "u", NULL, "v", "w" };   /* NULL: the box */
+    for (int i = 0; i < 4; i++) {
+        memset(&t.res, 0, sizeof t.res);
+        key(ui, build_md_details, &t, CUI_KEY_TAB, 0);
+        key(ui, build_md_details, &t, order[i] ? CUI_KEY_ENTER : CUI_KEY_SPACE, 0);
+        if (order[i]) CHECK(t.res.link && !strcmp(t.res.link, order[i]));
+        else CHECK(!t.res.link && t.res.task_offset == (int)(strstr(t.text, "[ ]") - t.text) + 1);
+    }
+    t.text = "<details open>\n<summary>Sum</summary>\nx\n</details>";
+    run(ui, build_md_details, &t, 60);
+    CHECK(glyphs(ui) == 4);
+    t.text = "<details>\n<summary>Sum</summary>\nx\n</details>";
+    run(ui, build_md_details, &t, 60);
+    CHECK(glyphs(ui) == 3);
+    cui_destroy(ui);
+    /* text that arrives a byte at a time shows no piece of a tag */
+    ui = new_ctx();
+    static const char whole[] = "a\n<details open>\n<summary>Sum</summary>\n\nbody\n</details>\n\nb";
+    static char part[sizeof whole];
+    int most = 0;
+    for (int n = 1; n < (int)sizeof whole; n++) {
+        memcpy(part, whole, (size_t)n);
+        part[n] = 0;
+        md_details_test s = { part, .streaming = true };
+        run(ui, build_md_details, &s, 1);
+        int got = glyphs(ui);
+        CHECK(got >= most && got <= 9);
+        if (got < most || got > 9) printf("    %d bytes: %d\n", n, got);
+        most = got;
+    }
+    cui_destroy(ui);
+}
+/* A line without the marks of a quote or an item goes on with a paragraph of it, and with nothing else. */
+static void test_markdown_lazy_lines(void) {
+    static const struct { const char *text, *shown; } cases[] = {   /* with the head of a block of code, and the icon of an alert */
+        { "> ```\n> *x*\n*after*", "Plain.*x*after" }, { "- ```\n  *x*\n*after*", "Plain.*x*after" }, { "> a\nb", "ab" }, { "> - a\nb", "ab" }, { "> [!NOTE]\n> a\nb", "!Noteab" },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { cases[i].text };
+        run(ui, build_md_details, &t, 3);
+        CHECK(glyphs(ui) == (int)strlen(cases[i].shown));
+        if (glyphs(ui) != (int)strlen(cases[i].shown)) printf("    [%s]: %d\n", cases[i].text, glyphs(ui));
+        cui_destroy(ui);
+    }
+}
+/* title="..." behind the language of a fence is the title of its code block, which shows the language in a badge then. */
+static void test_markdown_code_titles(void) {
+    static const struct { const char *fence, *head; } cases[] = {
+        { "```c title=\"a b.c\"", "ab.cc" }, { "```c title='a.c' x", "a.cc" }, { "```c {1,2} a=\" title='x'\" title=a.c", "a.cc" }, { "~~~ title=\"a.c\"", "a.ctext" }, { "```title=\"a.c\"", "a.ctext" },
+        { "```c title=\"\"", "c" }, { "```c title=", "c" }, { "```c title=\"a", "c" }, { "```c subtitle=\"a\"", "c" }, { "```c", "c" }, { "```", "text" },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        char text[128];
+        snprintf(text, sizeof text, "%s\nxyz\n%.3s\nafter", cases[i].fence, cases[i].fence);
+        md_details_test t = { text };
+        run(ui, build_md_details, &t, 3);
+        int want = (int)strlen(cases[i].head) + 2 + 3 + 5;   /* with two icons, the code and what is below it */
+        CHECK(glyphs(ui) == want);
+        if (glyphs(ui) != want) printf("    [%s]: %d, not %d\n", cases[i].fence, glyphs(ui), want);
+        cui_destroy(ui);
+    }
+}
+/* The focus ring goes around a link as a whole, one in each of its lines. */
+static void test_markdown_link_ring(void) {
+    static const struct { const char *text; int rings; } cases[] = {
+        { "[a](u)", 1 }, { "[a &amp; b](u)", 1 }, { "[a **b** `c` *d*](u) [e](v)", 1 }, { "[a](u)[b](v)", 1 }, { "[a  \nb &amp; c](u)", 2 },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { cases[i].text };
+        int bordered[2];
+        for (int k = 0; k < 2; k++) {
+            if (k) key(ui, build_md_details, &t, CUI_KEY_TAB, 0);
+            run(ui, build_md_details, &t, 30);
+            const cui_draw_data *dd = cui_get_draw_data(ui);
+            bordered[k] = 0;
+            for (int q = 0; q < dd->vertex_count; q++) bordered[k] += dd->vertices[q].mode == CUI_SHADE_RRECT && dd->vertices[q].border > 0;
+        }
+        CHECK(bordered[1] - bordered[0] == 4 * cases[i].rings);
+        cui_destroy(ui);
+    }
+}
+/* <kbd> is a key: a box around its text, without the tags. */
+static void test_markdown_keys(void) {
+    printf("markdown: keys\n");
+    static const struct { const char *text; int keys, letters; bool streaming; } cases[] = {
+        { "<kbd>Ctrl</kbd> + <kbd title='k'>K</kbd>", 2, 6 }, { "<KBD>a</KBD><kbd>b</kbd >", 2, 2 },
+        { "<kbd>a *b* `c` &lt;</kbd>", 1, 4 }, { "<kbd>\n a\nb\n</kbd>", 1, 2 }, { "<kbd>a<br>b</kbd>", 2, 2 },
+        { "<kbd><kbd>a</kbd>+<kbd>b</kbd></kbd>c", 2, 4 }, { "<kbd></kbd>x<kbd> </kbd>", 0, 1 },
+        { "# <kbd>a</kbd>", 1, 1 }, { "> **[<kbd>a</kbd>](u)**", 1, 1 }, { "1<kbd>a</kbd>2", 1, 3 },
+        { "<div>\n<kbd>a</kbd>\n</div>", 1, 12 }, { "- <kbd>a b</kbd>", 1, 2 }, { "<details><summary><kbd>a</kbd></summary></details>", 1, 1 },
+        { "<kbd>a", 0, 6 }, { "a</kbd>", 0, 7 }, { "`<kbd>a</kbd>`", 0, 12 }, { "\\<kbd>a</kbd>", 0, 12 }, { "<kbdx>a</kbdx>", 0, 14 },
+        { "<kbd>a<!-- </kbd> -->", 0, 6 },
+        { "<kbd title=\"a&amp;b\">K</kbd>", 1, 1 }, { "<kbd title=\"a`q`b\">K</kbd>", 1, 1 }, { "<kbd  \n title='x'>K</kbd>", 1, 1 },   /* nothing of a hidden tag shows */
+        { "x <k", 0, 1, true }, { "x <kbd", 0, 1, true }, { "x <kbd>a", 1, 2, true }, { "x <kbd>a</kb", 1, 2, true }, { "x <kbd><kbd>a", 1, 2, true },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { cases[i].text, .streaming = cases[i].streaming };
+        run(ui, build_md_details, &t, 3);
+        const cui_draw_data *dd = cui_get_draw_data(ui);
+        int boxes = 0;
+        for (int q = 0; q < dd->vertex_count; q++) boxes += dd->vertices[q].mode == CUI_SHADE_RRECT && dd->vertices[q].border > 0;
+        CHECK(boxes == 4 * cases[i].keys && glyphs(ui) == cases[i].letters);
+        if (boxes != 4 * cases[i].keys || glyphs(ui) != cases[i].letters) printf("    [%s] %d keys, %d letters\n", cases[i].text, boxes / 4, glyphs(ui));
+        cui_destroy(ui);
+    }
+}
+/* A key in the title of a column, which is plain text, and one that is a link. */
+static void test_markdown_keys_elsewhere(void) {
+    static const char *const titles[] = { "| <kbd>ab</kbd> | c |\n|---|---|\n| d | <kbd>e</kbd> |", "| ab | c |\n|---|---|\n| d | <kbd>e</kbd> |" };
+    int n[2];
+    for (int i = 0; i < 2; i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { titles[i] };
+        run(ui, build_md_details, &t, 3);
+        n[i] = glyphs(ui);
+        cui_destroy(ui);
+    }
+    CHECK(n[0] == n[1] && n[0] == 5);
+    cui_color edge[2] = { { 0 } };
+    bool found[2] = { false };
+    static const char *const keys[] = { "<kbd>a</kbd>", "[<kbd>a</kbd>](u)" };
+    for (int i = 0; i < 2; i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { keys[i] };
+        run(ui, build_md_details, &t, 3);
+        const cui_draw_data *dd = cui_get_draw_data(ui);
+        for (int q = 0; q < dd->vertex_count; q++) if (dd->vertices[q].mode == CUI_SHADE_RRECT && dd->vertices[q].border > 0) { edge[i] = dd->vertices[q].border_color; found[i] = true; }
+        cui_destroy(ui);
+    }
+    CHECK(found[0] && found[1] && memcmp(&edge[0], &edge[1], sizeof edge[0]) != 0);
+}
+/* A URL in a tag ends at its quote or bracket. */
+static void test_markdown_tag_links(void) {
+    static const char *const cases[] = { "<a href=\"https://a.b/c\">x</a>", "<a href='https://a.b/c'/>", "<p\na=\"https://a.b/c\">\nx\n</p>", "\"https://a.b/c\"" };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        cui_ctx *ui = new_ctx();
+        md_details_test t = { cases[i] };
+        run(ui, build_md_details, &t, 3);
+        key(ui, build_md_details, &t, CUI_KEY_TAB, 0);
+        key(ui, build_md_details, &t, CUI_KEY_ENTER, 0);
+        CHECK(t.res.link && !strcmp(t.res.link, "https://a.b/c"));
+        cui_destroy(ui);
+    }
+}
+/* An editor and a view of the same text that share their place, side by side or one of them at a time. */
+typedef struct { char *text; size_t cap; float at; bool edit, view; } md_scroll_test;
+static void build_md_scroll(cui_ctx *ui, void *data) {
+    md_scroll_test *t = data;
+    cui_row(ui, .width = CUI_PX(700), .height = CUI_PX(400)) {
+        if (t->edit) cui_column(ui, .width = CUI_PX(300), .height = CUI_PX(400)) cui_markdown_editor(ui, "ed", t->text, t->cap, .height = -1, .scroll = &t->at);
+        if (t->view) cui_scroll(ui, .id = "area", .width = CUI_PX(400), .height = CUI_PX(400), .pad = 14) cui_markdown(ui, "md", t->text, .scroll = &t->at);
+    }
+}
+static void wheel_at(cui_ctx *ui, md_scroll_test *t, float x, float dy) {
+    cui_input_mouse_move(ui, x, 200);
+    run(ui, build_md_scroll, t, 2);
+    cui_input_scroll(ui, 0, dy);
+    run(ui, build_md_scroll, t, 90);
+}
+static void test_markdown_scroll(void) {
+    printf("markdown: a shared place in the text\n");
+    static char text[32 * 1024];
+    int n = 0;
+    for (int i = 0; i < 60; i++) {
+        n += snprintf(text + n, sizeof text - (size_t)n, "%s %d\n\nsome words that make a text which is long enough to wrap in both of them, and then again\n", i % 3 ? "##" : "- item\n  - item", i);
+        if (i % 7 == 0) n += snprintf(text + n, sizeof text - (size_t)n, "\n<!-- c -->\n> <!-- d -->\n\n<details>\n\na\n\nb\n\nc\n</details> x\n\n```\na\nb\n```\n> q\n> - r\n\n\n");
+    }
+    int lines = 1;
+    for (int i = 0; i < n; i++) lines += text[i] == '\n';
+    cui_ctx *ui = new_ctx();
+    md_scroll_test t = { text, sizeof text, .edit = true, .view = true };
+    run(ui, build_md_scroll, &t, 5);
+    const cui_id md = cui_make_id(ui, "md");
+    float top = cui_get_rect(ui, md).y, h = cui_get_rect(ui, md).h, max = h + 28 - 400;
+    CHECK(t.at == 0);
+    /* the editor leads */
+    float last = 0, y = 0;
+    for (int i = 0; i < 8; i++) {
+        wheel_at(ui, &t, 100, -10);
+        CHECK(t.at > last);
+        CHECK(top - cui_get_rect(ui, md).y > y + 20);
+        last = t.at; y = top - cui_get_rect(ui, md).y;
+    }
+    run(ui, build_md_scroll, &t, 30);
+    CHECK(t.at == last);                                             /* they do not push each other on */
+    CHECK_NEAR(top - cui_get_rect(ui, md).y, y, 0.01f);
+    wheel_at(ui, &t, 100, -10000);
+    CHECK(t.at == (float)lines);
+    CHECK_NEAR(top - cui_get_rect(ui, md).y, max, 1.0f);
+    /* the view leads */
+    wheel_at(ui, &t, 500, 10);
+    CHECK(t.at < (float)lines && t.at > (float)lines - 60);
+    wheel_at(ui, &t, 500, 10000);
+    CHECK(t.at == 0);
+    CHECK_NEAR(cui_get_rect(ui, md).y, top, 0.01f);
+    /* one at a time: each goes on where the other was, and comes back to where it was itself */
+    t.view = false;
+    wheel_at(ui, &t, 100, -40);
+    last = t.at;
+    CHECK(last > 5);
+    for (int i = 0; i < 3; i++) {
+        t.view = true; t.edit = false;
+        run(ui, build_md_scroll, &t, 10);
+        float there = cui_get_rect(ui, md).y;
+        CHECK(top - there > 100);
+        CHECK(t.at == last);
+        t.view = false; t.edit = true;
+        run(ui, build_md_scroll, &t, 10);
+        CHECK(t.at == last);
+    }
+    /* what the view scrolls to is the same line that the editor then has, within one */
+    t.view = true; t.edit = false;
+    run(ui, build_md_scroll, &t, 5);
+    wheel_at(ui, &t, 500, -30);
+    last = t.at;
+    t.view = false; t.edit = true;
+    run(ui, build_md_scroll, &t, 5);
+    CHECK(t.at == last);
+    wheel_at(ui, &t, 100, -0.05f);
+    CHECK_NEAR(t.at, last, 1.0f);
+    /* the app sets it; values out of range and a text that fits do no harm */
+    t.view = true;
+    t.at = 1e9f;
+    run(ui, build_md_scroll, &t, 5);
+    CHECK_NEAR(top - cui_get_rect(ui, md).y, max, 1.0f);
+    t.at = -3;
+    run(ui, build_md_scroll, &t, 5);
+    CHECK_NEAR(cui_get_rect(ui, md).y, top, 0.01f);
+    t.at = NAN;
+    run(ui, build_md_scroll, &t, 5);
+    CHECK(t.at == 0);
+    /* a page on and its text longer, the place stays */
+    wheel_at(ui, &t, 500, -30);
+    last = t.at; y = cui_get_rect(ui, md).y;
+    strcpy(text + n, "\n\nmore\n\nand more\n");
+    run(ui, build_md_scroll, &t, 30);
+    CHECK(t.at == last);
+    CHECK_NEAR(cui_get_rect(ui, md).y, y, 0.01f);
+    t.at = 2;
+    strcpy(text, "a\n\nb");
+    run(ui, build_md_scroll, &t, 30);
+    CHECK_NEAR(cui_get_rect(ui, md).y, top, 0.01f);
+    *text = 0;
+    run(ui, build_md_scroll, &t, 30);
+    cui_destroy(ui);
+}
+static void test_markdown_anchors(void) {
+    printf("markdown: links to headings\n");
+#define GAP "\n\na\n\nb\n\nc\n\nd\n\ne\n\nf\n\ng\n\nh\n\ni\n\nj\n\nk\n\nl\n\nm\n\nn\n\n"
+    static const struct { const char *link, *titles; int to; } cases[] = {   /* the heading that it goes to, from 1, 0: the start, -1: none */
+        { "#about", "# About" GAP "# Other" GAP, 1 },
+        { "#About", "# Other" GAP "## About" GAP, 2 },
+        { "#what-is-it-really", "# What *is* `it`, **really**?" GAP, 1 },
+        { "#a--b_c", "A & b_c\n===" GAP, 1 },
+        { "#x-1", "# X" GAP "# X" GAP, 2 },
+        { "#a-link-tag", "# A [link](u) <b>tag</b>" GAP, 1 },
+        { "#keys-esc", "# Keys <kbd> Esc </kbd>" GAP, 1 },
+        { "#%C5%BC%C3%B3%C5%82w", "# \xc5\xbb\xc3\x93\xc5\x81W" GAP, 1 },
+        { "#in-a-quote", "> - # In a quote" GAP, 1 },
+        { "#", "# X" GAP, 0 },
+        { "#top", "# X" GAP, 0 },
+        { "#top", "# X" GAP "# Top" GAP, 2 },
+        { "#in", "<details>\n<summary>S</summary>\n\na\n\n## In" GAP "</details>\n\n# Out" GAP, 1 },   /* opens it */
+        { "#in", "- <details>\n  <details>\n\n  In\n  ---" GAP GAP, 1 },
+        { "#x-1", "<details>\n\n# X" GAP "</details>\n\n# X" GAP, -2 },   /* counted, and it stays closed */
+        { "#nope", "<details>\n\n```\n# Nope\n```\n</details>", -1 },
+        { "#nope", "<details>\n\n<!--\n# Nope\n-->\n</details>", -1 },                  /* nor in a comment or other code */
+        { "#nope", "<details>\n\n    # Nope\n\n- a\n\n      # Nope\n</details>", -1 },
+        { "#nope", "<details>\n\n> ```\n> # Nope\n</details>", -1 },
+        { "#in-two-lines", "<details>\n\nIn *two*\nlines\n---" GAP GAP "</details>", 1 },
+        { "#in", "<details>\n    <summary>S</summary>\n    # In" GAP GAP "</details>", 1 },
+        { "#a-2", "# A" GAP "# A-1" GAP "# A" GAP, 3 },                                     /* a-1 is taken */
+        { "#a-1", "# A" GAP "# A-1" GAP "# A" GAP, 2 },
+        { "#x", "# \xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" GAP "# X" GAP, 2 },
+        { "#nope", "# X" GAP, -1 },
+        { "#x%", "# X" GAP, -1 },
+        { "a#x", "# X" GAP, -1 },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        for (int loose = 0; loose < 2; loose++) {
+            cui_ctx *ui = new_ctx();
+            static char text[1024];
+            snprintf(text, sizeof text, "[go](%s)" GAP "%s" GAP, cases[i].link, cases[i].titles);
+            md_jump_test t = { text, .loose = loose == 1 };
+            run(ui, build_md_jump, &t, 3);
+            cui_rect r = cui_get_rect(ui, cui_make_id(ui, "md"));
+            click_at(ui, build_md_jump, &t, r.x + 6, r.y + 10);
+            run(ui, build_md_jump, &t, 90);
+            float y = cui_get_rect(ui, cui_make_id(ui, "md")).y;
+            bool goes = cases[i].to != -1 && !loose;
+            CHECK(goes ? !*t.link : !strcmp(t.link, cases[i].link));
+            if (!cases[i].to || !goes) { CHECK_NEAR(y, r.y, 0.6f); }
+            else CHECK(r.y - y > 250.0f * (float)abs(cases[i].to));
+            if (cases[i].to == -2 && goes) CHECK_NEAR(cui_get_rect(ui, cui_make_id(ui, "md")).h, r.h, 0.6f);
+            if (goes && cases[i].to != 0) {   /* the heading is the first text in view, a little below the top */
+                const cui_draw_data *dd = cui_get_draw_data(ui);
+                float top = 1e9f;
+                for (int q = 0; q < dd->vertex_count; q++) if (dd->vertices[q].mode == CUI_SHADE_TEXT && dd->vertices[q].y > r.y + 4) top = fminf(top, dd->vertices[q].y);
+                CHECK(top > r.y + 8 && top < r.y + 40);
+            }
+            cui_destroy(ui);
+        }
+    }
+    /* the editor puts the caret there, and the heading at the top */
+    cui_ctx *ui = new_ctx();
+    cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = mde_caret });
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+    float y0 = mde_caret_at(ui, &c, "|x").y;
+    CHECK(!*mde_click(ui, &c, "[g|o](#some-title)" GAP "## Some *title*" GAP GAP, CUI_MOD_PRIMARY));
+    run(ui, build_mde, &c, 2);
+    CHECK(c.r.cursor == (int)(strstr(c.buf, "Some") - c.buf) && c.r.anchor == c.r.cursor);
+    CHECK_NEAR(g_mde_caret.y, y0, 10.0f);   /* a heading has some room above it */
+    CHECK(!strcmp(mde_click(ui, &c, "[g|o](#nope)\n\n# x", CUI_MOD_PRIMARY), "#nope"));
+#undef GAP
+    cui_destroy(ui);
+}
+
+/* Where the last character drawn begins, and what the text takes up. */
+static float last_text_x(cui_ctx *ui) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    float x = 0;
+    for (int i = 0; i + 3 < dd->vertex_count; i++) if (dd->vertices[i].mode == CUI_SHADE_TEXT && dd->vertices[i + 3].mode == CUI_SHADE_TEXT) x = dd->vertices[i].x;
+    return x;
+}
+static cui_rect text_bounds(cui_ctx *ui) {
+    const cui_draw_data *dd = cui_get_draw_data(ui);
+    float y0 = 1e9f, y1 = -1e9f;
+    for (int i = 0; i < dd->vertex_count; i++) {
+        if (dd->vertices[i].mode != CUI_SHADE_TEXT) continue;
+        y0 = fminf(y0, dd->vertices[i].y); y1 = fmaxf(y1, dd->vertices[i].y);
+    }
+    return (cui_rect){ 0, y0, 0, y1 - y0 };
+}
+
+static void build_md_html(cui_ctx *ui, void *data) {
+    const char *const *t = data;
+    cui_column(ui, .pad = 20, .width = CUI_PX(600)) cui_markdown(ui, "md", t[0], .color = t[1] ? cui_color_of(ui, CUI_COLOR_FOREGROUND) : (cui_color){ 0 });
+}
+
+static void test_markdown_html(void) {
+    printf("markdown: colors of HTML tags\n");
+    cui_ctx *ui = new_ctx();
+    const cui_color colors[] = { cui_oklch(0.52f, 0.20f, 305, 1), cui_oklch(0.52f, 0.11f, 200, 1), cui_oklch(0.52f, 0.14f, 150, 1) };
+    static const struct { const char *text; int n[3]; } cases[] = {   /* letters in the color of names, attributes and values */
+        { "a <b>x</b>", { 2, 0, 0 } },
+        { "<a href=\"u\" b c='>'>x</a >", { 2, 6, 6 } },
+        { "**<b>x</b>** *<i>*", { 3, 0, 0 } },
+        { "# <b>x", { 1, 0, 0 } },
+        { "> - <b>x", { 1, 0, 0 } },
+        { "<a\nb=\"c\nd\">x", { 1, 1, 4 } },
+        { "<div\n  a=\"&amp;\">\n\nx\n\n</div>", { 6, 1, 3 } },         /* the entity as its character */
+        { "| x | y |\n| - | - |\n| a | <i>z</i> |", { 2, 0, 0 } },
+        { "x <br> y <!-- <b> --> z", { 0, 0, 0 } },
+        { "`<b>` \\<b> a < b > c <https://a.b> [x](<b>)", { 0, 0, 0 } },
+        { "```\n<b>\n```", { 0, 0, 0 } },
+        { "<a b=\"c>d", { 0, 0, 0 } },                     /* not closed */
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        for (int own = 0; own < 2; own++) {   /* text in a color of its own is all in that */
+            const char *data[] = { cases[i].text, own ? "" : NULL };
+            run(ui, build_md_html, data, 2);
+            for (int k = 0; k < 3; k++) {
+                int got = text_in_color(ui, colors[k]) / 4;
+                CHECK(got == (own ? 0 : cases[i].n[k]));
+                if (got != (own ? 0 : cases[i].n[k])) printf("    %s: color %d has %d\n", cases[i].text, k, got);
+            }
+        }
+    }
+    /* a block of HTML keeps its lines and how far they are in, a paragraph with tags does not */
+    static const struct { const char *text; int lines; } blocks[] = {
+        { "<div>\n  <p>x</p>\n</div>", 3 }, { "</DIV>\nx", 2 }, { "<custom-tag a='b'>\nx", 2 }, { "x\n<div>\ny", 3 }, { "- <div>\n  x\n  </div>", 3 },
+        { "<b>x</b>\ny", 1 }, { "x\n<b>\ny", 1 }, { "<divx y\nz", 1 }, { "<!doctype html>\nx", 2 }, { "a\nb", 1 }, { "<b>x</b>  \ny", 2 },
+    };
+    const char *one[] = { "x", NULL };
+    run(ui, build_md_html, one, 2);
+    float line = 13 * 1.6f;
+    for (int i = 0; i < (int)(sizeof blocks / sizeof blocks[0]); i++) {
+        const char *data[] = { blocks[i].text, NULL };
+        run(ui, build_md_html, data, 2);
+        cui_rect t = text_bounds(ui);
+        CHECK_NEAR(t.h / line, (float)blocks[i].lines - 0.5f, 0.45f);
+    }
+    float at[3];
+    static const char *const inside[] = { "<div>\n<", "<div>\n  <", "  <div>\n      <" };
+    for (int i = 0; i < 3; i++) {
+        const char *data[] = { inside[i], NULL };
+        run(ui, build_md_html, data, 2);
+        at[i] = last_text_x(ui);
+    }
+    CHECK(at[1] > at[0] + 8);
+    CHECK_NEAR(at[2] - at[0], 2 * (at[1] - at[0]), 1.5f);   /* glyphs stand on whole pixels */
+    /* tags are in the code font: an i is as wide as an m */
+    static const char *const wide[] = { "<iiii>.", "<mmmm>.", "iiii.", "mmmm." };
+    float end[4];
+    for (int i = 0; i < 4; i++) {
+        const char *data[] = { wide[i], NULL };
+        run(ui, build_md_html, data, 2);
+        end[i] = last_text_x(ui);
+    }
+    CHECK_NEAR(end[0], end[1], 0.6f);
+    CHECK(end[3] > end[2] + 10);
+    /* so is the text between two of them, or in a block */
+    static const struct { const char *text; bool mono; } inner[] = {
+        { "<b>%s</b>.", true }, { "a <b>x <i>y</i> *%s*</b>.", true }, { "<div>\n%s.", true }, { "x\n<div>\n%s.", true }, { "- <p>%s.", true }, { "# <b>%s</b>.", true },
+        { "<b>%s &amp; [%s](u)</b>.", true }, { "<b>%s.", false }, { "<b>x</b>%s.", false }, { "<div>\n\n%s.", false }, { "x <b>\n%s.", false }, { "`<b>`%s</b>.", false },
+        { "<details><summary>%s.</summary></details>", false }, { "<details open><summary></summary>%s.</details>", false },
+    };
+    for (int i = 0; i < (int)(sizeof inner / sizeof inner[0]); i++) {
+        for (int k = 0; k < 2; k++) {
+            char t[128];
+            const char *w = k ? "mmmm" : "iiii", *data[] = { t, NULL };
+            snprintf(t, sizeof t, inner[i].text, w, w);
+            run(ui, build_md_html, data, 2);
+            end[k] = last_text_x(ui);
+        }
+        bool same = fabsf(end[1] - end[0]) < 0.6f;
+        CHECK(same == inner[i].mono);
+        if (same != inner[i].mono) printf("    [%s] %g %g\n", inner[i].text, (double)end[0], (double)end[1]);
+    }
+    cui_destroy(ui);
+}
+
+static void test_markdown_editor_html(void) {
+    printf("markdown editor: HTML in the text\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = mde_caret });
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    const cui_color colors[] = { cui_oklch(0.52f, 0.20f, 305, 1), cui_oklch(0.52f, 0.11f, 200, 1), cui_oklch(0.52f, 0.14f, 150, 1), cui_color_of(ui, CUI_COLOR_FOREGROUND) };
+    static const struct { const char *text; int n[4]; } cases[] = {   /* letters in the color of names, attributes, values and plain text */
+        { "a <b>x</b>", { 2, 0, 0, 2 } },
+        { "<a href=\"u\" b c='>'>x</a >", { 2, 6, 6, 1 } },
+        { "<a b = c>x<br/>", { 3, 2, 0, 1 } },
+        { "x <br> y", { 2, 0, 0, 2 } },
+        { "# <b>x", { 1, 0, 0, 1 } },
+        { "**<b>x</b>** *<i>*", { 3, 0, 0, 1 } },
+        { "<!doctype html>x", { 7, 4, 0, 1 } },
+        { "<!-- <b> `c` -->y", { 0, 0, 0, 1 } },
+        { "<!-- a\nb -->y", { 0, 0, 0, 1 } },
+        { "<a\nb=\"c\nd\">x", { 1, 1, 4, 1 } },
+        { "<a\r\nb=\"c\r\nd\">x", { 1, 1, 4, 1 } },
+        { "> <a\n> b=\"c\n> d\">x", { 1, 1, 4, 0 } },   /* the rest of a quote is quieter */
+        { "> <!-- a\n> b\n> -->", { 0, 0, 0, 0 } },
+        { "a < b and b > c", { 0, 0, 0, 9 } },
+        { "<https://a.b>", { 0, 0, 0, 11 } },             /* links */
+        { "[x](<b>)", { 0, 0, 0, 1 } },
+        { "<a@b.c>", { 0, 0, 0, 7 } },
+        { "\\<b>x", { 0, 0, 0, 4 } },
+        { "\\\\<b>x", { 1, 0, 0, 2 } },
+        { "`<b>`", { 0, 0, 0, 3 } },
+        { "    <b>", { 0, 0, 0, 3 } },
+        { "```\n<b>\n```", { 0, 0, 0, 3 } },
+        { "10. a\n    > ```\n    > <b>\n    > ```\n    > <b>", { 1, 0, 0, 4 } },   /* a fence ends with its mark, */
+        { "- ```\n  <b>\n<i>", { 1, 0, 0, 3 } },                                  /* with its item, */
+        { "   ```\n<b>\n    ```\n<b>", { 0, 0, 0, 9 } },                          /* and not with a mark that far in */
+        { "- a\n# b\n    <b>", { 0, 0, 0, 5 } },                                 /* no list after the heading, so it is code */
+        { "-     <b>", { 0, 0, 0, 3 } },
+        { "<b", { 0, 0, 0, 2 } },                        /* not closed */
+        { "<a b=\"c>d", { 0, 0, 0, 8 } },
+        { "<!-- x <b>", { 1, 0, 0, 5 } },
+        { "<!-- x\n\n-->", { 0, 0, 0, 0 } },
+        { "<!-- # x\n\n<b>\n\ny -->\nz", { 0, 0, 0, 1 } },
+        { "a <!-- x\n\n-->", { 0, 0, 0, 9 } },         /* only from the start of a line */
+        { "</b c>", { 0, 0, 0, 5 } },                    /* not by the rules */
+        { "<b/ >", { 0, 0, 0, 4 } },
+        { "<a 'b'>", { 0, 0, 0, 6 } },
+        { "<a b=>", { 0, 0, 0, 5 } },
+        { "<1>", { 0, 0, 0, 3 } },
+        { "<!>", { 0, 0, 0, 3 } },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        snprintf(c.buf, sizeof c.buf, "%s", cases[i].text);
+        run(ui, build_mde, &c, 2);
+        for (int k = 0; k < 4; k++) {
+            int got = text_in_color(ui, colors[k]) / 4;
+            CHECK(got == cases[i].n[k]);
+            if (got != cases[i].n[k]) printf("    [%s] color %d: %d letters, not %d\n", cases[i].text, k, got, cases[i].n[k]);
+        }
+    }
+    /* over wrapped rows */
+    c.width = 90;
+    snprintf(c.buf, sizeof c.buf, "<abcdefghijkl mnopqrstuvwxyz=\"abcdefghijklmnop\">");
+    run(ui, build_mde, &c, 2);
+    CHECK(text_in_color(ui, colors[0]) == 12 * 4 && text_in_color(ui, colors[1]) == 14 * 4 && text_in_color(ui, colors[2]) == 18 * 4);
+    c.width = 0;
+    /* in the code font, where an i is as wide as an m; the caret stands by that, also in a table */
+    static const char *const wide[][2] = { { "<iiii>|", "<mmmm>|" }, { "a <b c=\"iiii\">|", "a <b c=\"mmmm\">|" }, { "<!-- iiii|-->", "<!-- mmmm|-->" }, { "# <iiii>|x", "# <mmmm>|x" }, { "^ <iiii>| ^\n^---^", "^ <mmmm>| ^\n^---^" } };
+    run(ui, build_mde, &c, 1);
+    key(ui, build_mde, &c, CUI_KEY_TAB, 0);   /* focus */
+    for (int i = 0; i < (int)(sizeof wide / sizeof wide[0]); i++) CHECK_NEAR(mde_caret_at(ui, &c, wide[i][0]).x, mde_caret_at(ui, &c, wide[i][1]).x, 0.1f);
+    /* so are the spaces in a tag and, in a block, those in front of it */
+    float ch = mde_caret_at(ui, &c, "<bb>|").x - mde_caret_at(ui, &c, "<b>|").x, x0 = mde_caret_at(ui, &c, "|<b>").x;
+    CHECK_NEAR(mde_caret_at(ui, &c, "<b  c>|").x - x0, 6 * ch, 0.6f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "<div>\n  |<p>").x - x0, 2 * ch, 0.6f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "<div>\n  |x").x - x0, 2 * ch, 0.6f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "- <div>\n    |x").x - mde_caret_at(ui, &c, "- <div>\n  |x").x, 2 * ch, 0.6f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "- <div>\n  |x").x, mde_caret_at(ui, &c, "- y\n  |x").x, 0.1f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "> <b\n> |c>").x, mde_caret_at(ui, &c, "> y\n> |c").x, 0.1f);
+    /* and the text between two tags, or in a block */
+    static const char *const in[] = { "<b>%s</b>|", "a <b>x <i>y</i> *%s*</b>|", "<div>%s|", "x\n<div>\n%s|", "- <p>\n  %s|", "^ <b>%s</b>| ^\n^---^", "# <b>%s</b>|x", "<B>%s</b >|" };
+    static const char *const out[] = { "<b>%s|", "<b>x</b>%s|", "<b>%s<i></b>|", "<b>x</i>%s|", "x\n<b>\n%s|", "<div>\n\n%s|", "`<b>`%s</b>|", "<br>%s</b>|", "# <div>%s|", "<b>x</b> %s <b>y</b>|" };
+    for (int i = 0; i < (int)(sizeof in / sizeof in[0] + sizeof out / sizeof out[0]); i++) {
+        int n = (int)(sizeof in / sizeof in[0]);
+        bool mono = i < n || i == n + 2;   /* the <i> in there is open, but the <b> is not */
+        float x[2];
+        for (int k = 0; k < 2; k++) {
+            char t[128];
+            snprintf(t, sizeof t, i < n ? in[i] : out[i - n], k ? "mmmm" : "iiii");
+            x[k] = mde_caret_at(ui, &c, t).x;
+        }
+        CHECK(mono ? fabsf(x[1] - x[0]) < 0.1f : x[1] > x[0] + 10);
+        if (!(mono ? fabsf(x[1] - x[0]) < 0.1f : x[1] > x[0] + 10)) printf("    [%s] %g %g\n", i < n ? in[i] : out[i - n], (double)x[0], (double)x[1]);
+    }
+    CHECK(mde_caret_at(ui, &c, "y <b>\n  |x").x < x0 + 1.5f * ch);   /* a paragraph */
+    CHECK(mde_caret_at(ui, &c, "<mmmm|").x > mde_caret_at(ui, &c, "<iiii|").x + 10);   /* no tag yet */
+    /* as it is typed, beside a paragraph that stays as it is */
+    mde_set(ui, &c, "<i>\n\n<b|\n\n<u>");
+    CHECK(text_in_color(ui, colors[0]) == 2 * 4);
+    type(ui, build_mde, &c, ">");
+    run(ui, build_mde, &c, 1);
+    CHECK(mde_is(&c, "<i>\n\n<b>|\n\n<u>") && text_in_color(ui, colors[0]) == 3 * 4);
+    cui_destroy(ui);
+}
+
+static void test_markdown_editor_tables(void) {
+    printf("markdown editor: tables\n");
+    cui_ctx *ui = new_ctx();
+    cui_set_platform(ui, &(cui_platform_iface){ .set_clipboard = clip_set, .get_clipboard = clip_get, .set_text_input_rect = mde_caret });
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+    /* two places that are at the same x only when the columns are in line */
+    static const struct { const char *a, *b; bool same; } cases[] = {
+        { "^ a ^ |b ^\n^ --- ^ --- ^\n^ longer ^ c ^", "^ a ^ b ^\n^ --- ^ --- ^\n^ longer ^ |c ^", true },
+        { "a ^ |b\n-^-\nlonger ^ c", "a ^ b\n-^-\nlonger ^ |c", true },                                       /* no marks at the edges */
+        { "a ^ |b\n-^-\n^ longer ^ c", "a ^ b\n-^-\n^ longer ^ |c", true },
+        { "^|a^b^\n^ - ^ - ^\n^longer^longer^", "^a^b^\n^ - ^ - ^\n^|longer^longer^", true },
+        { "^a^b|^\n^ - ^ -: ^\n^longer^longer^", "^a^b^\n^ - ^ -: ^\n^longer^longer|^", true },                       /* to the right */
+        { "^a^b|^\n^ - ^ - ^\n^longer^longer^", "^a^b^\n^ - ^ - ^\n^longer^longer|^", false },
+        { "^a^nn|nn^\n^ - ^ :-: ^\n^a^nnnnnnnn^", "^a^nnnn^\n^ - ^ :-: ^\n^a^nnnn|nnnn^", true },                     /* in the middle */
+        { "> ^ a ^ |b ^\n> ^ --- ^ --- ^\n> ^ longer ^ c ^", "> ^ a ^ b ^\n> ^ --- ^ --- ^\n> ^ longer ^ |c ^", true },
+        { "- x\n\n  ^ a ^ |b ^\n  ^ --- ^ --- ^\n  ^ longer ^ c ^", "- x\n\n  ^ a ^ b ^\n  ^ --- ^ --- ^\n  ^ longer ^ |c ^", true },
+        { "^ a ^ |b ^\n^ --- ^ --- ^\n- longer ^ c", "^ a ^ b ^\n^ --- ^ --- ^\n- longer ^ |c", true },               /* no item of a list */
+        { "^ a ^ |b ^\n^ --- ^ --- ^\n^ lo\\^ng ^ c ^", "^ a ^ b ^\n^ --- ^ --- ^\n^ lo\\^ng ^ |c ^", true },         /* an escaped one is text */
+        { "x\na ^ |b\n-^-\nlonger ^ c", "x\na ^ b\n-^-\nlonger ^ |c", true },                                 /* right after a text */
+        { "^ a ^ |b ^\r\n^ --- ^ --- ^\r\n^ longer ^ c ^\r\n", "^ a ^ b ^\r\n^ --- ^ --- ^\r\n^ longer ^ |c ^\r\n", true },
+        { "^ a ^ |b ^\n^ --- ^\n^ longer ^ c ^", "^ a ^ b ^\n^ --- ^\n^ longer ^ |c ^", false },                  /* not as many columns */
+        { "^ a ^ |b ^\n\n^ --- ^ --- ^\n^ longer ^ c ^", "^ a ^ b ^\n\n^ --- ^ --- ^\n^ longer ^ |c ^", false },
+        { "```\n^ a ^ |b ^\n^ --- ^ --- ^\n^ longer ^ c ^\n```", "```\n^ a ^ b ^\n^ --- ^ --- ^\n^ longer ^ |c ^\n```", false },
+        { "> ^ a ^ |b ^\n^ --- ^ --- ^\n^ longer ^ c ^", "> ^ a ^ b ^\n^ --- ^ --- ^\n^ longer ^ |c ^", false },
+        { "^ a ^ b ^\n^ --- ^ --- ^\n^ longer ^ |c ^\n\n^ d ^ e ^", "^ a ^ b ^\n^ --- ^ --- ^\n^ longer ^ c ^\n\n^ d ^ |e ^", false },   /* it has ended */
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        float a = mde_caret_at(ui, &c, cases[i].a).x, b = mde_caret_at(ui, &c, cases[i].b).x;
+        CHECK((fabsf(a - b) < 0.6f) == cases[i].same);
+        if ((fabsf(a - b) < 0.6f) != cases[i].same) printf("    %s: %g %g\n", cases[i].a, a, b);
+    }
+    /* the spaces around a text are not part of it: they move nothing, and the caret does not stop in them */
+    static const char *const padded[][2] = {
+        { "^ a      ^ |b ^\n^ - ^ - ^", "^ a ^ |b ^\n^ - ^ - ^" }, { "^      |a ^ b ^\n^ - ^ - ^", "^ |a ^ b ^\n^ - ^ - ^" }, { "^ |a      ^ b ^\n^ -: ^ - ^", "^ |a ^ b ^\n^ -: ^ - ^" },
+        { "^ |a      ^ b ^\n^ :-: ^ - ^", "^ |a ^ b ^\n^ :-: ^ - ^" }, { "^ a\t\t^ |b ^\n^ - ^ - ^", "^ a ^ |b ^\n^ - ^ - ^" }, { "^a^|b^\n^ - ^ - ^", "^ a ^ |b ^\n^ - ^ - ^" },
+    };
+    for (int i = 0; i < (int)(sizeof padded / sizeof padded[0]); i++) CHECK_NEAR(mde_caret_at(ui, &c, padded[i][0]).x, mde_caret_at(ui, &c, padded[i][1]).x, 0.6f);
+    static const mde_case steps[] = {
+        { "^ a|  ^  b ^\n^ - ^ - ^", CUI_KEY_RIGHT, 0, "^ a  ^  |b ^\n^ - ^ - ^" }, { "^ a  ^  |b ^\n^ - ^ - ^", CUI_KEY_LEFT, 0, "^ a|  ^  b ^\n^ - ^ - ^" },
+        { "^ |a ^ b ^\n^ - ^ - ^", CUI_KEY_LEFT, 0, "|^ a ^ b ^\n^ - ^ - ^" }, { "|^ a ^ b ^\n^ - ^ - ^", CUI_KEY_RIGHT, 0, "^ |a ^ b ^\n^ - ^ - ^" },
+        { "^ a ^ b| ^\n^ - ^ - ^", CUI_KEY_RIGHT, 0, "^ a ^ b ^|\n^ - ^ - ^" }, { "^ a ^ b ^|\n^ - ^ - ^", CUI_KEY_LEFT, 0, "^ a ^ b| ^\n^ - ^ - ^" },
+        { "^ a| ^  ^ b ^\n^ - ^ - ^ - ^", CUI_KEY_RIGHT, 0, "^ a ^ | ^ b ^\n^ - ^ - ^ - ^" }, { "a| ^ b\n-^-", CUI_KEY_RIGHT, 0, "a ^ |b\n-^-" },   /* an empty one has a place too */
+        { "^ a| ^ b ^\n^ - ^ - ^", CUI_KEY_RIGHT, CUI_MOD_SHIFT, "^ a{ ^ }b ^\n^ - ^ - ^" }, { "^ a| ^ b", CUI_KEY_RIGHT, 0, "^ a |^ b" },       /* no table */
+    };
+    mde_cases(ui, &c, steps, (int)(sizeof steps / sizeof steps[0]));
+    static const struct { float dx; const char *after; } clicks[] = { { 60, "^ ax| ^ b ^\n^ - ^ - ^" }, { -5, "^ x|a ^ b ^\n^ - ^ - ^" } };
+    for (int i = 0; i < 2; i++) {   /* beside the text, in its cell */
+        cui_rect at = mde_caret_at(ui, &c, "^ |a ^ b ^\n^ - ^ - ^");
+        click_at(ui, build_mde, &c, at.x + clicks[i].dx, at.y + at.h / 2);
+        type(ui, build_mde, &c, "x");
+        CHECK(mde_is(&c, clicks[i].after));
+    }
+    /* typed spaces are there before the next letter is */
+    float sp = mde_caret_at(ui, &c, "^ a| ^ b ^\n^ - ^ - ^").x;
+    type(ui, build_mde, &c, " ");
+    run(ui, build_mde, &c, 1);
+    CHECK(g_mde_caret.x > sp + 1);
+    type(ui, build_mde, &c, "c");
+    CHECK(mde_is(&c, "^ a c| ^ b ^\n^ - ^ - ^"));
+    /* the table is as wide as the editor, whatever is in it */
+    float end = mde_caret_at(ui, &c, "^ a ^ b ^|\n^ - ^ - ^").x;
+    CHECK_NEAR(mde_caret_at(ui, &c, "^ a longer text ^ b ^ c ^|\n^ - ^ - ^ - ^").x, end, 0.6f);
+    c.width = 500;
+    CHECK_NEAR(mde_caret_at(ui, &c, "^ a ^ b ^|\n^ - ^ - ^").x, end - 100, 0.6f);
+    c.width = 0;
+    /* a long text wraps in its cell: the other columns stay in place, and the rows below move down */
+#define MDE_WORD "incomprehensibilities"
+#define MDE_DASHES "----------------------------------------------------------------------------------------------------------------------------------"
+#define MDE_LONG "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen"
+    cui_rect first = mde_caret_at(ui, &c, "^ k ^ |" MDE_LONG " ^ z ^\n^ - ^ - ^ - ^\n^ a ^ b ^ c ^"), last = mde_caret_at(ui, &c, "^ k ^ " MDE_LONG "| ^ z ^\n^ - ^ - ^ - ^\n^ a ^ b ^ c ^");
+    cui_rect beside = mde_caret_at(ui, &c, "^ k ^ " MDE_LONG " ^ |z ^\n^ - ^ - ^ - ^\n^ a ^ b ^ c ^"), below = mde_caret_at(ui, &c, "^ k ^ " MDE_LONG " ^ z ^\n^ - ^ - ^ - ^\n^ a ^ b ^ |c ^");
+    CHECK(last.y > first.y + first.h * 0.9f && last.x < beside.x);
+    CHECK_NEAR(beside.y, first.y, 0.1f);
+    CHECK_NEAR(beside.x, below.x, 0.6f);
+    CHECK(below.y > last.y + last.h);
+    /* so does a word that is too long; only too many columns leave the source */
+    first = mde_caret_at(ui, &c, "^ a ^ |" MDE_WORD MDE_WORD MDE_WORD MDE_WORD MDE_WORD " ^\n^ - ^ - ^");
+    last = mde_caret_at(ui, &c, "^ a ^ " MDE_WORD MDE_WORD MDE_WORD MDE_WORD MDE_WORD "| ^\n^ - ^ - ^");
+    CHECK(last.y > first.y + first.h * 0.9f && last.x < end);
+    /* more dashes than there is room for do not make the column wider, nor wrap */
+    CHECK_NEAR(mde_caret_at(ui, &c, "^ a ^ |b ^\n^ --- ^ --- ^").x, mde_caret_at(ui, &c, "^ a ^ |b ^\n^ --- ^ " MDE_DASHES " ^").x, 0.6f);
+    CHECK_NEAR(mde_caret_at(ui, &c, "^ a ^ b ^\n^ --- ^ --- ^\n^ |x ^").y, mde_caret_at(ui, &c, "^ a ^ b ^\n^ --- ^ " MDE_DASHES " ^\n^ |x ^").y, 0.1f);
+    /* up and down go through the lines of a cell, a click lands in the nearest one of them */
+    mde_set(ui, &c, "^ k ^ h ^\n^ - ^ - ^\n^ a ^ |" MDE_LONG " ^\n^ c ^ d ^");
+    first = g_mde_caret;
+    int lines = 0;
+    for (; lines < 9 && c.r.cursor < (int)strlen(c.buf) - 6; lines++) { key(ui, build_mde, &c, CUI_KEY_DOWN, 0); run(ui, build_mde, &c, 1); }
+    CHECK(lines > 1 && lines < 9 && mde_is(&c, "^ k ^ h ^\n^ - ^ - ^\n^ a ^ " MDE_LONG " ^\n^ c ^ |d ^"));
+    for (int i = 0; i < lines; i++) { key(ui, build_mde, &c, CUI_KEY_UP, 0); run(ui, build_mde, &c, 1); }
+    CHECK(mde_is(&c, "^ k ^ h ^\n^ - ^ - ^\n^ a ^ |" MDE_LONG " ^\n^ c ^ d ^"));
+    last = mde_caret_at(ui, &c, "^ k ^ h ^\n^ - ^ - ^\n^ a| ^ " MDE_LONG " ^\n^ c ^ d ^");
+    click_at(ui, build_mde, &c, last.x, last.y + last.h * 1.5f);   /* under the short one */
+    type(ui, build_mde, &c, "x");
+    CHECK(mde_is(&c, "^ k ^ h ^\n^ - ^ - ^\n^ ax| ^ " MDE_LONG " ^\n^ c ^ d ^"));
+    /* more columns than the markdown view has */
+    for (int cols = 32; cols <= 33; cols++) {
+        int n = 0;
+        for (int r = 0; r < 3; r++) {
+            for (int k = 0; k < cols; k++) n += snprintf(c.buf + n, sizeof c.buf - (size_t)n, "|%s", r == 1 ? "-" : "a");
+            n += snprintf(c.buf + n, sizeof c.buf - (size_t)n, "|\n");
+        }
+        run(ui, build_mde, &c, 2);
+        CHECK(c.r.length == n && !c.any_refused);
+    }
+    /* each cell is styled, and linked, by itself */
+    static const mde_case edits[] = {
+        { "^ a ^ |b c ^\n^ - ^ - ^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ a ^ **|b** c ^\n^ - ^ - ^" },
+        { "^ {a ^ b} ^\n^ - ^ - ^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ **{a** ^ **b}** ^\n^ - ^ - ^" },
+        { "^ **{a** ^ **b}** ^\n^ - ^ - ^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ {a ^ b} ^\n^ - ^ - ^" },
+        { "{^ a ^ b ^\n^ - ^ - ^\n^ c ^  ^}", CUI_KEY_I, CUI_MOD_PRIMARY, "{^ *a* ^ *b* ^\n^ - ^ - ^\n^ *c* ^  ^}" },
+        { "^ a* ^ {b} ^\n^ - ^ - ^\n^ *c ^ d ^", CUI_KEY_E, CUI_MOD_PRIMARY, "^ a* ^ `{b}` ^\n^ - ^ - ^\n^ *c ^ d ^" },
+        { "^ a ^ {b} ^\n^ - ^ - ^", CUI_KEY_K, CUI_MOD_PRIMARY, "^ a ^ [b](|) ^\n^ - ^ - ^" },
+        { "^ a ^ [b](u|) ^\n^ - ^ - ^", CUI_KEY_K, CUI_MOD_PRIMARY, "^ a ^ b| ^\n^ - ^ - ^" },
+        { "^ {a ^ b} ^\n^ - ^ - ^", CUI_KEY_K, CUI_MOD_PRIMARY, "^ {a ^ b} ^\n^ - ^ - ^" },                           /* not over two */
+        { "^ `a` ^ | ^\n^ - ^ - ^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ `a` ^ **|** ^\n^ - ^ - ^" },
+        { "^ a ^ b ^\n^{-}^ - ^", CUI_KEY_B, CUI_MOD_PRIMARY, "^ a ^ b ^\n^{-}^ - ^" },                           /* nor the dashes */
+    };
+    mde_cases(ui, &c, edits, (int)(sizeof edits / sizeof edits[0]));
+    CHECK(strcmp(mde_click(ui, &c, "^ a ^ [b|](u) ^\n^ - ^ - ^", CUI_MOD_PRIMARY), "u") == 0);
+    CHECK(!*mde_click(ui, &c, "^ [a ^ b|](u) ^\n^ - ^ - ^", CUI_MOD_PRIMARY));
+    /* the | marks are no text on screen, only lines; a * does not reach into the next cell */
+    const cui_color name = cui_oklch(0.52f, 0.20f, 305, 1), plain = cui_color_of(ui, CUI_COLOR_FOREGROUND);
+    snprintf(c.buf, sizeof c.buf, "| a <b | c> |\n|-|-|\n| *d | <i>e* |\n");
+    run(ui, build_mde, &c, 2);
+    CHECK(text_in_color(ui, name) == 1 * 4);
+    CHECK(text_in_color(ui, plain) == 9 * 4);
+    /* the spaces beside the | marks are always there: an edit adds the ones that lack in its table, and none removes them */
+    static const mde_case kept[] = {
+        { "^a|^b^\n^-^-^\n^^c", CUI_KEY_E, CUI_MOD_PRIMARY, "^ `a|` ^ b ^\n^ - ^ - ^\n^  ^ c" },
+        { "^ |a ^ b ^\n^ - ^ - ^", CUI_KEY_BACKSPACE, 0, "^ |a ^ b ^\n^ - ^ - ^" }, { "^ a| ^ b ^\n^ - ^ - ^", CUI_KEY_DELETE, 0, "^ a| ^ b ^\n^ - ^ - ^" },
+        { "^ a ^ |b ^\n^ - ^ - ^", CUI_KEY_BACKSPACE, 0, "^ a ^ |b ^\n^ - ^ - ^" }, { "^ a| ^ b ^\n^ - ^ - ^", CUI_KEY_BACKSPACE, 0, "^ | ^ b ^\n^ - ^ - ^" },
+        { "^ a ^ |b ^\n^ - ^ - ^", CUI_KEY_BACKSPACE, CUI_MOD_CTRL | CUI_MOD_ALT, "^ a ^ |b ^\n^ - ^ - ^" }, { "^ a ^ b c| ^\n^ - ^ - ^", CUI_KEY_BACKSPACE, CUI_MOD_CTRL | CUI_MOD_ALT, "^ a ^ b | ^\n^ - ^ - ^" },
+        { "^ a ^ b ^|\n^ - ^ - ^", CUI_KEY_BACKSPACE, 0, "^ a ^ b |\n^ - ^ - ^" },                           /* the last | can go */
+        { "a| ^ b\n-^-", CUI_KEY_BACKSPACE, 0, "| ^ b\n-^-" }, { "a ^ b|\n-^-", CUI_KEY_DELETE, 0, "a ^ b|-^-" },
+        { "^ a{ ^ }b ^\n^ - ^ - ^", CUI_KEY_DELETE, 0, "^ a|b ^\n^ - ^ - ^" },                              /* a selected one goes */
+        { "a|^b\n-^-\n-^x\n1.^y\n#^z", CUI_KEY_E, CUI_MOD_PRIMARY, "`a|` ^ b\n-^ -\n-^ x\n1.^ y\n#^ z" },   /* no list or heading */
+    };
+    mde_cases(ui, &c, kept, (int)(sizeof kept / sizeof kept[0]));
+    mde_set(ui, &c, "^a|^b^\n^-^-^");
+    type(ui, build_mde, &c, "x");
+    CHECK(mde_is(&c, "^ ax| ^ b ^\n^ - ^ - ^"));
+    key(ui, build_mde, &c, CUI_KEY_Z, CUI_MOD_PRIMARY);   /* in one step */
+    CHECK(mde_is(&c, "^a|^b^\n^-^-^"));
+    key(ui, build_mde, &c, CUI_KEY_Z, CUI_MOD_PRIMARY | CUI_MOD_SHIFT);
+    CHECK(mde_is(&c, "^ ax| ^ b ^\n^ - ^ - ^"));
+    for (int room = 7; room >= 1; room--) {   /* they stay out when they do not all fit, and come with the next edit that has room */
+        c.cap = sizeof c.buf;
+        mde_set(ui, &c, "a|^b\n-^-");
+        c.cap = strlen(c.buf) + 1 + (size_t)room;
+        c.any_refused = false;
+        type(ui, build_mde, &c, "x");
+        CHECK(!c.any_refused && mde_is(&c, room >= 4 ? "ax| ^ b\n-^ -" : "ax|^b\n-^-"));
+    }
+    c.cap = sizeof c.buf;
+    mde_set(ui, &c, "^ a ^ b ^\n^ - ^ - ^\n|");
+    for (const char *ch = "|c|d|"; *ch; ch++) type(ui, build_mde, &c, (char[]){ *ch, 0 });
+    CHECK(mde_is(&c, "^ a ^ b ^\n^ - ^ - ^\n^ c ^ d ^|"));
+    /* typed: a column grows with its text, and the table comes and goes with the row of dashes */
+    float x0 = mde_caret_at(ui, &c, "^ a ^ |b ^\n^ - ^ - ^\n^ c ^ d ^").x;
+    mde_set(ui, &c, "^ a ^ b ^\n^ - ^ - ^\n^ c| ^ d ^");
+    type(ui, build_mde, &c, "cccc");
+    key(ui, build_mde, &c, CUI_KEY_RIGHT, 0);   /* past the spaces and the line */
+    run(ui, build_mde, &c, 1);
+    CHECK(mde_is(&c, "^ a ^ b ^\n^ - ^ - ^\n^ ccccc ^ |d ^") && g_mde_caret.x > x0 + 5);
+    key(ui, build_mde, &c, CUI_KEY_UP, 0);
+    key(ui, build_mde, &c, CUI_KEY_UP, 0);
+    CHECK(mde_is(&c, "^ a ^ |b ^\n^ - ^ - ^\n^ ccccc ^ d ^"));
+    cui_destroy(ui);
+}
+
+static void test_markdown_editor_open_line(void) {
+    printf("markdown editor: a new line below or above\n");
+    cui_ctx *ui = new_ctx();
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+#define BELOW CUI_KEY_ENTER, CUI_MOD_PRIMARY
+#define ABOVE CUI_KEY_ENTER, CUI_MOD_PRIMARY | CUI_MOD_SHIFT
+    static const mde_case cases[] = {
+        { "a|b\nc", BELOW, "ab\n|\nc" }, { "a|b\nc", ABOVE, "|\nab\nc" }, { "a\nb|", BELOW, "a\nb\n|" }, { "a\nb|", ABOVE, "a\n|\nb" },
+        { "|", BELOW, "\n|" }, { "|", ABOVE, "|\n" }, { "a\n|\nb", BELOW, "a\n\n|\nb" }, { "a\n|\nb", ABOVE, "a\n|\n\nb" },
+        { "  a|b", BELOW, "  ab\n  |" }, { "  a|b", ABOVE, "  |\n  ab" }, { "|  ab", BELOW, "  ab\n  |" }, { "\ta|b", ABOVE, "\t|\n\tab" },
+        { "{a\nb}c\nd", BELOW, "a\nbc\n|\nd" }, { "a\n{b\n}c", ABOVE, "a\n|\nb\nc" }, { "{a\n}b", BELOW, "a\n|\nb" },
+        { "  - a|b\n  - c", BELOW, "  - ab\n  - |\n  - c" }, { "- a\n  - b|c", ABOVE, "- a\n  - |\n  - bc" }, { "- |", BELOW, "- \n- |" },
+        { "- [x] a|b", BELOW, "- [x] ab\n- [ ] |" }, { "> a|b", ABOVE, "> |\n> ab" }, { "- a\n  b|c", BELOW, "- a\n  bc\n  |" },
+        { "1. a|b\n2. c", BELOW, "1. ab\n2. |\n3. c" }, { "1. a|b\n2. c", ABOVE, "1. |\n2. ab\n3. c" }, { "1. a\n2. b|\n3. c", ABOVE, "1. a\n2. |\n3. b\n4. c" },
+        { "1. a|\n1. b", ABOVE, "1. |\n1. a\n1. b" }, { "8. a\n9. b|\n   - c", ABOVE, "8. a\n9. |\n10. b\n    - c" },
+        { "```c\n  a|b;\n```", BELOW, "```c\n  ab;\n  |\n```" }, { "```c\n  a|b;\n```", ABOVE, "```c\n  |\n  ab;\n```" },
+        { "- ```c|\n  a\n  ```", BELOW, "- ```c\n  |\n  a\n  ```" }, { "- ```c|\n  a\n  ```", ABOVE, "- |\n- ```c\n  a\n  ```" },
+    };
+    for (int i = 0; i < (int)(sizeof cases / sizeof cases[0]); i++) {
+        mde_set(ui, &c, cases[i].before);
+        char was[256];
+        snprintf(was, sizeof was, "%s", c.buf);
+        key(ui, build_mde, &c, cases[i].key, cases[i].mods);
+        bool same = mde_is(&c, cases[i].after);
+        CHECK(same);
+        if (!same) printf("    case %d [%s]: [%s]\n", i, cases[i].before, c.buf);
+        key(ui, build_mde, &c, CUI_KEY_Z, CUI_MOD_PRIMARY);   /* one step to undo */
+        CHECK(!strcmp(c.buf, was));
+    }
+#undef BELOW
+#undef ABOVE
+    cui_destroy(ui);
+}
+
+static void test_markdown_editor_comments(void) {
+    printf("markdown editor: comments\n");
+    cui_ctx *ui = new_ctx();
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    run(ui, build_mde, &c, 3);
+#define TOGGLE CUI_KEY_SLASH, CUI_MOD_PRIMARY
+    static const mde_case pairs[] = {   /* back again with the second press */
+        { "a\nb|c\nd", TOGGLE, "a\n<!-- b|c -->\nd" },
+        { "a{b\n\nc}d\ne", TOGGLE, "<!-- a{b\n\nc}d -->\ne" },
+        { "{a\nb\n}c", TOGGLE, "<!-- {a\nb -->\n}c" },
+        { "|", TOGGLE, "<!-- | -->" },
+        { "- a\n- b|\n- c", TOGGLE, "- a\n<!-- - b| -->\n- c" },
+        { "- a\n  - b|\n", TOGGLE, "- a\n  <!-- - b| -->\n" },
+        { "- a\n  - {b\n- c}", TOGGLE, "- a\n<!--   - {b\n- c} -->" },   /* at the column of the outermost */
+        { "> a|\n> b", TOGGLE, "<!-- > a| -->\n> b" },
+        { "    a|", TOGGLE, "<!--     a| -->" },                       /* further in it would be code */
+        { "\ta|", TOGGLE, "<!-- \ta| -->" },
+        { "# a|  ", TOGGLE, "<!-- # a| -->  " },
+        { "a|\r\nb", TOGGLE, "<!-- a| -->\r\nb" },
+        { "{a\n```c\nb}\nd\n```\ne", TOGGLE, "<!-- {a\n```c\nb}\nd\n``` -->\ne" },   /* a block of code as a whole */
+        { "a {b} c", TOGGLE, "a <!-- {b} --> c" },                      /* a part of a line by itself */
+        { "{a} b", TOGGLE, "<!-- {a} --> b" },
+        { "- {a}", TOGGLE, "- <!-- {a} -->" },
+        { "# a {b}", TOGGLE, "# a <!-- {b} -->" },
+        { "a{ b }c", TOGGLE, "a{ <!-- b --> }c" },
+        { "a {b\nc} d", TOGGLE, "a <!-- {b\nc} --> d" },                /* or of a paragraph */
+        { "> a {b\n> c} d", TOGGLE, "> a <!-- {b\n> c} --> d" },
+        { "{a\n\nb} c", TOGGLE, "<!-- {a\n\nb} --> c" },               /* several, from the start of a line */
+        { "^ a ^ b {c} ^\n^ - ^ - ^", TOGGLE, "^ a ^ b <!-- {c} --> ^\n^ - ^ - ^" },
+        { "^ a ^ b ^\n^ - ^ - ^\n^ {c ^ d} ^", TOGGLE, "^ a ^ b ^\n^ - ^ - ^\n<!-- ^ {c ^ d} ^ -->" },   /* none goes over two cells */
+        { "```css\na b {c} d\n```", TOGGLE, "```css\na b /* {c} */ d\n```" },
+        { "```c\na {b} c\n```", TOGGLE, "```c\n// a {b} c\n```" },
+        { "```c\na|\n```", TOGGLE, "```c\n// a|\n```" },
+        { "```c\n  {a\n\n    b}\n```", TOGGLE, "```c\n  // {a\n\n  //   b}\n```" },
+        { "```crystal\na|\n```", TOGGLE, "```crystal\n# a|\n```" },
+        { "```SQL\na|\n```", TOGGLE, "```SQL\n-- a|\n```" },
+        { "```css\n{a\nb}\n```", TOGGLE, "```css\n/* {a\nb} */\n```" },
+        { "```html\n  <b>|\n```", TOGGLE, "```html\n  <!-- <b>| -->\n```" },
+        { "> ```sh\n> a|\n> ```", TOGGLE, "> ```sh\n> # a|\n> ```" },
+        { "---\na: b|\n---", TOGGLE, "---\n# a: b|\n---" },
+    };
+    for (int i = 0; i < (int)(sizeof pairs / sizeof pairs[0]); i++) {
+        mde_case back = { pairs[i].after, TOGGLE, pairs[i].before };
+        mde_cases(ui, &c, &pairs[i], 1);
+        mde_cases(ui, &c, &back, 1);
+    }
+    static const mde_case once[] = {
+        { "<!-- a <!-- b| -->", TOGGLE, "a <!-- b|" },                 /* it began with the first mark */
+        { "<!-- a -->\n<!-- b| -->", TOGGLE, "<!-- a -->\nb|" },
+        { "a <!-- b| --> c", TOGGLE, "a b| c" },                       /* the comment that the caret is in, */
+        { "<!-- a\n\nb|\n\nc -->", TOGGLE, "a\n\nb|\n\nc" },           /* however long */
+        { "<!--\na|\n-->\nb", TOGGLE, "a|\nb" },
+        { "<!--a|-->", TOGGLE, "a|" },
+        { "a {<!-- b -->} c", TOGGLE, "a {b} c" },
+        { "a `b {c} d` e", TOGGLE, "a <!-- `b {c} d` --> e" },          /* in code it would be none */
+        { "a <!-- b -{-> c}", TOGGLE, "a <!-- b -{-> c}" },            /* half of a comment */
+        { "a| <!-- b -->", TOGGLE, "a| <!-- b -->" },                  /* would end at the first --> */
+        { "```c\n//a|\n```", TOGGLE, "```c\na|\n```" },
+        { "```c\n{// a\nb}\n```", TOGGLE, "```c\n// {// a\n// b}\n```" },   /* not all of them are one */
+        { "```json\na|\n```", TOGGLE, "```json\na|\n```" },            /* has none */
+        { "```\na|\n```", TOGGLE, "```\na|\n```" },
+        { "```css\na[b=\"/* c| */\"]\n```", TOGGLE, "```css\na[b=\"/* c| */\"]\n```" },   /* in a string it is none */
+        { "```css\na[b='\\'/*'] /* \"c|\" */\n```", TOGGLE, "```css\na[b='\\'/*'] \"c|\"\n```" },
+        { "```css\n/* it's */ a /* b| */\n```", TOGGLE, "```css\n/* it's */ a b|\n```" },
+        { "```html\n<a b='<!-- c| -->'>\n```", TOGGLE, "```html\n<a b='<!-- c| -->'>\n```" },
+        { "```html\nit's <!-- b| -->\n```", TOGGLE, "```html\nit's b|\n```" },
+        { "```html\na < b, it's <!-- c| -->\n```", TOGGLE, "```html\na < b, it's c|\n```" },
+        { "```html\n</a> it's <!-- b| -->\n```", TOGGLE, "```html\n</a> it's b|\n```" },
+        { "> ```\n> a\n```|\nb\n```\nc", TOGGLE, "> ```\n> a\n<!-- ```|\nb\n``` -->\nc" },       /* the code of the quote ended with it */
+        { "a <!-- b|c --> d", CUI_KEY_B, CUI_MOD_PRIMARY, "a <!-- b|c --> d" },   /* in a comment there are no styles and links */
+        { "a <!-- {bc} --> d", CUI_KEY_K, CUI_MOD_PRIMARY, "a <!-- {bc} --> d" },
+        { "{a <!-- b --> c}", CUI_KEY_B, CUI_MOD_PRIMARY, "**{a <!-- b --> c}**" },
+        { "a <!-- * --> b* {c}", CUI_KEY_I, CUI_MOD_PRIMARY, "a <!-- * --> b* *{c}*" },
+        { "--|-\na: b\n---", TOGGLE, "--|-\na: b\n---" },
+    };
+    mde_cases(ui, &c, once, (int)(sizeof once / sizeof once[0]));
+#undef TOGGLE
+#ifdef __APPLE__
+    mde_set(ui, &c, "a|");   /* / is Shift+7 on many keyboards */
+    key(ui, build_mde, &c, CUI_KEY_SLASH, CUI_MOD_PRIMARY | CUI_MOD_SHIFT);
+    CHECK(mde_is(&c, "<!-- a| -->"));
+#endif
+    c.ro = true;
+    snprintf(c.buf, sizeof c.buf, "a");
+    key(ui, build_mde, &c, CUI_KEY_SLASH, CUI_MOD_PRIMARY);
+    CHECK(!strcmp(c.buf, "a"));
+    c.ro = false;
+    /* what is in a comment of several paragraphs is no heading, item or code */
+    snprintf(c.buf, sizeof c.buf, "<!-- # a\n\n- b **c**\n\n```c\nint x;\n```\n\n<b> -->\n\nplain");
+    run(ui, build_mde, &c, 2);
+    CHECK(text_in_color(ui, cui_color_of(ui, CUI_COLOR_FOREGROUND)) == 5 * 4);
+    cui_destroy(ui);
+}
+
+static void test_markdown_editor_stress(void) {
+    printf("markdown editor: a long text, random input\n");
+    cui_ctx *ui = new_ctx();
+    static mde_ctx c;
+    memset(&c, 0, sizeof c);
+    size_t cap = 1 << 20;
+    char *big = malloc(cap);
+    int n = 0;
+    for (int i = 0; n < 900000; i++)
+        n += snprintf(big + n, cap - (size_t)n, "## Part %d\n\nSome **bold** text with `code`, a [link](https://a.b) and enough words to wrap it at least once in the editor.\n\n- item\n  - nested\n\n```c\nint x = %d;\n```\n\n", i, i);
+    c.big = big; c.cap = cap;
+    run(ui, build_mde, &c, 3);
+    cui_focus_id(ui, cui_make_id(ui, "md"));
+    run(ui, build_mde, &c, 1);
+    key(ui, build_mde, &c, CUI_KEY_END, CUI_MOD_CTRL);
+    CHECK(c.r.cursor == n);
+    clock_t t0 = clock();
+    for (int i = 0; i < 20; i++) type(ui, build_mde, &c, "x");
+    double secs = (double)(clock() - t0) / CLOCKS_PER_SEC;
+    int vtx = cui_get_draw_data(ui)->vertex_count;
+    CHECK((int)strlen(big) == n + 20);
+    CHECK(vtx < 40000);   /* only the lines in view are drawn */
+    CHECK(secs < 10.0);
+    t0 = clock();
+    run(ui, build_mde, &c, 20);
+    printf("  %d KB: %.2f ms a frame with a letter typed, %.2f ms without, %d vertices\n", n / 1024, secs * 50, (double)(clock() - t0) / CLOCKS_PER_SEC * 50, vtx);
+    cui_destroy(ui);
+    free(big);
+
+    ui = new_ctx();
+    memset(&c, 0, sizeof c);
+    c.cap = 400;
+    c.width = 220;
+    snprintf(c.buf, sizeof c.buf, "# T\n- [ ] a **b** `c`\n  1. d\n> q\n```js\nlet a;\n```\n");
+    run(ui, build_mde, &c, 3);
+    cui_focus_id(ui, cui_make_id(ui, "md"));
+    cui_rect er = rect_of(ui, cui_make_id(ui, "md"));
+    static const cui_key keys[] = { CUI_KEY_TAB, CUI_KEY_ENTER, CUI_KEY_ESCAPE, CUI_KEY_BACKSPACE, CUI_KEY_DELETE, CUI_KEY_LEFT, CUI_KEY_RIGHT, CUI_KEY_UP,
+                                    CUI_KEY_DOWN, CUI_KEY_HOME, CUI_KEY_END, CUI_KEY_PAGE_UP, CUI_KEY_PAGE_DOWN, CUI_KEY_A, CUI_KEY_C, CUI_KEY_V,
+                                    CUI_KEY_X, CUI_KEY_Z, CUI_KEY_Y, CUI_KEY_B, CUI_KEY_I, CUI_KEY_E, CUI_KEY_K };
+    static const char *texts[] = { "a", "*", "**", "`", "```", "_", "~~", "# ", "- ", "1. ", "> ", "[", "](u)", "\xc3\xa9", "\xf0\x9f\x98\x80", " ", "\t", "---", "===",
+                                   "[ ] ", "&amp;", "\\", "longer words here ", "9. ", "> [!TIP]", "   ", "---\na: b\n---\n", "<b>", "<a b=\"", "<!--", "-->" };
+    unsigned rng = 4242u;
+    bool ok = true;
+    for (int f = 0; f < 12000; f++) {
+        rng = rng * 1664525u + 1013904223u;
+        unsigned r = rng >> 8;
+        switch (r % 8) {
+        case 0: cui_input_mouse_move(ui, er.x - 20 + (float)((r >> 4 & 1023) % 280), er.y - 20 + (float)((r >> 14 & 511) % 340)); break;
+        case 1: cui_input_mouse_button(ui, CUI_MOUSE_LEFT, (r >> 5) & 1); break;
+        case 2: cui_input_scroll(ui, 0, (float)((int)(r >> 9 & 7) - 3)); break;
+        case 3: case 4: case 5: {
+            cui_key k = keys[(r >> 4) % (sizeof keys / sizeof keys[0])];
+            int m = (r >> 12 & 3) == 0 ? CUI_MOD_PRIMARY : (int)(r >> 14 & 7);
+            cui_input_key(ui, k, true, m); cui_input_key(ui, k, false, m);
+            break;
+        }
+        case 6: cui_input_key(ui, CUI_KEY_NONE, false, 0); cui_input_text(ui, texts[(r >> 4) % (sizeof texts / sizeof texts[0])]); break;
+        default: if ((r >> 12) % 64 == 0) c.bar = !c.bar; if ((r >> 4) % 16 == 0) cui_focus_id(ui, cui_make_id(ui, "md")); if ((r >> 8) % 64 == 0) c.width = 160 + (float)((r >> 14) % 200); break;
+        }
+        run(ui, build_mde, &c, 1);
+        int len = (int)strlen(c.buf);
+        ok &= len < 400 && c.r.length == len && c.r.cursor >= 0 && c.r.cursor <= len && c.r.anchor >= 0 && c.r.anchor <= len;
+        ok &= ((unsigned char)c.buf[c.r.cursor] & 0xC0) != 0x80;
+    }
+    CHECK(ok);
+    cui_destroy(ui);
+}
+
 /* diff viewer ---------------------------------------------------------- */
 
 /* the lines of a text, each with its line ending, for checking scripts */
@@ -17598,6 +19373,28 @@ static bool code_has(const char *lang, const char *src, cui_color want) {
     cui_destroy(ui);
     return r;
 }
+/** YAML: what comes before a colon is a key, and plain text is not taken for anything else. */
+static void test_yaml_colors(void) {
+    printf("syntax colors: YAML\n");
+    cui_color key_c = cui_oklch(0.50f, 0.17f, 255, 1), str = cui_oklch(0.52f, 0.14f, 150, 1), num = cui_oklch(0.58f, 0.16f, 50, 1);
+    CHECK(code_has("yaml", "title: x", key_c));
+    CHECK(code_has("yml", "- a b: x", key_c));
+    CHECK(code_has("yaml", "{a: 1}", key_c));
+    CHECK(code_has("yaml", "\"a b\": x", key_c));
+    CHECK(!code_has("yaml", "http://a.b", key_c));          /* no space after the colon */
+    CHECK(!code_has("yaml", "- a # b: c", key_c));
+    CHECK(code_has("yaml", "a: 'b'", str));
+    CHECK(!code_has("yaml", "a: don't", str));
+    CHECK(code_has("yaml", "a: 2027-01-02", num));
+    CHECK(code_has("yaml", "a: -1.5", num));
+    CHECK(code_has("yaml", "a: True", num));
+    CHECK(!code_has("yaml", "a: 3 boats", num));
+    CHECK(!code_has("yaml", "a: trueish", num));
+    CHECK(!code_has("yaml", "a: b # 1", num));
+    static const char *const odd[] = { ":", "-", "#", "[", "]]}", ",", "\"", "'", "a:", ": :", "- - -", "a#b", "\"\\", "[a, b: c", "?" };
+    for (int i = 0; i < (int)(sizeof odd / sizeof odd[0]); i++) code_has("yaml", odd[i], num);   /* ends, and reads nothing past the line */
+}
+
 /** SQL keywords match in any case, -- and block comments hide them, and other languages stay case-sensitive. */
 static void test_sql_colors(void) {
     printf("syntax colors: SQL\n");
@@ -21821,6 +23618,7 @@ int main(void) {
     test_date_math();
     test_strings();
     test_sql_colors();
+    test_yaml_colors();
     test_html_xml_colors();
     test_calendar_years();
     test_date_picker_reopens_on_days();
@@ -21884,7 +23682,27 @@ int main(void) {
     test_tools();
     test_hex_view();
     test_markdown();
+    test_markdown_alerts();
     test_code_editor();
+    test_markdown_editor_keys();
+    test_markdown_editor_layout();
+    test_markdown_editor_links();
+    test_markdown_editor_toolbar();
+    test_markdown_html();
+    test_markdown_anchors();
+    test_markdown_details();
+    test_markdown_scroll();
+    test_markdown_tag_links();
+    test_markdown_lazy_lines();
+    test_markdown_code_titles();
+    test_markdown_link_ring();
+    test_markdown_keys();
+    test_markdown_keys_elsewhere();
+    test_markdown_editor_html();
+    test_markdown_editor_tables();
+    test_markdown_editor_open_line();
+    test_markdown_editor_comments();
+    test_markdown_editor_stress();
     test_code_editor_indented_text();
     test_rich_editor();
     test_rich_editor_keeps();

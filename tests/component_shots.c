@@ -1463,6 +1463,44 @@ SCENE(code_editor_text) {
     static char text[] = "build:\n\tcc -o app main.c\n\nnotes:\n    spaces work too\n\t\ttwo tab stops\n";
     cui_code_editor(ui, "plain-editor", text, sizeof text, .lang = "text", .read_only = true, .height = 220);
 }
+static void body_markdown_editor(cui_ctx *ui) {
+    static char text[2048] =
+        "---\n"
+        "title: Trip to the coast\n"
+        "date: 2027-06-04\n"
+        "---\n"
+        "\n"
+        "# Trip to the coast\n"
+        "\n"
+        "Leave on **Friday**, *before* the traffic. The ~~old~~ new timetable is on [the railway's site](https://example.com).\n"
+        "\n"
+        "- [x] book the room by the harbour, the one with the blue door and the view over the boats\n"
+        "- [ ] ask about `late check-in`\n"
+        "   1. call after <b title=\"in the evening\">six</b>\n"
+        "\n"
+        "> [!WARNING]\n"
+        "> The ferry does not run in strong wind.\n"
+        "\n"
+        "| Train | Platform | Price |\n"
+        "|---|:-:|--:|\n"
+        "| 9:40, *direct* | 4 | 24.00 |\n"
+        "| 11:05 | 12 | 9.50 |\n"
+        "\n"
+        "---\n"
+        "\n"
+        "```python\n"
+        "def cost(days, per_day=42):  # euros\n"
+        "    return days * per_day\n"
+        "```\n";
+    cui_markdown_editor(ui, "markdown-editor", text, sizeof text, .height = 702, .toolbar = true, .placeholder = "Write a note");
+}
+/* With a click in the bold word, so its button is on. */
+static void scene_markdown_editor(cui_ctx *ui, int f) {
+    if (f >= 0) { frame_wrap(ui, body_markdown_editor); return; }
+    if (f == -5) cui_input_mouse_move(ui, 133, 254);
+    if (f == -7 || f == -8) cui_input_mouse_button(ui, CUI_MOUSE_LEFT, f == -7);
+    if (f == -10) cui_input_mouse_move(ui, 540, 2);
+}
 SCENE(rich_editor) {
     static char html[4096] =
         "<h1>Release 1.5</h1>\n"
@@ -1755,6 +1793,11 @@ SCENE(json_view) {
 /* markdown view: the text is static, so ticking a task box on the live page
  * edits it, and links report where they go instead of opening */
 static char md_notes[2048] =
+    "---\n"
+    "version: 2.4\n"
+    "date: 2026-03-04\n"
+    "---\n"
+    "\n"
     "## Tern 2.4 release notes\n"
     "\n"
     "The ~~beta~~ sync engine is now the default. It batches writes, so **a 2,000 item import takes 3.1 s** instead of 14 s. "
@@ -1765,7 +1808,7 @@ static char md_notes[2048] =
     "- The offline banner waits 2 s before it appears\n"
     "  - It no longer flickers on a slow network\n"
     "  - Retry keeps your scroll position\n"
-    "- Attachments upload in the background\n"
+    "- Attachments upload in the background; <kbd>Ctrl</kbd> <kbd>U</kbd> shows how far they are\n"
     "\n"
     "### Before you ship\n"
     "\n"
@@ -1775,7 +1818,10 @@ static char md_notes[2048] =
     "\n"
     "> Builds made before March 4 still read the old cache format, but they write the new one.\n"
     "\n"
-    "```c\n"
+    "> [!WARNING]\n"
+    "> A workspace that has been migrated **cannot be opened** in 2.3 again.\n"
+    "\n"
+    "```c title=\"sync.c\"\n"
     "int sync_flush(sync_queue *q) {\n"
     "    if (q->count == 0) return 0;   /* nothing to send */\n"
     "    return send_batch(q->items, q->count);\n"
@@ -4920,7 +4966,7 @@ int main(int argc, char **argv) {
         { "chips", scene_chips, 520, 140, false }, { "line-chart", scene_line_chart, 740, 320, true },
         { "dither-area", scene_dither_area, 740, 340, true },
         { "bar-donut", scene_bar_chart, 840, 290, true }, { "command-palette", scene_palette, 680, 460, true },
-        { "icons", scene_icons, 1040, 1120, false },
+        { "icons", scene_icons, 1040, 1160, false },
         { "radio-cards", scene_radio_cards, 940, 170, true }, { "tag-otp", scene_tag_otp, 520, 330, true },
         { "button-extras", scene_button_extras, 640, 110, true }, { "timeline", scene_timeline, 620, 300, true },
         { "mosaic", scene_mosaic, 1440, 900, true, true, CUI_ACCENT_BLUE },
@@ -4955,9 +5001,10 @@ int main(int argc, char **argv) {
         { "data-grid", scene_data_grid, 760, 312, true }, { "code-block", scene_code_block, 720, 340, true },
         { "tree-table", scene_tree_table, 760, 576, true }, { "tree-table-drag", scene_tree_table_drag, 600, 420, true },
         { "tree-table-menu", scene_tree_table_menu, 600, 420, true }, { "path-bar", scene_path_bar, 680, 330, true },
-        { "json-view", scene_json_view, 560, 330, true }, { "markdown", scene_markdown, 700, 850, true },
+        { "json-view", scene_json_view, 560, 330, true }, { "markdown", scene_markdown, 700, 1030, true },
         { "code-editor", scene_code_editor, 760, 446, true },
         { "code-editor-text", scene_code_editor_text, 620, 264, true },
+        { "markdown-editor", scene_markdown_editor, 560, 742, true },
         { "rich-editor", scene_rich_editor, 760, 430, true },
         { "diff-view", scene_diff_view, 900, 480, true },
         { "inspector", scene_inspector, 520, 640, true }, { "log-console", scene_log_console, 820, 440, true }, { "terminal", scene_terminal, 820, 420, true }, { "emoji-picker", scene_emoji_picker, 720, 470, true }, { "chat", scene_chat, 560, 440, true },

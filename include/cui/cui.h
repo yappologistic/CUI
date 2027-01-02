@@ -1901,11 +1901,11 @@ CUI_API bool cui_file_picker_ex(cui_ctx *ui, const char *id, bool *open, char *o
 /* ------------------------------------------------------------------------ */
 
 /* Code block with syntax highlighting (lang: "c", "cpp", "js", "ts",
- * "python", "rust", "go", "json", "shell", "sql", "html", "xml", or "text" for none), line numbers, a title bar and a
+ * "python", "rust", "go", "json", "shell", "sql", "html", "xml", "yaml", or "text" for none), line numbers, a title bar and a
  * copy button. Long lines scroll sideways. */
 typedef struct cui_code_opts {
     int _;
-    const char *lang;          /* "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html", "xml" or "text" (no colors); shown in the title bar */
+    const char *lang;          /* "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html", "xml", "yaml" or "text" (no colors); shown in the title bar */
     const char *title;         /* e.g. a file name */
     bool line_numbers;         /* a column of line numbers on the left */
     int highlight_from, highlight_to;   /* 1 based line range to emphasize */
@@ -1951,21 +1951,32 @@ CUI_API const char *cui_json_view_selected_value(cui_ctx *ui, const char *id);
  * ![images](url) (shown as links to the image), <https://autolinks>, bare
  * https:// and www. links, backslash escapes, &amp; &lt; &gt; &quot; &#39;
  * &nbsp;, bullet (- * +) and ordered (1. or 1)) lists nested by indentation,
- * task items (- [ ] and - [x]), block quotes, fenced code blocks (``` or ~~~
- * with a language, drawn by cui_code_block with its highlighter), indented
- * code, horizontal rules (--- *** ___) and pipe tables with an alignment row
- * (drawn with cui_table, scrolling sideways when narrower than their columns).
- * Everything else (HTML, reference links, footnotes, math) shows as plain
- * text. Containers nest at most 12 deep; deeper content shows as text.
+ * task items (- [ ] and - [x]), block quotes, alerts (a quote that begins with
+ * [!NOTE], [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] on a line of its
+ * own), front matter (YAML between --- and --- at the top, drawn as code),
+ * fenced code blocks (``` or ~~~ with a language and a title="main.c", drawn by
+ * cui_code_block with its highlighter), indented code, horizontal rules (--- *** ___) and pipe
+ * tables with an alignment row (drawn with cui_table, scrolling sideways when
+ * narrower than their columns). Comments, <!-- -->, are not shown.
+ * <details> shows its <summary> and opens the markdown below it on a click; it
+ * starts open with the attribute `open`, and the view keeps the state.
+ * <kbd>Ctrl</kbd> shows as a key. Other HTML tags show as written, in the font
+ * and the colors of code, the text between two of them has that font too, and a
+ * block of HTML keeps its lines. Everything else (reference links, footnotes, math) shows
+ * as plain text. Containers nest at most 12 deep; deeper content shows as text.
  *
  * With .streaming set (text still arriving, as in an AI reply), an unclosed
- * **, *, ~~, `, [link] or (url) at the very end renders as if it were
+ * **, *, ~~, `, [link], (url) or <kbd> at the very end renders as if it were
  * closed, markers that may still grow are held back, and an unfinished
  * table row or heading underline waits for its line, so appending text never
  * flickers between styles. An unclosed code fence always runs to the end.
+ * Only the text in an HTML tag has its font once the tag is closed, as many a
+ * <T> in a text never is.
  *
  * Links use the accent color with an underline that firms up on hover, show
- * their URL as a tooltip, take Tab focus and activate with Enter. Text is not
+ * their URL as a tooltip, take Tab focus and activate with Enter. One like
+ * #some-title scrolls to the heading "Some title", and opens the details that
+ * it is in. Text is not
  * selectable (CUI text has no selection yet); code blocks have a copy button.
  * Parsing allocates only from the frame arena (about 16 bytes a line and a
  * few dozen per inline marker), so a long reply re-parses every frame. */
@@ -1978,9 +1989,12 @@ typedef struct cui_markdown_opts {
     cui_color color;           /* body text color, default foreground; links then take it too, underlined */
     bool streaming;            /* text is still arriving */
     bool compact;              /* smaller headings and tighter spacing, for chat bubbles */
+    float *scroll;             /* a place in the text, which it shares with a cui_markdown_editor of the same text: where the
+                                * scroll area around the view is, and where that goes when you or the editor change it. In
+                                * lines: 0 is the start, the number of lines the end */
 } cui_markdown_opts;
 typedef struct cui_markdown_result {
-    const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL; frame memory */
+    const char *link;          /* URL of the link clicked (or activated with Enter) this frame, or NULL, also when it goes to a heading; frame memory */
     const char *hovered_link;  /* URL of the link under the pointer, or NULL; frame memory */
     int task_offset;           /* a task box was toggled: byte offset in text of the character between its brackets, else -1 */
     int task_line;             /* that item's 1 based line in text, 0 when none */
@@ -2026,7 +2040,7 @@ CUI_API bool cui_markdown_apply_task(char *text, const cui_markdown_result *resu
 typedef struct cui_text_mark { int start, end; int color; } cui_text_mark;
 typedef struct cui_code_editor_opts {
     int _;
-    const char *lang;          /* as cui_code_block: "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html", "xml"; "text" for none */
+    const char *lang;          /* as cui_code_block: "c", "cpp", "js", "ts", "python", "rust", "go", "json", "shell", "sql", "html", "xml", "yaml"; "text" for none */
     cui_size width;            /* default fill */
     float height;              /* default 320; negative fills the space */
     float size;                /* font size, default 13 */
@@ -2059,6 +2073,68 @@ CUI_API void cui_code_editor_select(cui_ctx *ui, const char *id, int anchor, int
 CUI_API void cui_code_editor_find(cui_ctx *ui, const char *id, const char *query);
 #ifndef __cplusplus
 #define cui_code_editor(ui, id, buf, cap, ...) cui_code_editor_ex((ui), (id), (buf), (cap), CUI__OPTS(cui_code_editor_opts, __VA_ARGS__))
+#endif
+
+/* ---- Markdown editor ---- */
+
+/* Markdown editor: the source of a markdown text, styled where it stands.
+ * You own the text: a NUL terminated buffer and its capacity, edited in place.
+ * It holds what was typed; only a | of a table that lacks a space beside it
+ * gets one when its table is edited and the capacity has room for all that lack.
+ *
+ *     static char note[64 * 1024] = "# Today\n\n- [ ] water the **fern**\n";
+ *     cui_markdown_editor_result r = cui_markdown_editor(ui, "note", note, sizeof note, .height = -1);
+ *     if (r.changed) save(note);
+ *
+ * Headings are larger, bold, italic, struck text, links and code look the
+ * part, fenced code is highlighted and a quote that begins with [!NOTE],
+ * [!TIP], [!IMPORTANT], [!WARNING] or [!CAUTION] is an alert in its color.
+ * Front matter, YAML between two --- at the top, is highlighted too, and so are
+ * HTML tags and comments in the text. These and the text that is in them have
+ * the code font, as in the view. The columns of
+ * a table are in line, with lines for its | marks, and long texts wrap in their
+ * cells. The marks stay, in a quieter color. Lines wrap, those of a list item or a quote under its
+ * text. An edit that would not fit in the capacity is refused whole
+ * (r.refused). Keys when focused, on top of those of a text area: Ctrl+B,
+ * Ctrl+I and Ctrl+E make the selection or the word at the caret bold, italic
+ * or code, and plain again; Ctrl+Shift+X strikes it through, Ctrl+K makes it a
+ * link, and in a link leaves its text; Ctrl+/ comments the selection or the
+ * line out and in, in code by its language; Enter goes on with a list, a task list
+ * or a quote, and ends it on an empty item; Ctrl+Enter adds such a line below
+ * that of the caret and Ctrl+Shift+Enter one above; Tab and Shift+Tab indent and
+ * outdent list items and code, and move the focus elsewhere, or after Esc.
+ * Ctrl+Click (or Click when read_only) on a link or an image reports where it
+ * goes in `clicked_link`, and one like #some-title goes to that heading.
+ * `.toolbar` adds buttons for these and for headings, lists and quotes. On a
+ * Mac it is Cmd for Ctrl. Beside a preview, or in turns with it, give both the
+ * same `.scroll` and they stay at the same place in the text:
+ *
+ *     static float at;
+ *     cui_markdown_editor(ui, "note", note, sizeof note, .height = -1, .scroll = &at);
+ *     cui_scroll(ui, .id = "preview") cui_markdown(ui, "view", note, .scroll = &at); */
+typedef struct cui_markdown_editor_opts {
+    int _;
+    cui_size width;            /* default fill */
+    float height;              /* default 320; negative fills the space */
+    float size;                /* size of the body text, default the theme's `text_body` */
+    bool read_only;            /* keeps selection and copy, refuses every edit */
+    bool autofocus;
+    bool toolbar;              /* buttons for headings, styles, links, lists, quotes and undo above the text */
+    const char *placeholder;   /* shown while the text is empty */
+    float *scroll;             /* a place in the text, which it shares with a cui_markdown of the same text, as there: they
+                                * scroll together side by side, and one goes on where the other was when they take turns */
+} cui_markdown_editor_opts;
+typedef struct cui_markdown_editor_result {
+    bool changed;              /* the text changed this frame */
+    bool refused;              /* an edit did not fit in the capacity and was dropped */
+    bool focused;
+    int cursor, anchor;        /* caret and the other end of the selection, byte offsets */
+    int length;                /* bytes of text */
+    const char *clicked_link;  /* address or path of a link or image clicked this frame, as written, or NULL; frame memory */
+} cui_markdown_editor_result;
+CUI_API cui_markdown_editor_result cui_markdown_editor_ex(cui_ctx *ui, const char *id, char *buf, size_t cap, const cui_markdown_editor_opts *opts);
+#ifndef __cplusplus
+#define cui_markdown_editor(ui, id, buf, cap, ...) cui_markdown_editor_ex((ui), (id), (buf), (cap), CUI__OPTS(cui_markdown_editor_opts, __VA_ARGS__))
 #endif
 
 /* ---- Rich text (WYSIWYG HTML) editor ---- */

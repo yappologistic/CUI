@@ -389,7 +389,7 @@ static void cui__ed_run(cui_ctx *ui, const cui__ed_paint *p, const char *s, int 
     }
 }
 
-static void cui__ed_thumb(float track, double view, double max, double pos, float *at, float *len) {
+void cui__ed_thumb(float track, double view, double max, double pos, float *at, float *len) {
     double total = view + max;
     *len = CUI_MAX(28.0f, track * (float)(view / total));
     *at = max > 0 ? (float)(pos / max) * (track - *len) : 0;

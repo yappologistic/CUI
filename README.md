@@ -145,7 +145,7 @@ Linux needs the X11 development headers (`libx11-dev`). Windows and macOS need n
 | **Navigation and windows** | tabs, sidebar, breadcrumb, title bar, menu bar, toolbar, status bar, document tabs, docking panels |
 | **Overlays and feedback** | dialog, sheet, popover, tooltip, toast, alert, progress, skeleton, empty state, guided tour |
 | **Data** | table, data grid for very large data, tree, tree table, list, file browser with open and save dialogs |
-| **Code and text** | code block, code editor, diff viewer, markdown view, JSON viewer, terminal, log console, hex viewer |
+| **Code and text** | code block, code editor, diff viewer, markdown view, markdown editor, JSON viewer, terminal, log console, hex viewer |
 | **Charts** | line, bar, donut, sparkline, gauge, candlestick, heatmap, treemap, radar, funnel, sankey, scatter |
 | **Planning** | kanban board, week and month calendars, gantt chart, node editor, board for mind maps and whiteboards |
 | **Developer tools** | trace viewer, network waterfall, flame graph, dependency and commit graphs, CI pipeline, test explorer, regex tester, query builder |
