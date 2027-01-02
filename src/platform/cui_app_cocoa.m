@@ -576,6 +576,9 @@ static cui_window_backdrop cui__mac_set_backdrop(cui_app *app, cui_window_backdr
 
 bool cui__plat_init(cui_app *app) {
     @autoreleasepool {
+        /* A held letter repeats, as other keys do. By default the system offers its accents instead and the
+         * letter comes once; the view has no text to give it, so an accent would not replace the letter. */
+        [[NSUserDefaults standardUserDefaults] registerDefaults:@{ @"ApplePressAndHoldEnabled": @NO }];
         [NSApplication sharedApplication];
         [NSApp setActivationPolicy:NSApplicationActivationPolicyRegular];
         if (![NSApp mainMenu]) cui__mac_menu();

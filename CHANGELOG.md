@@ -36,6 +36,7 @@ What changed in CUI, newest first. Every component mentioned here runs live in t
 
 ### Fixed
 
+- macOS: a held letter repeats in text fields and editors. It came once, as the system waited to offer its accents. `defaults write <bundle id> ApplePressAndHoldEnabled -bool true` brings the old behavior back for an app; without a bundle, its executable's name takes the place of the id ([#406](https://github.com/yappologistic/CUI/issues/406)).
 - Text area: Enter at the end of the text moves the caret down one line. It went down two, and back up one with the next letter. The chat composer grew by two lines in the same way ([#365](https://github.com/yappologistic/CUI/pull/365)).
 - Tooltip: a button shows none while the menu or popover that it opened is open ([#366](https://github.com/yappologistic/CUI/pull/366)).
 - Spotlight card: the light under the pointer stays inside the rounded corners, and the lit edge fades out smoothly instead of in steps ([#363](https://github.com/yappologistic/CUI/pull/363)).

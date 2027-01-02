@@ -90,7 +90,7 @@ if(CUI_WITH_APP)
     add_test(NAME cui_test_window_state COMMAND cui_test_window_state)
 
     if(CUI_BACKEND STREQUAL "cocoa")
-        foreach(name pinch closed_view system_theme window_theme title_bar backdrop)
+        foreach(name pinch held_key closed_view system_theme window_theme title_bar backdrop)
             add_executable(cui_test_${name}_cocoa test_${name}_cocoa.m)
             set_source_files_properties(test_${name}_cocoa.m PROPERTIES COMPILE_FLAGS "-fobjc-arc")
             target_link_libraries(cui_test_${name}_cocoa PRIVATE cui::cui)

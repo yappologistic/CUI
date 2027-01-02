@@ -35,6 +35,10 @@ On Windows, `cui_app_file_dialog` with `CUI_FILE_FOLDER` works from either a sin
 | `sdl2`, `sdl3`, `glfw` | As the library gives it. SDL2 and GLFW do not notice when an X11 window manager ends fullscreen by itself: the state stays `CUI_WINDOW_FULLSCREEN` until `cui_app_restore`. GLFW on Wayland uses the primary display. |
 | Browser, phones | Nothing happens. |
 
+## Held keys on macOS
+
+With the `cocoa` backend a held letter repeats, as it does on other systems, instead of offering its accents. A value of `ApplePressAndHoldEnabled` that the user set, for the app or for all apps, comes first: `defaults write <bundle id> ApplePressAndHoldEnabled -bool true` brings the accents back. For a program without a bundle, give the name of its executable instead of the bundle id. An accent chosen there is typed after the letter and does not replace it.
+
 ## Window backgrounds
 
 Normal windows are opaque. To request a different background before the window is shown, use `cui_app_create_with_backdrop` (or `cui_app_run_with_backdrop` for the callback loop):
