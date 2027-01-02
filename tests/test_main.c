@@ -19281,6 +19281,41 @@ static void test_emoji(void) {
         run(ui, build_em, &c2, 6);   /* draws real bitmaps */
         cui_destroy(ui);
     } else printf("    (no Noto Color Emoji here: font checks skipped)\n");
+    /* Apple's font joins sequences with its own tables */
+    const char *apple = "/System/Library/Fonts/Apple Color Emoji.ttc";
+    ui = new_ctx();
+    if (cui_emoji_font_load_file(ui, apple)) {
+        CHECK(cui_emoji_supported(ui, "\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd", -1));                  /* thumbs up, medium tone */
+        CHECK(cui_emoji_supported(ui, "\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa", -1));                  /* flag: Germany */
+        CHECK(!cui_emoji_supported(ui, "\xf0\x9f\x87\xbd\xf0\x9f\x87\xbd", -1));                 /* of no country */
+        CHECK(cui_emoji_supported(ui, "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7", -1));   /* family */
+        CHECK(cui_emoji_supported(ui, "#\xef\xb8\x8f\xe2\x83\xa3", -1));                         /* keycap # */
+        CHECK(!cui_emoji_supported(ui, "A", -1));
+    }
+    cui_destroy(ui);
+    /* a broken font: A and B have glyphs past 16 bits, which would look before the start of its morx table */
+    static const unsigned char broken[196] = {
+        0, 1, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0,
+        'c', 'm', 'a', 'p', 0, 0, 0, 0, 0, 0, 0, 76, 0, 0, 0, 52,
+        'm', 'a', 'x', 'p', 0, 0, 0, 0, 0, 0, 0, 172, 0, 0, 0, 6,
+        'm', 'o', 'r', 'x', 0, 0, 0, 0, 0, 0, 0, 128, 0, 0, 0, 44,
+        's', 'b', 'i', 'x', 0, 0, 0, 0, 0, 0, 0, 180, 0, 0, 0, 16,
+        /* cmap, format 12: A and B to 0xFFFFFFEC and the next, C to 1 */
+        0, 0, 0, 1, 0, 3, 0, 10, 0, 0, 0, 12, 0, 12, 0, 0, 0, 0, 0, 40, 0, 0, 0, 0, 0, 0, 0, 2,
+        0, 0, 0, 'A', 0, 0, 0, 'B', 0xFF, 0xFF, 0xFF, 0xEC, 0, 0, 0, 'C', 0, 0, 0, 'C', 0, 0, 0, 1,
+        /* morx: a chain with one subtable, which replaces glyphs by a lookup of format 0 */
+        0, 2, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 36, 0, 0, 0, 0, 0, 0, 0, 1,
+        0, 0, 0, 20, 0, 0, 0, 4, 0, 0, 0, 1, 0, 0, 0, 0, 0, 1, 0, 0,
+        /* maxp: 2 glyphs; sbix: an empty strike of 20 pixels */
+        0, 1, 0, 0, 0, 2, 0, 0,
+        0, 1, 0, 1, 0, 0, 0, 1, 0, 0, 0, 12, 0, 20, 0, 72,
+    };
+    ui = new_ctx();
+    CHECK(cui_emoji_font_load_memory(ui, broken, sizeof broken, false));
+    CHECK(cui_emoji_supported(ui, "C", -1));
+    CHECK(!cui_emoji_supported(ui, "A", -1));
+    CHECK(!cui_emoji_supported(ui, "AB", -1));
+    cui_destroy(ui);
 }
 
 /* ---- glyph atlas: grows for many sizes, shrinks back when they are gone ---- */

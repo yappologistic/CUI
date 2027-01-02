@@ -1,6 +1,6 @@
 /* Color emoji and the emoji picker.
  *
- * A small reader for emoji fonts: cmap for code points, GSUB ligatures for
+ * A small reader for emoji fonts: cmap for code points, GSUB (or Apple's morx) ligatures for
  * sequences (skin tones, joined people, flags, keycaps), and the color formats
  * in use: sbix and CBDT bitmaps (PNG) and COLR version 0 layers. A font is read
  * from its file as needed, so a big one costs only the tables kept in memory.
@@ -28,6 +28,7 @@ typedef struct cui__emoji {
     uint32_t base;                          /* the font inside a collection */
     uint8_t *cmap; uint32_t cmap_len, cmap_sub; int cmap_fmt;
     uint8_t *gsub; uint32_t gsub_len;
+    uint8_t *morx; uint32_t morx_len;       /* Apple's table in place of GSUB */
     uint8_t *cblc; uint32_t cblc_len, cbdt;
     uint32_t sbix, sbix_strike[16]; uint16_t sbix_ppem[16]; int sbix_n;
     uint8_t *colr, *cpal; uint32_t colr_len, cpal_len;
@@ -46,8 +47,8 @@ typedef struct cui__emoji {
 static uint16_t cui__be16(const uint8_t *p) { return (uint16_t)(p[0] << 8 | p[1]); }
 static uint32_t cui__be32(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 /* bounded reads in a table held in memory: out of range reads 0 */
-static int cui__t16(const uint8_t *t, uint32_t len, uint64_t off) { return t && off + 2 <= len ? cui__be16(t + off) : 0; }
-static uint32_t cui__t32(const uint8_t *t, uint32_t len, uint64_t off) { return t && off + 4 <= len ? cui__be32(t + off) : 0; }
+static int cui__t16(const uint8_t *t, uint32_t len, uint64_t off) { return t && off <= len && len - off >= 2 ? cui__be16(t + off) : 0; }
+static uint32_t cui__t32(const uint8_t *t, uint32_t len, uint64_t off) { return t && off <= len && len - off >= 4 ? cui__be32(t + off) : 0; }
 #define CUI__T16(t, len, off) cui__t16((t), (len), (uint64_t)(off))
 #define CUI__T32(t, len, off) cui__t32((t), (len), (uint64_t)(off))
 
@@ -76,11 +77,11 @@ static uint8_t *cui__em_table(cui_ctx *ui, cui__emoji *e, uint32_t off, uint32_t
 }
 
 static void cui__em_close_font(cui_ctx *ui, cui__emoji *e) {
-    cui__free(ui, e->cmap); cui__free(ui, e->gsub); cui__free(ui, e->cblc); cui__free(ui, e->colr); cui__free(ui, e->cpal);
+    cui__free(ui, e->cmap); cui__free(ui, e->gsub); cui__free(ui, e->morx); cui__free(ui, e->cblc); cui__free(ui, e->colr); cui__free(ui, e->cpal);
     cui__free(ui, e->tt);
     if (e->owned) cui__free(ui, e->mem);
     if (e->file) fclose(e->file);
-    e->cmap = e->gsub = e->cblc = e->colr = e->cpal = NULL; e->tt = NULL; e->mem = NULL; e->file = NULL;
+    e->cmap = e->gsub = e->morx = e->cblc = e->colr = e->cpal = NULL; e->tt = NULL; e->mem = NULL; e->file = NULL;
     e->owned = e->loaded = e->mono_font = false; e->sbix_n = 0; e->sbix = e->cbdt = 0; e->size = 0;
     for (int i = 0; i < e->nslots; i++) e->slots[i].state = 0;   /* drawn with the old font */
     e->avail_font = false;
@@ -135,13 +136,14 @@ static bool cui__em_open(cui_ctx *ui, cui__emoji *e) {
     if (n <= 0 || n > 200) return false;
     uint8_t dir[200 * 16];
     if (!cui__em_read(e, e->base + 12, dir, (uint32_t)n * 16)) return false;
-    uint32_t cmap = 0, cmap_l = 0, gsub = 0, gsub_l = 0, cblc = 0, cblc_l = 0, colr = 0, colr_l = 0, cpal = 0, cpal_l = 0, maxp = 0;
+    uint32_t cmap = 0, cmap_l = 0, gsub = 0, gsub_l = 0, morx = 0, morx_l = 0, cblc = 0, cblc_l = 0, colr = 0, colr_l = 0, cpal = 0, cpal_l = 0, maxp = 0;
     bool glyf = false, cff = false;
     for (int i = 0; i < n; i++) {
         const uint8_t *r = dir + i * 16;
         uint32_t off = cui__be32(r + 8), len = cui__be32(r + 12);
         if (!memcmp(r, "cmap", 4)) { cmap = off; cmap_l = len; }
         else if (!memcmp(r, "GSUB", 4)) { gsub = off; gsub_l = len; }
+        else if (!memcmp(r, "morx", 4)) { morx = off; morx_l = len; }
         else if (!memcmp(r, "CBLC", 4)) { cblc = off; cblc_l = len; }
         else if (!memcmp(r, "CBDT", 4)) e->cbdt = off;
         else if (!memcmp(r, "sbix", 4)) e->sbix = off;
@@ -169,6 +171,7 @@ static bool cui__em_open(cui_ctx *ui, cui__emoji *e) {
         }
     if (!e->cmap_fmt) return false;
     if (gsub) { e->gsub = cui__em_table(ui, e, gsub, gsub_l); e->gsub_len = e->gsub ? gsub_l : 0; }
+    else if (morx) { e->morx = cui__em_table(ui, e, morx, morx_l); e->morx_len = e->morx ? morx_l : 0; }
     if (cblc && e->cbdt) { e->cblc = cui__em_table(ui, e, cblc, cblc_l); e->cblc_len = e->cblc ? cblc_l : 0; }
     if (e->sbix && e->num_glyphs) {
         uint8_t sh[8];
@@ -281,7 +284,10 @@ static int cui__em_cmap(const cui__emoji *e, uint32_t cp) {
             uint32_t a = CUI__T32(t, L, g), b = CUI__T32(t, L, g + 4);
             if (cp < a) hi = mid;
             else if (cp > b) lo = mid + 1;
-            else return (int)(CUI__T32(t, L, g + 8) + (cp - a));
+            else {
+                uint64_t gid = (uint64_t)CUI__T32(t, L, g + 8) + (cp - a);
+                return gid < 0xFFFF ? (int)gid : 0;   /* glyphs have 16 bits, also where a broken font says more */
+            }
         }
         return 0;
     }
@@ -371,6 +377,110 @@ static int cui__em_gsub(const cui__emoji *e, int *g, int n) {
     return n;
 }
 
+#define CUI__EM_GONE 0xFFFF   /* a glyph that went into a ligature */
+
+/* the value of a glyph in an AAT lookup table, or -1 */
+static int cui__em_aat(const uint8_t *t, uint32_t L, uint64_t at, int g) {
+    int fmt = CUI__T16(t, L, at), first = CUI__T16(t, L, at + 2), lo = 0, hi = CUI__T16(t, L, at + 4);
+    if (g == CUI__EM_GONE) return -1;
+    if (fmt == 0) return CUI__T16(t, L, at + 2 + (uint64_t)g * 2);
+    if (fmt == 8) return g >= first && g - first < hi ? CUI__T16(t, L, at + 6 + (uint64_t)(g - first) * 2) : -1;
+    if (fmt != 2 && fmt != 4 && fmt != 6) return -1;
+    uint32_t unit = fmt == 6 ? 4 : 6;   /* a glyph, or the last and the first of a range; then the value */
+    while (lo < hi) {
+        int mid = (lo + hi) / 2;
+        uint64_t u = at + 12 + (uint64_t)mid * unit;
+        int last = CUI__T16(t, L, u), from = fmt == 6 ? last : CUI__T16(t, L, u + 2), v = CUI__T16(t, L, u + unit - 2);
+        if (g > last) lo = mid + 1;
+        else if (g < from) hi = mid;
+        else return fmt == 4 ? CUI__T16(t, L, at + (uint64_t)v + (uint64_t)(g - from) * 2) : v;
+    }
+    return -1;
+}
+
+#define CUI__EM_SEQ  24       /* code points of a sequence */
+
+/* takes the glyphs on the stack at[] into ligatures, as the list of actions says; the last one stays on it */
+static void cui__em_morx_liga(const uint8_t *t, uint32_t L, uint64_t stx, uint32_t action, int *g, int *at, int *depth) {
+    uint64_t actions = stx + CUI__T32(t, L, stx + 16), parts = stx + CUI__T32(t, L, stx + 20), ligs = stx + CUI__T32(t, L, stx + 24);
+    uint32_t lig = 0, a = 0;
+    for (int top = *depth; !(a & 0x80000000u); action++) {
+        if (top == 0) { *depth = 0; return; }
+        top--;
+        a = CUI__T32(t, L, actions + (uint64_t)action * 4);
+        int64_t off = (int64_t)(a & 0x3FFFFFFF) - ((a & 0x20000000) ? 0x40000000 : 0), part = g[at[top]] + off;
+        if (part < 0) return;
+        lig += (uint32_t)CUI__T16(t, L, parts + (uint64_t)part * 2);
+        if (!(a & 0xC0000000u)) continue;
+        g[at[top]] = CUI__T16(t, L, ligs + (uint64_t)lig * 2);
+        while (*depth > top + 1) g[at[--*depth]] = CUI__EM_GONE;
+    }
+}
+
+/* runs one state table over the glyphs: ligatures (type 2) or replacement by context (type 1) */
+static void cui__em_morx_run(const uint8_t *t, uint32_t L, uint64_t stx, int type, int *g, int n) {
+    uint32_t classes = CUI__T32(t, L, stx);
+    uint64_t cls = stx + CUI__T32(t, L, stx + 4), states = stx + CUI__T32(t, L, stx + 8), entries = stx + CUI__T32(t, L, stx + 12);
+    uint64_t subst = stx + CUI__T32(t, L, stx + 16);
+    int at[CUI__EM_SEQ], depth = 0, mark = -1;
+    uint32_t state = 0;
+    for (int i = 0, steps = 0; i <= n && steps < 8 * CUI__EM_SEQ; steps++) {   /* an entry may stay at its glyph: a broken font could for ever */
+        int c = i == n ? 0 : g[i] == CUI__EM_GONE ? 2 : cui__em_aat(t, L, cls, g[i]);   /* 0 the end, 1 in no class, 2 gone */
+        if (c < 0 || (uint32_t)c >= classes) c = 1;
+        uint64_t e = entries + (uint64_t)CUI__T16(t, L, states + ((uint64_t)state * classes + (uint32_t)c) * 2) * (type == 2 ? 6 : 8);
+        int flags = CUI__T16(t, L, e + 2), arg = CUI__T16(t, L, e + 4);
+        if (type == 2) {
+            if ((flags & 0x8000) && i < n) {
+                if (depth && at[depth - 1] == i) depth--;
+                if (depth < CUI__EM_SEQ) at[depth++] = i;
+            }
+            if (flags & 0x2000) cui__em_morx_liga(t, L, stx, (uint32_t)arg, g, at, &depth);
+        } else {
+            int now = CUI__T16(t, L, e + 6), v;
+            if (arg != 0xFFFF && mark >= 0 && (v = cui__em_aat(t, L, subst + CUI__T32(t, L, subst + (uint64_t)arg * 4), g[mark])) >= 0) g[mark] = v;
+            if (now != 0xFFFF && i < n && (v = cui__em_aat(t, L, subst + CUI__T32(t, L, subst + (uint64_t)now * 4), g[i])) >= 0) g[i] = v;
+            if ((flags & 0x8000) && i < n) mark = i;
+        }
+        state = (uint32_t)CUI__T16(t, L, e);
+        if (!(flags & 0x4000)) i++;
+    }
+}
+
+static void cui__em_flip(int *g, int n) { for (int i = 0; i < n / 2; i++) { int x = g[i]; g[i] = g[n - 1 - i]; g[n - 1 - i] = x; } }
+
+/* the same as cui__em_gsub for a font with Apple's tables */
+static int cui__em_morx(const cui__emoji *e, int *g, int n) {
+    const uint8_t *t = e->morx;
+    uint32_t L = e->morx_len, chains = CUI__T32(t, L, 4);
+    uint64_t chain = 8;
+    for (uint32_t k = 0; k < chains && chain < L; k++) {
+        uint32_t on = CUI__T32(t, L, chain), size = CUI__T32(t, L, chain + 4), subs = CUI__T32(t, L, chain + 12);
+        if (size < 16) break;
+        uint64_t end = CUI_MIN(chain + size, (uint64_t)L), sub = chain + 16 + (uint64_t)CUI__T32(t, L, chain + 8) * 12;
+        for (uint32_t j = 0; j < subs && sub + 12 <= end; j++) {
+            uint32_t cover = CUI__T32(t, L, sub + 4);
+            int type = (int)(cover & 0xFF);
+            bool vertical = (cover & 0xA0000000u) == 0x80000000u, back = (cover & 0x40000000) != 0;   /* only for vertical text; from the last glyph to the first */
+            uint32_t len = CUI__T32(t, L, sub), lim = (uint32_t)CUI_MIN(sub + len, end);   /* a subtable reads only itself */
+            if (len < 12) break;
+            if (!(CUI__T32(t, L, sub + 8) & on) || vertical) {}
+            else if (type == 1 || type == 2) {
+                if (back) cui__em_flip(g, n);
+                cui__em_morx_run(t, lim, sub + 12, type, g, n);
+                if (back) cui__em_flip(g, n);
+            }
+            else if (type == 4) for (int i = 0, v; i < n; i++) if ((v = cui__em_aat(t, lim, sub + 12, g[i])) >= 0) g[i] = v;
+            sub += len;
+        }
+        chain += size;
+    }
+    int m = 0;
+    for (int i = 0; i < n; i++) if (g[i] != CUI__EM_GONE) g[m++] = g[i];
+    return m;
+}
+
+static int cui__em_join(const cui__emoji *e, int *g, int n) { return e->morx && n > 1 ? cui__em_morx(e, g, n) : cui__em_gsub(e, g, n); }
+
 static int cui__utf8_cps(const char *s, int len, uint32_t *cps, int cap) {
     int n = 0;
     for (int i = 0; i < len && n < cap;) {
@@ -389,10 +499,10 @@ static int cui__utf8_cps(const char *s, int len, uint32_t *cps, int cap) {
 
 /* the glyph for a whole sequence, or 0 */
 static int cui__em_glyph(const cui__emoji *e, const char *utf8, int len) {
-    uint32_t cps[24];
-    int n = cui__utf8_cps(utf8, len, cps, 24);
+    uint32_t cps[CUI__EM_SEQ];
+    int n = cui__utf8_cps(utf8, len, cps, CUI__EM_SEQ);
     if (!n) return 0;
-    int g[24];
+    int g[CUI__EM_SEQ];
     for (int pass = 0; pass < 2; pass++) {
         int m = 0;
         bool missing = false;
@@ -404,8 +514,8 @@ static int cui__em_glyph(const cui__emoji *e, const char *utf8, int len) {
         }
         if (missing) return 0;
         /* a lone emoji with its presentation selector: the base glyph does */
-        if (m == 2 && cps[n - 1] == 0xFE0F && pass == 0) { int one[2] = { g[0], g[1] }; if (cui__em_gsub(e, one, 2) == 1) return one[0]; return g[0]; }
-        m = cui__em_gsub(e, g, m);
+        if (m == 2 && cps[n - 1] == 0xFE0F && pass == 0) { int one[2] = { g[0], g[1] }; if (cui__em_join(e, one, 2) == 1) return one[0]; return g[0]; }
+        m = cui__em_join(e, g, m);
         if (m == 1 && g[0]) return g[0];
     }
     return 0;
@@ -856,8 +966,8 @@ static bool cui__em_tone_base(uint32_t cp) {
 
 /* the emoji with a skin tone (1..5) after each person in it */
 static int cui__em_toned(const char *s, int len, int tone, char *out, int cap) {
-    uint32_t cps[24];
-    int n = cui__utf8_cps(s, len, cps, 24), o = 0;
+    uint32_t cps[CUI__EM_SEQ];
+    int n = cui__utf8_cps(s, len, cps, CUI__EM_SEQ), o = 0;
     uint32_t mod = 0x1F3FA + (uint32_t)tone;
     bool last_toned = false;
     for (int i = 0; i < n && o < cap - 8; i++) {
