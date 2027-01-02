@@ -934,6 +934,7 @@ float cui__control_height(cui_ctx *ui, cui_control_size s);
 cui_popup *cui__popup_get(cui_ctx *ui, cui_id id, bool create);
 bool cui__popup_begin_ex(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu, bool menu_scroll);
 bool cui__popup_begin(cui_ctx *ui, cui_id id, cui_id anchor, int placement, float width, float pad, float gap, bool menu);
+const char *cui__menu_icon(const char *icon, bool icons);   /* for an item that may have none (NULL or ""); icons: another one in the menu has */
 void cui__popup_end(cui_ctx *ui);
 void cui__popup_set(cui_ctx *ui, cui_id id, bool open);
 void cui__close_all_popups(cui_ctx *ui);

@@ -763,14 +763,15 @@ void cui_toolbar_end(cui_ctx *ui) {
         if (clicked && p && !(p->open && key_activate)) cui__popup_set(ui, pid, !p->open);
         if (p && !p->open && ui->focus == anchor && ui->focus_visible && cui_key_pressed(ui, CUI_KEY_DOWN)) cui__popup_set(ui, pid, true);
         if (cui__popup_begin(ui, pid, anchor, CUI_PLACE_BOTTOM_END, 0, 6, 0, true)) {
-            bool pending_sep = false, any = false;
+            bool pending_sep = false, any = false, icons = false;
+            for (int k = 0; k < b->over_count; k++) icons |= b->over[k].icon && *b->over[k].icon;
             for (int k = 0; k < b->over_count; k++) {
                 cui__tool_entry *e = &b->over[k];
                 if (e->sep) { pending_sep = any; continue; }
                 if (pending_sep) { cui_menu_separator(ui); pending_sep = false; }
                 cui_menu_item_opts mo;
                 memset(&mo, 0, sizeof mo);
-                mo.icon = e->icon;
+                mo.icon = cui__menu_icon(e->icon, icons);
                 mo.disabled = e->disabled;
                 mo.checked = e->checked;
                 cui_push_id_int(ui, e->index);

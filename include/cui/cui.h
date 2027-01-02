@@ -997,7 +997,7 @@ CUI_API void cui_context_menu_end(cui_ctx *ui);
 
 typedef struct cui_menu_item_opts {
     int _;
-    const char *icon;
+    const char *icon;          /* "" keeps the room of one, for a label in line with those of items that have one */
     const char *shortcut;
     bool danger;
     bool disabled;

@@ -85,10 +85,12 @@ int cui_split_button_ex(cui_ctx *ui, const char *label, const char *const *items
     int result = main ? 0 : -1;
     if (p) p->trigger = chev_id;   /* the menu lines up with the whole button, but only the chevron toggles it */
     if (cui__popup_begin(ui, pid, gid, CUI_PLACE_BOTTOM_END, 0, 6, 0, true)) {
+        bool icons = false;
+        for (int k = 0; o->item_icons && k < count; k++) icons |= o->item_icons[k] && *o->item_icons[k];
         for (int k = 0; k < count; k++) {
             cui_menu_item_opts mo;
             memset(&mo, 0, sizeof mo);
-            mo.icon = o->item_icons ? o->item_icons[k] : NULL;
+            mo.icon = cui__menu_icon(o->item_icons ? o->item_icons[k] : NULL, icons);
             cui_push_id_int(ui, k);
             if (cui_menu_item_ex(ui, items[k], &mo)) result = 1 + k;
             cui_pop_id(ui);

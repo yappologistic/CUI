@@ -9421,6 +9421,54 @@ static void build_bar(cui_ctx *ui, void *u) {
     }
 }
 
+/* Of two items of the same name, in the menu of a toolbar that is too narrow or of a split button, one without an icon:
+ * the names are in line. */
+typedef struct { const char *icons[2]; bool split; cui_id opener; } menu_icon_ctx;
+static void build_menu_icons(cui_ctx *ui, void *u) {
+    menu_icon_ctx *t = u;
+    static const char *const names[] = { "Name", "Name" };
+    cui_column(ui, .pad = 200) {
+        if (t->split) {
+            cui_split_button(ui, "Save", names, 2, .item_icons = t->icons);
+            t->opener = cui_last_id(ui);
+        } else cui_column(ui, .width = CUI_PX(40)) {
+            cui_toolbar(ui, "bar") for (int k = 0; k < 2; k++) cui_toolbar_button(ui, t->icons[k], .label = names[k]);
+            t->opener = cui_make_id(ui, "bar");
+        }
+    }
+}
+static void test_menu_icons_in_line(void) {
+    printf("menus: names in line where an icon lacks\n");
+    static const struct { const char *icons[2]; bool room; } cases[] = {
+        { { CUI_ICON_SAVE, CUI_ICON_SAVE }, true }, { { CUI_ICON_SAVE, NULL }, true }, { { "", CUI_ICON_SAVE }, true }, { { NULL, NULL }, false }, { { "", NULL }, false },
+    };
+    const int count = (int)(sizeof cases / sizeof cases[0]);
+    float with = 0;
+    for (int n = 0; n < 2 * count; n++) {
+        int i = n % count, split = n / count;
+        cui_ctx *ui = new_ctx();
+        menu_icon_ctx t = { { cases[i].icons[0], cases[i].icons[1] }, split };
+        run(ui, build_menu_icons, &t, 3);
+        cui_rect r = rect_of(ui, t.opener);
+        click_at(ui, build_menu_icons, &t, split ? r.x + r.w - 10 : r.x + 20, r.y + r.h / 2);
+        run(ui, build_menu_icons, &t, 60);
+        const cui_draw_data *dd = cui_get_draw_data(ui);
+        float top = 1e9f, bottom = 0, left = 1e9f, right[2] = { 0 };   /* of the texts and icons; where the last letter of each name ends */
+        for (int pass = 0; pass < 2; pass++)
+            for (int q = 0; q < dd->vertex_count; q++) {
+                const cui_vertex *v = &dd->vertices[q];
+                if (v->mode != CUI_SHADE_TEXT || v->y < r.y + r.h) continue;
+                if (!pass) { top = fminf(top, v->y); bottom = fmaxf(bottom, v->y); left = fminf(left, v->x); }
+                else { int k = v->y > (top + bottom) / 2; right[k] = fmaxf(right[k], v->x); }
+            }
+        CHECK(bottom > top + 30 && right[0] > left);
+        CHECK_NEAR(right[0], right[1], 0.1f);
+        if (i == 0) with = right[0] - left;
+        CHECK(cases[i].room ? right[0] - left > with - 4 : right[0] - left < with - 20);   /* none is kept when no item has an icon */
+        cui_destroy(ui);
+    }
+}
+
 typedef struct { bool on; int fired[10]; float width; } tool_ctx;
 static void build_tools(cui_ctx *ui, void *u) {
     tool_ctx *t = u;
@@ -21882,6 +21930,7 @@ int main(void) {
     test_tree_table_menu();
     test_spacing();
     test_tools();
+    test_menu_icons_in_line();
     test_hex_view();
     test_markdown();
     test_code_editor();
