@@ -347,6 +347,7 @@ void cui_menu_bar_menu_end(cui_ctx *ui) {
 #define CUI__TOOL_OVERFLOW_MAX 64
 #define CUI__TOOL_PILL_PAD 5.0f     /* grouped and floating: between the pill's edge and its items */
 #define CUI__TOOL_WELL_PAD 3.0f     /* grouped: inside a raised group */
+#define CUI__TOOL_BAR_PAD 6.0f      /* plain: at both ends of the strip */
 #define CUI__TOOL_WELL_GAP 6.0f     /* grouped: between groups and the primary action */
 #define CUI__TOOL_GROUPED_W 40.0f   /* grouped: icon buttons are a little wider than tall */
 
@@ -359,7 +360,8 @@ struct cui__toolbar_build {
     cui__toolbar_state *st;
     float x, budget, h;
     bool hiding, any;
-    int index;
+    int row, index;
+    int built;                 /* items and spacers in the row; other widgets between them are not counted */
     cui__tool_entry over[CUI__TOOL_OVERFLOW_MAX];
     int over_count;
     cui_toolbar_style style;
@@ -379,6 +381,7 @@ static bool cui__tool_place(cui__toolbar_build *b, float w) {
     b->x += (b->any ? cui__tool_gap(b) : 0) + w;
     b->any = true;
     if (!b->hiding && b->x > b->budget) b->hiding = true;
+    b->built += !b->hiding;
     return !b->hiding;
 }
 
@@ -418,7 +421,7 @@ void cui_toolbar_begin(cui_ctx *ui, const char *id_str, const cui_toolbar_opts *
     b->style = o->style;
     b->h = b->style == CUI_TOOLBAR_PLAIN ? ui->theme.control_sm : ui->theme.control_md;
     b->item_w = b->style == CUI_TOOLBAR_GROUPED ? CUI__TOOL_GROUPED_W : b->h;
-    float pad_x = 6;
+    float pad_x = CUI__TOOL_BAR_PAD;
     b->budget = 1e9f;
     int row;
     if (b->style == CUI_TOOLBAR_PLAIN) {
@@ -445,6 +448,7 @@ void cui_toolbar_begin(cui_ctx *ui, const char *id_str, const cui_toolbar_opts *
         n->paint = cui__paint_tool_measure;
         n->paint_data = b->st;
     }
+    b->row = row;
     cui__open(ui, row);
     cui_push_id(ui, id_str);
     cui__slots(ui)->tb = b;
@@ -544,6 +548,7 @@ void cui_toolbar_separator(cui_ctx *ui) {
 void cui_toolbar_spacer(cui_ctx *ui) {
     cui__toolbar_build *b = cui__slots(ui)->tb;
     if (b && b->hiding) return;
+    if (b) b->built++;
     cui_spacer(ui);
 }
 
@@ -745,6 +750,16 @@ void cui_toolbar_end(cui_ctx *ui) {
     if (!b) return;
     if (b->in_group) cui_toolbar_group_end(ui);
     b->st->total = b->x;
+    int children = 0;
+    for (int c = ui->nodes[b->row].first; c >= 0; c = ui->nodes[c].next) children++;
+    /* Items do not keep what is around the strip wide, as they go into the menu; it asks for the room of all of them.
+     * With another widget in it, whose width is not known here, it stays as wide as its content, or the menu could be cut off. */
+    if (b->style == CUI_TOOLBAR_PLAIN && children == b->built) {
+        cui_node *n = &ui->nodes[b->row];
+        n->flags |= CUI_NF_ADAPTIVE;
+        n->min_w = CUI_MIN(b->x, b->item_w) + 2 * CUI__TOOL_BAR_PAD;
+        if (b->over_count > 0) n->pref_hint = b->x + 2 * CUI__TOOL_BAR_PAD;
+    }
     if (b->over_count > 0) {
         cui_id pid = b->id ^ 0x0F10Fu;
         cui_popup *p = cui__popup_get(ui, pid, true);

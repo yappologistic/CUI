@@ -344,7 +344,7 @@ static void cui__measure_w(cui_ctx *ui, int i) {
     float padw = n->pad[1] + n->pad[3];
     pref += padw; minc += padw;
     if (n->flags & CUI_NF_SCROLL_X) minc = padw;
-    if (n->pref_hint > 0 && n->w.kind == CUI_SIZE_FIT) { pref = n->pref_hint; minc = CUI_MIN(minc, pref); }
+    if (n->pref_hint > 0 && (n->w.kind == CUI_SIZE_FIT || (n->flags & CUI_NF_ADAPTIVE))) { pref = n->pref_hint; minc = CUI_MIN(minc, pref); }
     if (n->flags & CUI_NF_KEEP_W) minc = pref;
     if (n->flags & CUI_NF_ADAPTIVE) minc = CUI_MIN(minc, n->min_w);
     if (n->w.kind == CUI_SIZE_FIXED) { pref = minc = n->w.value; }

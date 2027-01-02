@@ -9421,7 +9421,7 @@ static void build_bar(cui_ctx *ui, void *u) {
     }
 }
 
-typedef struct { bool on; int fired[10]; float width; } tool_ctx;
+typedef struct { bool on; int fired[10]; float width; int side; } tool_ctx;
 static void build_tools(cui_ctx *ui, void *u) {
     tool_ctx *t = u;
     static const char *names[10] = { "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten" };
@@ -9434,6 +9434,19 @@ static void build_tools(cui_ctx *ui, void *u) {
                 if (k == 4) cui_toolbar_separator(ui);
             }
         }
+    }
+}
+
+static void build_tools_flex(cui_ctx *ui, void *u) {
+    tool_ctx *t = u;
+    cui_row(ui, .width = CUI_PX(t->width), .gap = 10) {
+        cui_column(ui, .width = t->side == 3 ? CUI_FIT : CUI_FILL) cui_toolbar(ui, "tb") {
+            for (int k = 0; k < 10; k++) { cui_push_id_int(ui, k); cui_toolbar_button(ui, CUI_ICON_PLUS, .tooltip = "Plus"); cui_pop_id(ui); }
+            cui_toolbar_separator(ui);
+            cui_toolbar_spacer(ui);
+            if (t->on) cui_box(ui, .width = CUI_PX(80), .height = CUI_PX(20)) {}
+        }
+        if (t->side == 2) cui_column(ui, .width = CUI_FILL) {}
     }
 }
 
@@ -9575,6 +9588,24 @@ static void test_chrome(void) {
     for (int k = 0; k < 10; k++) total += t.fired[k];
     CHECK(total == 2);
     cui_destroy(ui);
+    /* it gives way where its parent has no width of its own, and takes the room back */
+    static const float widths[] = { 600, 200, 60, 250, 600 };
+    for (int side = 0; side < 3; side++) {   /* alone, beside another box, and in one as wide as what is in it */
+        ui = new_ctx();
+        tool_ctx f = { .side = side + 1 };
+        for (int k = 0; k < 5; k++) {
+            f.width = widths[k];
+            run(ui, build_tools_flex, &f, 4);
+            cui_rect r = rect_of(ui, cui_make_id(ui, "tb"));
+            float room = side == 1 ? (f.width - 10) / 2 : f.width, want = side == 2 ? fminf(room, 343) : room;
+            CHECK_NEAR(r.w, fmaxf(want, 42), 2.1f);   /* the spacer has a gap too */
+        }
+        f.on = true;   /* another widget cannot go into the menu, so it is not squeezed */
+        f.width = 200;
+        run(ui, build_tools_flex, &f, 4);
+        CHECK(rect_of(ui, cui_make_id(ui, "tb")).w > 343 + 80);
+        cui_destroy(ui);
+    }
 
     /* status bar */
     ui = new_ctx();
