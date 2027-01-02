@@ -115,6 +115,12 @@ int cui__utf8_decode(const char *s, int len, uint32_t *cp);   /* returns bytes c
 int cui__utf8_encode(uint32_t cp, char *out);
 int cui__utf8_prev(const char *s, int pos);
 int cui__utf8_next(const char *s, int len, int pos);
+int cui__char_prev(const char *s, int pos);            /* the same with an emoji of several code points as one */
+int cui__char_next(const char *s, int len, int pos);
+int cui__emoji_len(const char *s, int len, bool *color);   /* bytes of the emoji s begins with, with its tone, joined parts and the like; 0: none.
+                                                            * color: it is one in any font, not a sign that a text font may have */
+int cui__mono_cells(cui_ctx *ui, const char *s, int len, int *bytes);   /* columns of the character at s in the mono font, 2 for an emoji, and its bytes */
+void cui__text_emoji(cui_ctx *ui, bool (*draw)(cui_ctx *ui, const char *s, int len, const cui_rect *at, float alpha));
 int cui__utf8_cut(const char *s, int len, int max);           /* at most max bytes, whole characters */
 int cui__display_len(const char *label);                      /* length before "##" */
 static inline int cui__ascii_lower(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
@@ -611,6 +617,8 @@ struct cui_ctx {
     /* set by cui_emoji.c when emoji are first used, so the core does not link it in:
      * 0 a frame begins, 1 the renderer changes, 2 the context goes */
     void (*emoji_hook)(cui_ctx *ui, int what);
+    /* emoji in text, set with cui__text_emoji: whether s can be drawn, and with a box draws it there */
+    bool (*emoji_text)(cui_ctx *ui, const char *s, int len, const cui_rect *at, float alpha);
     cui__sem_hooks *semantics;  /* NULL unless cui_semantics_enable is on */
     cui_allocator alloc;
     cui_renderer_iface renderer;

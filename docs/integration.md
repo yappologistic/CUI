@@ -329,6 +329,16 @@ Faces are probed in this order, and the first one that exists wins:
 
 Nothing is loaded when none of them exists. Loading stays off by default because the face takes as much memory as its file, 17 to 20 MB for these, and reading it adds a few milliseconds to startup (about 9 for Noto Sans CJK on a Linux desktop), which an app that never draws CJK should not pay. Each call loads the face again, so call it once. It falls back from the roles as they are when it runs, so a context made with `CUI_NO_DEFAULT_FONTS` or `no_default_fonts` loads nothing from `load_system_cjk`: set a role of your own with `cui_font_set_role` first and call `cui_font_add_system_fallback` after creating the context. Fallbacks are looked up in the order they were added, so a face added earlier wins: `cui_font_add_fallback` before `cui_font_add_system_fallback` puts your own face first, for a serif CJK font or a specific typeface, and one added after it only fills the glyphs the system face lacks. The system face is read even when a face added earlier wins, so an app that ships its own CJK face does not need it. A font keeps at most four fallbacks, so a role that already has four ignores the system face and keeps them. A `NotoSansCJK-Regular.ttc` holds several faces and its first is the Japanese one, so Chinese text that goes through it takes Japanese glyph forms; load a Chinese face of your own when the forms matter.
 
+### Emoji in text
+
+Text has no emoji until a color emoji font is loaded, as the built-in fonts have none. One call at startup is enough:
+
+```c
+cui_emoji_font_load_system(ui);   /* or cui_emoji_font_load_file, cui_emoji_font_load_memory */
+```
+
+From then on emoji show in every label, field and editor, in color, a fifth larger than the text. Skin tones, flags, keycaps and joined people count as one character: text never wraps inside of one, and in every text field and editor the arrows, Backspace and Delete take it as a whole. Signs that are both text and emoji, such as `→` and `©`, stay text when the font has them, unless the emoji selector U+FE0F follows. In the mono font an emoji is two columns wide, also in the code editor, so code stays in columns. The terminal gives each code point a cell of its own, so emoji are small there and sequences come apart. In the browser build the browser draws them. The emoji picker and `cui_emoji` load the font when they are first shown, and then text has emoji too. The system's font is found in the places listed for the [emoji picker](components-more.md#emoji-picker), and only its lookup tables are kept in memory, not its images.
+
 ## Optional Arabic-script text shaping
 
 Configure with `-DCUI_TEXT_SHAPING=ON` to enable experimental static

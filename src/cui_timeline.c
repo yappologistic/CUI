@@ -382,7 +382,7 @@ static void cui__paint_timeline(cui_ctx *ui, cui_node *n, void *data) {
             if (group) cui_draw_icon(ui, chev, box, 14, row->flags & TL_R_HOT_CHEV ? CUI_C(ui, FOREGROUND) : muted);
             else if (row->icon) cui_draw_icon(ui, row->icon, box, 14, name_c);
             else if (row->name_len > 0) {
-                int len = cui__utf8_next(row->name, row->name_len, 0);
+                int len = cui__char_next(row->name, row->name_len, 0);
                 float w = cui__text_width(ui, CUI_FONT_MEDIUM, fs, row->name, len, false);
                 cui__draw_text_line(ui, CUI_FONT_MEDIUM, fs, box.x + (box.w - w) * 0.5f, y + (g.row_h - 1 - fh) * 0.5f, name_c, row->name, len, false);
             }

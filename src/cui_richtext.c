@@ -1625,7 +1625,7 @@ static void rt_layout_block_one(cui_ctx *ui, rt_block *B, const rt_fonts *F, flo
                     int chunk = p, k = p;
                     float chunk_x = x;
                     while (k < run_end) {
-                        int nk = cui__utf8_next(B->text, run_end, k);
+                        int nk = cui__char_next(B->text, run_end, k);
                         if (nk <= k) nk = k + 1;
                         bool lead = (m.flags & RT_M_CODE) && (k == 0 || !rt_mark_eq(B->marks[k - 1], m));
                         bool trail = (m.flags & RT_M_CODE) && (nk == B->len || !rt_mark_eq(B->marks[nk], m));
@@ -2375,7 +2375,7 @@ static bool rt_do_backspace(cui_ctx *ui, rt_state *st, bool word) {
         return true;
     }
     if (st->caret.off > 0) {
-        int to = word ? cui__edit_word_left(B->text, st->caret.off) : cui__utf8_prev(B->text, st->caret.off);
+        int to = word ? cui__edit_word_left(B->text, st->caret.off) : cui__char_prev(B->text, st->caret.off);
         rt_block_delete(B, to, st->caret.off);
         st->caret.off = to;
         st->anchor = st->caret;
@@ -2427,7 +2427,7 @@ static bool rt_do_delete_fwd(cui_ctx *ui, rt_state *st, bool word) {
         return true;
     }
     if (st->caret.off < B->len) {
-        int to = word ? cui__edit_word_right(B->text, B->len, st->caret.off) : cui__utf8_next(B->text, B->len, st->caret.off);
+        int to = word ? cui__edit_word_right(B->text, B->len, st->caret.off) : cui__char_next(B->text, B->len, st->caret.off);
         rt_block_delete(B, st->caret.off, to);
         st->has_active_mark = false;
         rt_touch_doc(st);
@@ -2459,7 +2459,7 @@ static void rt_word_bounds(const rt_block *B, int off, int *a, int *b) {
         while (i > 0 && cui__edit_is_word((unsigned char)B->text[i - 1])) i--;
         while (j < B->len && cui__edit_is_word((unsigned char)B->text[j])) j++;
     } else {
-        j = cui__utf8_next(B->text, B->len, i);
+        j = cui__char_next(B->text, B->len, i);
     }
     *a = i; *b = j;
 }
@@ -3430,7 +3430,7 @@ static void rt_handle_keys(rt_frame *F) {
         } else if (st->caret.off > 0) {
             const rt_block *B = &st->doc.blocks[st->caret.blk];
             rt_pos to = st->caret;
-            to.off = word_mod ? cui__edit_word_left(B->text, to.off) : cui__utf8_prev(B->text, to.off);
+            to.off = word_mod ? cui__edit_word_left(B->text, to.off) : cui__char_prev(B->text, to.off);
             rt_move_pos(F, to, shift);
         } else if (st->caret.blk > 0) {
             rt_pos to = { st->caret.blk - 1, st->doc.blocks[st->caret.blk - 1].len };
@@ -3444,7 +3444,7 @@ static void rt_handle_keys(rt_frame *F) {
             rt_move_pos(F, hi, false);
         } else if (st->caret.off < B->len) {
             rt_pos to = st->caret;
-            to.off = word_mod ? cui__edit_word_right(B->text, B->len, to.off) : cui__utf8_next(B->text, B->len, to.off);
+            to.off = word_mod ? cui__edit_word_right(B->text, B->len, to.off) : cui__char_next(B->text, B->len, to.off);
             rt_move_pos(F, to, shift);
         } else if (st->caret.blk + 1 < st->doc.count) {
             rt_pos to = { st->caret.blk + 1, 0 };

@@ -191,6 +191,61 @@ int cui__utf8_next(const char *s, int len, int pos) {
     return pos;
 }
 
+/* ---- emoji in text ---- */
+
+static bool cui__emoji_base(uint32_t cp) {
+    return (cp >= 0x1F000 && cp <= 0x1FAFF) || (cp >= 0x2190 && cp <= 0x21FF) || (cp >= 0x2300 && cp <= 0x23FF) || (cp >= 0x25A0 && cp <= 0x27BF) ||
+           (cp >= 0x2B00 && cp <= 0x2BFF) || cp == 0xA9 || cp == 0xAE || cp == 0x203C || cp == 0x2049 || cp == 0x2122 || cp == 0x2139 ||
+           cp == 0x24C2 || cp == 0x2934 || cp == 0x2935 || cp == 0x3030 || cp == 0x303D || cp == 0x3297 || cp == 0x3299;
+}
+static bool cui__emoji_flag(uint32_t cp) { return cp >= 0x1F1E6 && cp <= 0x1F1FF; }   /* half of a flag */
+/* selector, keycap, skin tone or the letters in a flag of a region */
+static bool cui__emoji_extends(uint32_t cp) { return cp == 0xFE0F || cp == 0x20E3 || (cp >= 0x1F3FB && cp <= 0x1F3FF) || (cp >= 0xE0020 && cp <= 0xE007F); }
+
+static uint32_t cui__peek(const char *s, int len, int at, int *bytes) {
+    uint32_t cp = 0;
+    *bytes = at < len ? cui__utf8_decode(s + at, len - at, &cp) : 0;
+    return cp;
+}
+
+int cui__emoji_len(const char *s, int len, bool *color) {
+    int n, m;
+    uint32_t cp = cui__peek(s, len, 0, &n), next = cui__peek(s, len, n, &m);
+    *color = true;
+    if (cp < 0x80) {   /* 1, selector, keycap */
+        if (!((cp >= '0' && cp <= '9') || cp == '#' || cp == '*')) return 0;
+        if (next == 0xFE0F) { n += m; next = cui__peek(s, len, n, &m); }
+        return next == 0x20E3 ? n + m : 0;
+    }
+    if (!cui__emoji_base(cp) || next == 0xFE0E) return 0;
+    if (cui__emoji_flag(cp)) return cui__emoji_flag(next) ? n + m : n;
+    *color = cp >= 0x1F000 || cui__emoji_extends(next);
+    for (;;) {
+        while (cui__emoji_extends(cui__peek(s, len, n, &m))) n += m;
+        if (cui__peek(s, len, n, &m) != 0x200D) return n;
+        n += m;
+        if (!cui__emoji_base(cui__peek(s, len, n, &m))) return n;
+        n += m;
+    }
+}
+
+int cui__char_next(const char *s, int len, int pos) {
+    bool color;
+    int n = pos < len ? cui__emoji_len(s + pos, len - pos, &color) : 0;
+    return n > 0 ? pos + n : cui__utf8_next(s, len, pos);
+}
+
+int cui__char_prev(const char *s, int pos) {
+    int at = cui__utf8_prev(s, pos), n;
+    for (int k = 0; k < 64 && at > 0; k++) {   /* back to where no emoji goes on, and from there forward */
+        uint32_t cp = cui__peek(s, pos, at, &n);
+        if (cp != 0x200D && !cui__emoji_base(cp) && !cui__emoji_extends(cp)) break;
+        at = cui__utf8_prev(s, at);
+    }
+    for (int next; (next = cui__char_next(s, pos, at)) < pos;) at = next;
+    return at;
+}
+
 /** The length of the first len bytes of s cut to at most max bytes, ending before a
  * character that would not fit whole. s must hold more than max bytes when len > max. */
 int cui__utf8_cut(const char *s, int len, int max) {

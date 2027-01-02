@@ -342,6 +342,8 @@ static void cui__paint_terminal(cui_ctx *ui, cui_node *n, void *data) {
                     unsigned char b0 = (unsigned char)s[k];
                     if (e - k == 3 && b0 == 0xE2 && (unsigned char)s[k + 1] == 0x96 && (unsigned char)s[k + 2] >= 0x80 && (unsigned char)s[k + 2] <= 0x93) {
                         cui__tm_block(ui, (unsigned char)s[k + 2] - 0x80, (cui_rect){ cx, ry, p->cw, p->lh }, fg);   /* fonts rarely have these; drawn so bars join */
+                    } else if (b0 >= 0xC2 && cui__mono_cells(ui, s + k, (int)(e - k), &(int){ 0 }) == 2) {   /* an emoji: small, as it has one cell here */
+                        cui__draw_text_line(ui, CUI_FONT_MONO, p->size * 0.5f, cx, ry + (p->lh - fh * 0.5f) * 0.5f, fg, s + k, (int)(e - k), true);
                     } else if (s[k] != ' ') {
                         cui__draw_text_line(ui, st.bold ? CUI_FONT_MONO : CUI_FONT_MONO, p->size, cx, ry + (p->lh - fh) * 0.5f, fg, s + k, (int)(e - k), true);
                         if (st.bold) cui__draw_text_line(ui, CUI_FONT_MONO, p->size, cx + 0.45f, ry + (p->lh - fh) * 0.5f, fg, s + k, (int)(e - k), true);

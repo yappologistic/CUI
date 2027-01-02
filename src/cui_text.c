@@ -22,7 +22,7 @@
 #include "cui_bidi.h"
 /* left and advance are the pen box of the glyph in its line (points) and level its bidi level;
  * the single-line field turns them into caret cells (cui__edit_line). */
-typedef struct { int font, id, start; float x, y, left, advance; uint8_t level; } cui_shaped_glyph;
+typedef struct { int font, id, start; float x, y, left, advance; uint8_t level; int emoji; /* its bytes, 0 for a glyph of the font */ } cui_shaped_glyph;
 typedef struct cui_shaped_line {
     struct cui_shaped_line *next;
     int start, end, font, count;
@@ -240,6 +240,13 @@ void cui_font_add_fallback(cui_ctx *ui, cui_font font, cui_font fallback) {
     fd->fallbacks[fd->fallback_count++] = fb;
 }
 
+void cui__text_emoji(cui_ctx *ui, bool (*draw)(cui_ctx *ui, const char *s, int len, const cui_rect *at, float alpha)) {
+#ifdef CUI_TEXT_SHAPING
+    cui__shape_cache_clear(ui);
+#endif
+    ui->emoji_text = draw;
+}
+
 /* The built-in fonts have Latin glyphs only, so CJK text needs a face the system
  * already has. Reading one costs a few milliseconds at startup and the face's
  * memory (17 to 20 MB for the faces below), which an app that never draws CJK
@@ -417,6 +424,33 @@ static float cui__kern_em(cui_ctx *ui, cui_font_data *fd, uint32_t a, uint32_t b
     return stbtt_GetGlyphKernAdvance(&fd->info, ga, gb) / fd->upem;
 }
 
+/* Bytes of the color emoji that s begins with in text of this font, 0 when what is there is drawn as text. */
+static int cui__emoji_at(cui_ctx *ui, cui_font font, const char *s, int len) {
+    if (!ui->emoji_text || len < 2 || ((unsigned char)s[0] < 0x80 && (unsigned char)s[1] < 0xE2)) return 0;
+    bool color;
+    int n = cui__emoji_len(s, len, &color);
+    if (n && !color) {   /* a sign like an arrow: the text's own, when it has one */
+        uint32_t cp; cui_font gf; int gi;
+        cui__utf8_decode(s, len, &cp);
+        cui__find_glyph(ui, font, cp, &gf, &gi);
+        if (gi) return 0;
+    }
+    return n && ui->emoji_text(ui, s, n, NULL, 1) ? n : 0;
+}
+
+/* How far an emoji moves the pen; in the mono font it takes two cells (cui__mono_cells). */
+static float cui__emoji_advance(cui_ctx *ui, cui_font font, float size, float track) {
+    if (font != cui__resolve_font(ui, CUI_FONT_MONO)) return size * 1.2f + track;
+    return 2 * (ui->fonts[font].adv_ascii[' '] * size + track);
+}
+
+int cui__mono_cells(cui_ctx *ui, const char *s, int len, int *bytes) {
+    bool plain = (unsigned char)s[0] < 0x80 && (len < 2 || (unsigned char)s[1] < 0xE2);
+    int n = plain || !ui->emoji_text ? 0 : cui__emoji_at(ui, cui__resolve_font(ui, CUI_FONT_MONO), s, len);
+    *bytes = n ? n : plain ? 1 : cui__utf8_next(s, len, 0);
+    return n ? 2 : 1;
+}
+
 /* Iterates glyphs with their pen positions (points). */
 typedef struct {
     cui_ctx *ui;
@@ -439,6 +473,7 @@ typedef struct {
     float center_off;/* tabular centering offset */
     int start, end;  /* byte range */
     float track;     /* extra advance per glyph (points) */
+    bool emoji;      /* [start, end) is a color emoji, and no glyph of a font */
 } cui__glyph_iter;
 
 static void cui__iter_init(cui__glyph_iter *it, cui_ctx *ui, cui_font font, float size, const char *s, int len, bool tab) {
@@ -453,9 +488,20 @@ static bool cui__iter_next(cui__glyph_iter *it) {
     cui_ctx *ui = it->ui;
     uint32_t cp;
     int n = cui__utf8_decode(it->s + it->pos, it->len - it->pos, &cp);
+    int emoji = cui__emoji_at(ui, it->font, it->s + it->pos, it->len - it->pos);
+    it->emoji = emoji > 0;
+    if (emoji) n = emoji;
     it->start = it->pos;
     it->end = it->pos + n;
     it->pos += n;
+    if (emoji) {
+        it->cp = cp; it->gi = 0; it->gfont = it->font; it->gsize = it->size; it->center_off = 0;
+        it->gx = it->x;
+        it->adv = cui__emoji_advance(ui, it->font, it->size, it->track);
+        it->x += it->adv;
+        it->prev_cp = cp; it->prev_gi = 0; it->prev_font = -1;
+        return true;
+    }
     cui_font gf; int gi;
     cui__find_glyph(ui, it->font, cp, &gf, &gi);
     if (gf < 0) return false;
@@ -1029,6 +1075,17 @@ void cui__fonts_upload(cui_ctx *ui) {
     ui->atlas_dirty = false;
 }
 
+/* Draws the emoji s[0, n) in the width adv at x, in the middle of the capitals on the baseline. at: where it is in the text, for its effect. */
+static void cui__draw_text_emoji(cui_ctx *ui, cui_font font, float size, const char *s, int n, int at, float x, float baseline, float adv, cui_color color) {
+    float dy = 0, scale = ui->scale;
+    if (ui->text_fx) color = ui->text_fx(ui, ui->text_fx_data, ui->text_fx_base + at, x, ui->text_fx_line_y, &dy, color);
+    if (color.a == 0) return;
+    float side = CUI_MAX(1.0f, roundf(CUI_MIN(size * 1.2f, adv) * scale)) / scale;
+    float top = baseline - (ui->fonts[font].cap_height * size + side) * 0.5f + dy;
+    cui_rect r = { roundf((x + (adv - side) * 0.5f) * scale) / scale, roundf(top * scale) / scale, side, side };
+    ui->emoji_text(ui, s, n, &r, color.a);
+}
+
 #ifdef CUI_TEXT_SHAPING
 /* Script boundaries needed by the supported Arabic, Hebrew and Latin runs.
  * shortcut: other scripts use latn; extend script data with their shaping support. */
@@ -1106,6 +1163,16 @@ static cui_shaped_line *cui__shape_line(cui_ctx *ui, cui_font font, float size, 
             int start = offsets[si], end = offsets[se];
             si = se;
             while (start < end) {
+                int emoji = cui__emoji_at(ui, font, text + start, end - start);
+                if (emoji) {
+                    float adv = cui__emoji_advance(ui, font, size, 0);
+                    CUI__GROW(ui, spans, span_count, span_cap, 1);
+                    spans[span_count++] = (shaped_span){ glyph_count, 1, adv };
+                    CUI__GROW(ui, glyphs, glyph_count, glyph_cap, 1);
+                    glyphs[glyph_count++] = (shaped_glyph){ font, 0, start, 0, 0, 0, adv, levels[first - first_char], emoji };
+                    start += emoji;
+                    continue;
+                }
                 uint32_t cp;
                 cui_font gf; int gi;
                 cui__utf8_decode(text + start, end - start, &cp);
@@ -1114,6 +1181,7 @@ static cui_shaped_line *cui__shape_line(cui_ctx *ui, cui_font font, float size, 
                 cui_shape_glyph *input = cui__alloc(ui, (size_t)cap * sizeof *input);
                 if (!input) break;
                 while (at < end) {
+                    if (at > start && cui__emoji_at(ui, font, text + at, end - at)) break;
                     int bytes = cui__utf8_decode(text + at, end - at, &cp);
                     cui_font cf; int cg;
                     cui__find_glyph(ui, font, cp, &cf, &cg);
@@ -1133,7 +1201,7 @@ static cui_shaped_line *cui__shape_line(cui_ctx *ui, cui_font font, float size, 
                     CUI__GROW(ui, glyphs, glyph_count, glyph_cap, 1);
                     glyphs[glyph_count++] = (shaped_glyph){ gf, g->id, g->cluster,
                         span->width + g->x * em, g->y * em, span->width, g->advance * em,
-                        levels[first - first_char] };
+                        levels[first - first_char], 0 };
                     span->width += g->advance * em;
                     span->count++;
                 }
@@ -1173,6 +1241,8 @@ static float cui__shape_run(cui_ctx *ui, cui_font font, float size, const char *
         for (int j = 0; j < cached->count; j++) {
             cui_shaped_glyph *sg = &cached->glyphs[j];
             float gx = sg->x;
+            if (sg->emoji && x + gx <= max_x)
+                cui__draw_text_emoji(ui, font, size, text + sg->start, sg->emoji, sg->start, x + gx, y + base->ascent * size, sg->advance, color);
             if (!sg->id || x + gx > max_x) continue;
             float px = (x + gx) * scale, fl = floorf(px);
             int subpx = CUI_MIN(2, (int)((px - fl) * 3));
@@ -1251,7 +1321,8 @@ bool cui__edit_line(cui_ctx *ui, cui_font font, float size, const char *text, in
         cui_edit_cell *c = &cells[n++];
         uint32_t cp;
         c->a = at;
-        at += cui__utf8_decode(text + at, len - at, &cp);
+        int emoji = cui__emoji_at(ui, font, text + at, len - at);
+        at += emoji ? emoji : cui__utf8_decode(text + at, len - at, &cp);
         while (at < len) {
             int step = cui__utf8_decode(text + at, len - at, &cp);
             if (!cui__extends_grapheme(cp)) break;
@@ -1305,6 +1376,7 @@ static void cui__draw_run(cui_ctx *ui, cui_font font, float size, float x, float
     cui__iter_init(&it, ui, font, size, text, len, tabular);
     while (cui__iter_next(&it)) {
         if (it.gx + x > max_x) break;
+        if (it.emoji) { cui__draw_text_emoji(ui, font, size, text + it.start, it.end - it.start, it.start, x + it.gx, baseline, it.adv, color); continue; }
         if (it.cp == ' ' || it.cp == '\n' || it.cp == '\t' || !it.gi) continue;
         float gs_px = it.gsize * s;
         float pen = (x + it.gx + it.center_off) * s;

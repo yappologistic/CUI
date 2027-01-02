@@ -533,7 +533,7 @@ static void md_layout(cui_ctx *ui, const md_inline *in, const md_font *f, float 
                     if (code && bi == 0) x += f->pad;
                     int chunk = bi, k = bi;
                     while (k < e) {
-                        int nk = cui__utf8_next(Q->p, e, k);
+                        int nk = cui__char_next(Q->p, e, k);
                         if (nk <= k) nk = k + 1;
                         float cw = cui__text_width(ui, qf, qs, Q->p + k, nk - k, false);
                         if (x + cw > W && x > 0 && k > chunk) {

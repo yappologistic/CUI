@@ -559,7 +559,7 @@ static void cui__edit_pointer(cui__edit_frame *c, cui_interact r) {
         cui_text_layout_line *L = &c->lines[ln];
         pos = L->start + cui__edit_hit(ui, &c->measure, buf + L->start, L->end - L->start, ui->mx - c->area.x);
         if (pos > L->end) pos = L->end;
-        if (ln < c->nlines - 1 && pos == L->end && L->end == c->lines[ln + 1].start && pos > L->start) pos = cui__utf8_prev(buf, pos);
+        if (ln < c->nlines - 1 && pos == L->end && L->end == c->lines[ln + 1].start && pos > L->start) pos = cui__char_prev(buf, pos);
     }
     if (ui->mpressed[0]) {
         if (r.double_clicked || ui->click_count >= 2) {
@@ -579,12 +579,12 @@ static void cui__edit_pointer(cui__edit_frame *c, cui_interact r) {
     e->preferred_x = -1;
 }
 
-/* the caret one character on: a grapheme with its marks and joiners in the shaped line, else a code point */
+/* the caret one character on: a grapheme with its marks and joiners in the shaped line, else a code point or a whole emoji */
 static int cui__edit_char_step(const cui__edit_frame *c, bool back) {
 #ifdef CUI_TEXT_SHAPING
     if (c->fl.on) return cui__el_step(&c->fl.line, c->e->cursor, back ? -1 : 1);
 #endif
-    return back ? cui__utf8_prev(c->buf, c->e->cursor) : cui__utf8_next(c->buf, c->len, c->e->cursor);
+    return back ? cui__char_prev(c->buf, c->e->cursor) : cui__char_next(c->buf, c->len, c->e->cursor);
 }
 
 /* one Left or Right press; `back` is toward the start of the text */
@@ -628,7 +628,7 @@ static void cui__edit_move_keys(cui__edit_frame *c) {
         else {
             cui_text_layout_line *T = &lines[target];
             int pos = T->start + cui__edit_hit(ui, &c->measure, buf + T->start, T->end - T->start, x);
-            if (target < nlines - 1 && pos == T->end && T->end == lines[target + 1].start && pos > T->start) pos = cui__utf8_prev(buf, pos);
+            if (target < nlines - 1 && pos == T->end && T->end == lines[target + 1].start && pos > T->start) pos = cui__char_prev(buf, pos);
             cui__edit_move(c, pos);
         }
         e->preferred_x = x;
@@ -645,7 +645,7 @@ static void cui__edit_move_keys(cui__edit_frame *c) {
             /* A soft break the next line starts at belongs to that line: stop before it, after a
              * space where words wrap, or before the last character where masked text breaks. */
             if (ln < c->nlines - 1 && end == lines[ln + 1].start && end > lines[ln].start && (c->password || buf[end - 1] == ' '))
-                end = cui__utf8_prev(buf, end);
+                end = cui__char_prev(buf, end);
             cui__edit_move(c, end);
         } else cui__edit_move(c, len);
     }
@@ -691,7 +691,7 @@ static int cui__edit_delete_end(cui__edit_frame *c, bool stale) {
 #else
     (void)stale;
 #endif
-    return c->word_mod ? cui__word_right(c->buf, c->len, e->cursor) : cui__utf8_next(c->buf, c->len, e->cursor);
+    return c->word_mod ? cui__word_right(c->buf, c->len, e->cursor) : cui__char_next(c->buf, c->len, e->cursor);
 }
 
 /* undo and redo, Backspace, Delete, Enter in a text area, and typed text */
@@ -711,7 +711,7 @@ static void cui__edit_typing(cui__edit_frame *c, cui__edit_result *res) {
         cui__undo_push_kind(ui, e, buf, s1 > s0 ? 3 : 2);
         if (s1 > s0) { cui__delete_range(buf, &c->len, s0, s1); e->cursor = e->anchor = s0; }
         else if (e->cursor > 0) {
-            int to = c->word_mod ? cui__word_left(buf, e->cursor) : c->line_mod ? 0 : cui__utf8_prev(buf, e->cursor);
+            int to = c->word_mod ? cui__word_left(buf, e->cursor) : c->line_mod ? 0 : cui__char_prev(buf, e->cursor);
             cui__delete_range(buf, &c->len, to, e->cursor);
             e->cursor = e->anchor = to;
         }

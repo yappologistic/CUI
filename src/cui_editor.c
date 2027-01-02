@@ -75,38 +75,37 @@ static int cui__ed_line_of(const cui__ed *E, int pos) {
 }
 
 /* Column after s[a, b) when it starts at column c: tabs go to the next stop,
- * every code point is one column. */
-static int cui__ed_adv(const char *s, int a, int b, int tab, int c) {
-    for (int i = a; i < b; i++) {
-        unsigned char ch = (unsigned char)s[i];
-        if (ch == '\t') c = (c / tab + 1) * tab;
-        else if ((ch & 0xC0) != 0x80) c++;
+ * every code point is one column and an emoji two. */
+static int cui__ed_adv(cui_ctx *ui, const char *s, int a, int b, int tab, int c) {
+    for (int i = a, n; i < b; i += n) {
+        if (s[i] == '\t') { c = (c / tab + 1) * tab; n = 1; }
+        else c += cui__mono_cells(ui, s + i, b - i, &n);
     }
     return c;
 }
 /* Column of byte b in the line that starts at a. */
-static int cui__ed_col(const char *s, int a, int b, int tab) { return cui__ed_adv(s, a, b, tab, 0); }
+static int cui__ed_col(cui_ctx *ui, const char *s, int a, int b, int tab) { return cui__ed_adv(ui, s, a, b, tab, 0); }
 
 /* The byte boundary in [a, e) nearest to column x. */
-static int cui__ed_at_col(const char *s, int a, int e, float x, int tab) {
+static int cui__ed_at_col(cui_ctx *ui, const char *s, int a, int e, float x, int tab) {
     int c = 0, i = a;
     while (i < e) {
-        int nc = s[i] == '\t' ? (c / tab + 1) * tab : c + 1;
+        int n = 1, nc = s[i] == '\t' ? (c / tab + 1) * tab : c + cui__mono_cells(ui, s + i, e - i, &n);
         if (x < (float)(c + nc) * 0.5f) break;
         c = nc;
-        i = cui__utf8_next(s, e, i);
+        i += n;
     }
     return i;
 }
 
 static int cui__ed_pos(const cui__ed *E, int line, float col) {
     line = CUI_CLAMP(line, 0, E->nl - 1);
-    return cui__ed_at_col(E->buf, E->ls[line], cui__ed_end(E, line), col, E->tab);
+    return cui__ed_at_col(E->ui, E->buf, E->ls[line], cui__ed_end(E, line), col, E->tab);
 }
 
 static int cui__ed_caret_col(const cui__ed *E, int pos) {
     int line = cui__ed_line_of(E, pos);
-    return cui__ed_col(E->buf, E->ls[line], pos, E->tab);
+    return cui__ed_col(E->ui, E->buf, E->ls[line], pos, E->tab);
 }
 
 /* first character of the line that is not a space or a tab */
@@ -151,7 +150,7 @@ static void cui__ed_word_at(const cui__ed *E, int pos, int *a, int *b) {
     if (at >= E->len || s[at] == '\n') at = pos - 1;
     if (at < 0 || s[at] == '\n') { *a = *b = pos; return; }
     int k = cui__ed_class((unsigned char)s[at]);
-    if (k == 3) { *a = at; *b = cui__utf8_next(s, E->len, at); return; }
+    if (k == 3) { *a = at; *b = cui__char_next(s, E->len, at); return; }
     int i = at, j = at;
     while (i > 0 && s[i - 1] != '\n' && cui__ed_class((unsigned char)s[i - 1]) == k) i--;
     while (j < E->len && s[j] != '\n' && cui__ed_class((unsigned char)s[j]) == k) j++;
@@ -376,12 +375,12 @@ static void cui__ed_run(cui_ctx *ui, const cui__ed_paint *p, const char *s, int 
     while (i < b && col < p->vc1) {
         if (s[i] == '\t') { col = (col / p->tab + 1) * p->tab; i++; continue; }
         int j = i, cj = col;
-        while (j < b && s[j] != '\t') { if (((unsigned char)s[j] & 0xC0) != 0x80) cj++; j++; }
+        for (int n; j < b && s[j] != '\t'; j += n) cj += cui__mono_cells(ui, s + j, b - j, &n);
         if (cj > p->vc0) {
             int i2 = i, c2 = col;
-            while (c2 < p->vc0 && i2 < j) { i2 = cui__utf8_next(s, j, i2); c2++; }
+            for (int n, w; i2 < j && c2 + (w = cui__mono_cells(ui, s + i2, j - i2, &n)) <= p->vc0; i2 += n) c2 += w;
             int j2 = i2, c3 = c2;
-            while (j2 < j && c3 < p->vc1) { j2 = cui__utf8_next(s, j, j2); c3++; }
+            for (int n; j2 < j && c3 < p->vc1; j2 += n) c3 += cui__mono_cells(ui, s + j2, j - j2, &n);
             if (j2 > i2) cui__draw_text_line(ui, CUI_FONT_MONO, p->size, x0 + (float)c2 * p->cw, y, c, s + i2, j2 - i2, true);
         }
         col = cj;
@@ -448,7 +447,7 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         /* selection */
         if (s1 > s0 && s1 > als && s0 <= ale) {
             int a = CUI_MAX(s0, als) - p->base, b = CUI_MIN(s1, ale) - p->base;
-            float xa = (float)cui__ed_col(s, ls, a, p->tab) * p->cw, xb = (float)cui__ed_col(s, ls, b, p->tab) * p->cw;
+            float xa = (float)cui__ed_col(ui, s, ls, a, p->tab) * p->cw, xb = (float)cui__ed_col(ui, s, ls, b, p->tab) * p->cw;
             if (s1 > ale) xb += p->cw * 0.6f;   /* the newline is selected too */
             cui_draw_rect(ui, (cui_rect){ x0 + xa, y, xb - xa, p->lh }, CUI_CORNERS(2), p->sel);
         }
@@ -458,7 +457,7 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
             if (mk->start > ale) break;
             if (mk->end <= als && !(mk->end == mk->start && mk->start == als)) continue;
             int a = CUI_MAX(mk->start, als) - p->base, b = CUI_MIN(mk->end, ale) - p->base;
-            float xa = (float)cui__ed_col(s, ls, a, p->tab) * p->cw, xb = (float)cui__ed_col(s, ls, b, p->tab) * p->cw;
+            float xa = (float)cui__ed_col(ui, s, ls, a, p->tab) * p->cw, xb = (float)cui__ed_col(ui, s, ls, b, p->tab) * p->cw;
             if (xb - xa < 2) { xa -= 1; xb = xa + 2; }   /* an empty match shows as a bar */
             cui_draw_rect(ui, (cui_rect){ x0 + xa, y + 1, xb - xa, p->lh - 2 }, CUI_CORNERS(2), p->mark_colors[CUI_CLAMP(mk->color, 0, 6)]);
         }
@@ -466,7 +465,7 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         if (p->qn > 0) {
             for (int i = ls; i + p->qn <= le; i++) {
                 if (!cui__ed_hit(s, le, i, p->query, p->qn)) continue;
-                float xa = (float)cui__ed_col(s, ls, i, p->tab) * p->cw, xb = (float)cui__ed_col(s, ls, i + p->qn, p->tab) * p->cw;
+                float xa = (float)cui__ed_col(ui, s, ls, i, p->tab) * p->cw, xb = (float)cui__ed_col(ui, s, ls, i + p->qn, p->tab) * p->cw;
                 cui_draw_rect_border(ui, (cui_rect){ x0 + xa - 1, y + 1, xb - xa + 2, p->lh - 2 }, CUI_CORNERS(3), p->match, p->match_edge, 1);
             }
         }
@@ -476,8 +475,8 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
                 cui_draw_rect_border(ui, (cui_rect){ x0 + (float)p->br_col[m] * p->cw - 0.5f, y + 2, p->cw + 1, p->lh - 4 }, CUI_CORNERS(3),
                                      p->brk, p->brk_edge, 1);
         /* text: tokenized up to the last column in view */
-        int stop = cui__ed_at_col(s, ls, le, (float)p->vc1 + 1, p->tab);
-        if (stop < le) stop = cui__utf8_next(s, le, stop);
+        int stop = cui__ed_at_col(ui, s, ls, le, (float)p->vc1 + 1, p->tab);
+        if (stop < le) stop = cui__char_next(s, le, stop);
         int nn = stop - ls;
         if (nn + 1 > tok_cap) { tok_cap = nn + 1; toks = cui__frame_alloc(ui, sizeof *toks * (size_t)tok_cap); }
         int was_state = lex_state;
@@ -485,9 +484,9 @@ static void cui__paint_editor(cui_ctx *ui, cui_node *n, void *data) {
         int pos = ls, col = 0;
         for (int t = 0; t < nt; t++) {
             int a = ls + toks[t].start, b = a + toks[t].len;
-            col = cui__ed_adv(s, pos, a, p->tab, col);
+            col = cui__ed_adv(ui, s, pos, a, p->tab, col);
             int ca = col;
-            col = cui__ed_adv(s, a, b, p->tab, col);
+            col = cui__ed_adv(ui, s, a, b, p->tab, col);
             pos = b;
             if (ca >= p->vc1) break;
             /* A plain-text token may start with whitespace and still contain text. */
@@ -796,13 +795,13 @@ static void cui__edf_move_keys(cui__edf *f, int *vmove_out, int *vpage_out) {
         int s0 = CUI_MIN(e->cursor, e->anchor);
         if (!shift && e->cursor != e->anchor && !word_mod && !line_mod) { cui__ed_move(E, s0, false); continue; }
         int line = cui__ed_line_of(E, e->cursor);
-        cui__ed_move(E, line_mod ? cui__ed_first_text(E, line) : word_mod ? cui__edit_word_left(buf, e->cursor) : cui__utf8_prev(buf, e->cursor), shift);
+        cui__ed_move(E, line_mod ? cui__ed_first_text(E, line) : word_mod ? cui__edit_word_left(buf, e->cursor) : cui__char_prev(buf, e->cursor), shift);
     }
     for (int rep = ui->kpressed[CUI_KEY_RIGHT]; rep > 0; rep--) {
         int s1 = CUI_MAX(e->cursor, e->anchor);
         if (!shift && e->cursor != e->anchor && !word_mod && !line_mod) { cui__ed_move(E, s1, false); continue; }
         int line = cui__ed_line_of(E, e->cursor);
-        cui__ed_move(E, line_mod ? cui__ed_end(E, line) : word_mod ? cui__edit_word_right(buf, E->len, e->cursor) : cui__utf8_next(buf, E->len, e->cursor), shift);
+        cui__ed_move(E, line_mod ? cui__ed_end(E, line) : word_mod ? cui__edit_word_right(buf, E->len, e->cursor) : cui__char_next(buf, E->len, e->cursor), shift);
     }
     int vmove = (int)ui->kpressed[CUI_KEY_DOWN] - (int)ui->kpressed[CUI_KEY_UP];
     int vpage = (int)ui->kpressed[CUI_KEY_PAGE_DOWN] - (int)ui->kpressed[CUI_KEY_PAGE_UP];
@@ -837,13 +836,13 @@ static void cui__edf_backspace(cui__edf *f) {
         int s0 = CUI_MIN(e->cursor, e->anchor), s1 = CUI_MAX(e->cursor, e->anchor);
         if (s1 > s0) { cui__ed_replace(E, s0, s1, "", 0, 3); continue; }
         if (s0 == 0) continue;
-        int line = cui__ed_line_of(E, s0), ls = E->ls[line], to = cui__utf8_prev(buf, s0);
+        int line = cui__ed_line_of(E, s0), ls = E->ls[line], to = cui__char_prev(buf, s0);
         if (f->word_mod) to = cui__edit_word_left(buf, s0);
         else if (f->line_mod) to = ls;
         else if (s0 > ls && cui__ed_first_text(E, line) >= s0 && buf[s0 - 1] == ' ') {
-            int col = cui__ed_col(buf, ls, s0, E->tab), stop = (col - 1) / E->tab * E->tab;
+            int col = cui__ed_col(E->ui, buf, ls, s0, E->tab), stop = (col - 1) / E->tab * E->tab;
             to = s0;
-            while (to > ls && buf[to - 1] == ' ' && cui__ed_col(buf, ls, to - 1, E->tab) >= stop) to--;
+            while (to > ls && buf[to - 1] == ' ' && cui__ed_col(E->ui, buf, ls, to - 1, E->tab) >= stop) to--;
         }
         cui__ed_replace(E, to, s0, "", 0, 2);
     }
@@ -884,7 +883,7 @@ static void cui__edf_edit_keys(cui__edf *f) {
         s0 = CUI_MIN(e->cursor, e->anchor); s1 = CUI_MAX(e->cursor, e->anchor);
         if (s1 > s0) { cui__ed_replace(E, s0, s1, "", 0, 3); continue; }
         if (s0 >= E->len) continue;
-        int to = f->word_mod ? cui__edit_word_right(buf, E->len, s0) : cui__utf8_next(buf, E->len, s0);
+        int to = f->word_mod ? cui__edit_word_right(buf, E->len, s0) : cui__char_next(buf, E->len, s0);
         cui__ed_replace(E, s0, to, "", 0, 2);
         e->cursor = e->anchor = e->last_cursor = s0;
     }
@@ -1053,7 +1052,7 @@ static void cui__edf_follow_caret(cui__edf *f) {
         f->max_sx = CUI_MAX(0.0f, (float)CUI_MAX(E->maxlen, 1) * cw + CUI__ED_GAP + 24 - code_w);
     }
     f->caret_line = cui__ed_line_of(E, e->cursor);
-    f->caret_col = cui__ed_col(E->buf, E->ls[f->caret_line], e->cursor, E->tab);
+    f->caret_col = cui__ed_col(E->ui, E->buf, E->ls[f->caret_line], e->cursor, E->tab);
     /* a line wider than the longest in bytes (tabs) still scrolls into reach */
     f->max_sx = CUI_MAX(f->max_sx, (float)f->caret_col * cw + CUI__ED_GAP + 24 - code_w);
     if (E->reveal) {
@@ -1125,7 +1124,7 @@ static void cui__edf_build_lines(cui__edf *f, const cui__lang *L, bool json, boo
             int pos[2] = { ba, bb };
             for (int m = 0; m < 2; m++) {
                 p->br_line[m] = cui__ed_line_of(E, pos[m]);
-                p->br_col[m] = cui__ed_col(E->buf, E->ls[p->br_line[m]], pos[m], E->tab);
+                p->br_col[m] = cui__ed_col(ui, E->buf, E->ls[p->br_line[m]], pos[m], E->tab);
             }
         }
     }

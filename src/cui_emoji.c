@@ -121,6 +121,8 @@ static void cui__emoji_hook(cui_ctx *ui, int what) {
 /* Opening a font                                                           */
 /* ------------------------------------------------------------------------ */
 
+static bool cui__em_text(cui_ctx *ui, const char *s, int len, const cui_rect *at, float alpha);
+
 static bool cui__em_open(cui_ctx *ui, cui__emoji *e) {
     uint8_t h[12];
     if (!cui__em_read(e, 0, h, 12)) return false;
@@ -206,6 +208,7 @@ static bool cui__em_open(cui_ctx *ui, cui__emoji *e) {
     }
     if (!e->cblc && !e->sbix_n && !e->tt) return false;
     e->loaded = true;
+    cui__text_emoji(ui, cui__em_text);   /* from now on text has emoji too */
     return true;
 }
 
@@ -240,10 +243,7 @@ bool cui_emoji_font_load_file(cui_ctx *ui, const char *path) {
     return true;
 }
 
-bool cui_emoji_font_load_system(cui_ctx *ui) {
-    cui__emoji *e = cui__em(ui);
-    if (!e) return false;
-    e->tried_system = true;
+static bool cui__em_load_system(cui_ctx *ui) {
 #if defined(_WIN32)
     char p[300];
     const char *win = getenv("WINDIR");
@@ -265,6 +265,16 @@ bool cui_emoji_font_load_system(cui_ctx *ui) {
         if (cui_emoji_font_load_file(ui, paths[i])) return true;
     return false;
 #endif
+}
+
+bool cui_emoji_font_load_system(cui_ctx *ui) {
+    cui__emoji *e = cui__em(ui);
+    if (!e) return false;
+    e->tried_system = true;
+    if (cui__em_load_system(ui)) return true;
+    if (!ui->platform.draw_emoji) return false;
+    cui__text_emoji(ui, cui__em_text);   /* the platform draws them, as in the browser */
+    return true;
 }
 
 /* ------------------------------------------------------------------------ */
@@ -765,6 +775,18 @@ static bool cui__em_draw(cui_ctx *ui, const char *utf8, int len, cui_rect r, flo
     cui_rect d = { r.x + (r.w - side) * 0.5f, r.y + (r.h - side) * 0.5f, side, side };
     cui_color tint = e->slots[i].mono ? CUI_C(ui, FOREGROUND) : cui__rgba(255, 255, 255, 255);
     cui_draw_image(ui, e->tex, d, uv, CUI_CORNERS(0), cui_alpha(tint, alpha));
+    return true;
+}
+
+/* An emoji in text (ui->emoji_text). A sequence that the font does not join is drawn as its first part. */
+static bool cui__em_text(cui_ctx *ui, const char *s, int len, const cui_rect *at, float alpha) {
+    const cui__emoji *e = ui->emoji;
+    if (!e || !(e->loaded || ui->platform.draw_emoji)) return false;
+    uint32_t cp;
+    int first = cui__utf8_decode(s, len, &cp);
+    if (e->loaded && !cui__em_cmap(e, cp)) return false;
+    bool missing = false;
+    if (at && !cui__em_draw(ui, s, len, *at, alpha, &missing) && missing && first < len) cui__em_draw(ui, s, first, *at, alpha, NULL);
     return true;
 }
 

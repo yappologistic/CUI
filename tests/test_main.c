@@ -20151,6 +20151,84 @@ static void test_sw_texture_outside(void) {
     cui_sw_destroy(sw);
 }
 
+/* ---- emoji in text ---- */
+typedef struct { char buf[128]; } et_field;
+static void build_et_field(cui_ctx *ui, void *u) {
+    et_field *c = u;
+    cui_column(ui, .pad = 20) { cui_input(ui, "field", c->buf, sizeof c->buf, .width = CUI_PX(300)); }
+}
+static void build_et_code(cui_ctx *ui, void *u) {
+    et_field *c = u;
+    cui_column(ui, .pad = 20) { cui_code_editor(ui, "field", c->buf, sizeof c->buf, .width = CUI_PX(400), .height = 100); }
+}
+static void build_et_area(cui_ctx *ui, void *u) {
+    et_field *c = u;
+    cui_column(ui, .pad = 20) { cui_textarea(ui, "field", c->buf, sizeof c->buf, .width = CUI_PX(300)); }
+}
+static void build_et_view(cui_ctx *ui, void *u) { cui_column(ui, .pad = 20, .width = CUI_PX(140)) { cui_markdown(ui, "view", u); } }
+static void build_et_label(cui_ctx *ui, void *u) { cui_column(ui, .pad = 20) { cui_text(ui, u); } }
+static float et_width(cui_ctx *ui, cui_font f, const char *s) { return cui_measure_text(ui, f, 14, s, -1).width; }
+static void test_emoji_in_text(void) {
+    printf("emoji in text: width, drawing, the caret\n");
+    static const char *const one[] = {   /* each is one emoji */
+        "\xf0\x9f\x98\x80", "\xf0\x9f\x91\x8d\xf0\x9f\x8f\xbd", "\xf0\x9f\x87\xa9\xf0\x9f\x87\xaa", "1\xef\xb8\x8f\xe2\x83\xa3", "#\xe2\x83\xa3",
+        "\xe2\x9d\xa4\xef\xb8\x8f", "\xf0\x9f\x91\xa8\xe2\x80\x8d\xf0\x9f\x91\xa9\xe2\x80\x8d\xf0\x9f\x91\xa7",
+        "\xf0\x9f\x8f\xb4\xf3\xa0\x81\xa7\xf3\xa0\x81\xa2\xf3\xa0\x81\xb3\xf3\xa0\x81\xa3\xf3\xa0\x81\xb4\xf3\xa0\x81\xbf",
+    };
+    static const char *const text[] = { "a1#*", "\xe2\x86\x92 \xc2\xa9", "\xe2\x9d\xa4\xef\xb8\x8e", "\xe4\xb8\xad", "1\xef\xb8\x8f" };   /* none of these is */
+    const int n_one = (int)(sizeof one / sizeof one[0]), n_text = (int)(sizeof text / sizeof text[0]);
+    cui_ctx *ui = new_ctx();
+    cui_set_platform(ui, &(cui_platform_iface){ .draw_emoji = em_fake_draw });
+    float was[8];
+    for (int i = 0; i < n_text; i++) was[i] = et_width(ui, CUI_FONT_BODY, text[i]);
+    run(ui, build_et_label, (void *)"Hi \xf0\x9f\x8e\x89", 3);
+    int without = cui_get_draw_data(ui)->vertex_count;
+    CHECK(cui_emoji_font_load_system(ui));   /* from here on */
+    for (int i = 0; i < n_text; i++) CHECK_NEAR(et_width(ui, CUI_FONT_BODY, text[i]), was[i], 0.001f);
+    for (int i = 0; i < n_one; i++) {
+        CHECK_NEAR(et_width(ui, CUI_FONT_BODY, one[i]), et_width(ui, CUI_FONT_BODY, one[0]), 0.1f);   /* shaped text has no tracking */
+        CHECK_NEAR(et_width(ui, CUI_FONT_MONO, one[i]), et_width(ui, CUI_FONT_MONO, "xx"), 0.5f);   /* two columns of code */
+    }
+    CHECK(et_width(ui, CUI_FONT_BODY, one[0]) > 14);
+    run(ui, build_et_label, (void *)"Hi \xf0\x9f\x8e\x89", 3);
+    CHECK(cui_get_draw_data(ui)->vertex_count > without);
+
+    /* a row of emoji that is too long for the line breaks between two: as many in a line as of single ones */
+    {
+        char row[2][512] = { "", "" };
+        for (int i = 0; i < 12; i++) { strcat(row[0], one[0]); strcat(row[1], one[6]); }
+        run(ui, build_et_view, row[0], 3);
+        float h = rect_of(ui, cui_make_id(ui, "view")).h;
+        run(ui, build_et_view, row[1], 3);
+        CHECK(h > 30);
+        CHECK_NEAR(rect_of(ui, cui_make_id(ui, "view")).h, h, 0.5f);
+    }
+
+    /* the arrows, Backspace and Delete take an emoji as a whole */
+    static et_field c;
+    const build_fn fields[] = { build_et_field, build_et_area, build_et_code };
+    for (int f = 0; f < 3; f++)
+    for (int i = 0; i < n_one; i++) {
+        int n = (int)strlen(one[i]);
+        snprintf(c.buf, sizeof c.buf, "a%s%sb", one[i], one[i]);
+        cui_focus_id(ui, 0);
+        run(ui, fields[f], &c, 1);
+        run(ui, fields[f], &c, 1);
+        cui_vec2 at = center(rect_of(ui, cui_make_id(ui, "field")));
+        click_at(ui, fields[f], &c, at.x, at.y);
+        key(ui, fields[f], &c, CUI_KEY_END, 0);
+        key(ui, fields[f], &c, CUI_KEY_LEFT, 0);
+        key(ui, fields[f], &c, CUI_KEY_BACKSPACE, 0);
+        CHECK((int)strlen(c.buf) == n + 2 && !strncmp(c.buf + 1, one[i], (size_t)n) && c.buf[n + 1] == 'b');
+        key(ui, fields[f], &c, CUI_KEY_LEFT, 0);
+        type(ui, fields[f], &c, "x");
+        CHECK(c.buf[0] == 'a' && c.buf[1] == 'x');
+        key(ui, fields[f], &c, CUI_KEY_DELETE, 0);
+        CHECK(!strcmp(c.buf, "axb"));
+    }
+    cui_destroy(ui);
+}
+
 /* ---- the emoji texture goes when no emoji is drawn for a while ---- */
 static cui_renderer_iface et_inner;
 static int et_rgba_live;
@@ -21923,6 +22001,7 @@ int main(void) {
     test_sw_texture_edges();
     test_sw_texture_outside();
     test_emoji_release();
+    test_emoji_in_text();
     test_planning();
     test_read_only_plan_activation();
     test_planning_drag_interrupted();

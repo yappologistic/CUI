@@ -4064,7 +4064,8 @@ CUI_API cui_terminal_result cui_terminal_ex(cui_ctx *ui, const char *id, cui_ter
  * as on Windows) are read, as is a plain outline font for one-color emoji. Sequences with
  * skin tones, joined people and flags are looked up through the font's ligatures. Big
  * fonts are read from the file as needed rather than loaded whole. Drawn emoji are kept in
- * one texture and reused. */
+ * one texture and reused. Once a font is loaded, text in labels, fields and editors has
+ * emoji too; before that they are left out of it. */
 CUI_API bool cui_emoji_font_load_file(cui_ctx *ui, const char *path);
 CUI_API bool cui_emoji_font_load_memory(cui_ctx *ui, const void *data, size_t size, bool copy);
 CUI_API bool cui_emoji_font_load_system(cui_ctx *ui);
